@@ -113,3 +113,24 @@ Issues: #48 (H1, porciones A y B) y #49 (H2, bloqueada por aprobación de app en
   T2 (láminas y sincronización del sistema), grande en líneas porque son tableros HTML que se revisan
   en el canvas, no línea por línea. Metí el diseño en el commit del código por error y lo separé antes
   de publicar nada.
+- **L15 — Dirección elegida (2026-11-29):** el humano eligió
+  `design/tienda-canal-tiktok/03-declarado-como-valor.html` — «Declarado como valor, edición a
+  pedido». T2 se reabre con esa forma: la tienda con canal lo ve como valor con una acción
+  «Cambiar», y la tienda sin canal ve el campo abierto. El tradeoff aceptado: dos formas del mismo
+  campo, y la más frecuente al principio —tienda nueva— es la más cara de mantener.
+- **L16 — T2 entregada (2026-11-29).** `completeWizard` acepta `tiktokBotHandle` del dueño: normaliza
+  (trim y una `@` inicial, igual que el panel), valida con `^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$`
+  antes de escribir, guarda `undefined` cuando el campo no viene y borra el canal cuando llega vacío.
+  `whatsappBotNumber` sigue platform-owned. El comentario del schema se partió por identificador y ya
+  no promete que ninguno se acepta del cliente. La pantalla implementa la dirección 03: fila de valor
+  con «Cambiar» cuando hay canal, campo abierto cuando no, y «pendiente de asignación» en ninguna
+  parte. Se corrigieron dos documentos que quedaban contradiciendo al código: el comentario de
+  `convex/migrations.ts` y la decisión D-D de `odd/tasks/config-wizard.md`, esta última marcada como
+  superada sin reescribir su historia.
+- **L17 — Verificación independiente de T2: todo MET, sin defectos bloqueantes.** Confirmó por lectura
+  del código, no por nombres de tests, que `ownerId` sigue derivado del servidor, que un handle
+  rechazado no escribe nada ni en alta ni en edición, que los tres significados del campo están
+  clavados por tests separados y que el renderer coincide con la lámina elegida. Suite 622/622 exit 0 y
+  typecheck exit 0 en una copia de trabajo aparte. Avisos no bloqueantes aceptados: un `@` solo
+  normaliza a vacío y limpia el canal; un handle viejo que no cumpla la regla nueva bloquea el guardado
+  hasta reemplazarse (el error sí se muestra).

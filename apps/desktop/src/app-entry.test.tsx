@@ -79,6 +79,9 @@ describe('app entry — first run', () => {
       paymentMethodSlugs: ['nequi'],
       paymentData: [{ slug: 'nequi', value: '300 508 9676' }],
       whatsapp: { dialCode: '+57', number: '3001234567' },
+      // The first run declares no channel, so the wizard sends an empty one; the backend
+      // stores that as "this shop has no channel".
+      tiktokBotHandle: '',
     })
   })
 })

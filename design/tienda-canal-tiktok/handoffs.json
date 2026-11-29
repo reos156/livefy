@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "03-declarado-como-valor.html",
+  "handoffs": {
+    "03-declarado-como-valor.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-11-29T17:08:40.345Z",
+      "startedAt": "2026-11-29T17:08:53.632Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/live-channel-binding.md",
+      "note": "Arrancando T2 con la dirección 03: fila de valor con «Cambiar», entrada abierta cuando la tienda no tiene canal."
+    }
+  }
+}

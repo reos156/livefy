@@ -157,6 +157,96 @@ describe('shop wizard — step 1 · Tu tienda', () => {
   })
 })
 
+describe('shop wizard — canal de TikTok de la tienda', () => {
+  const CHANNEL = 'Canal de TikTok de la tienda'
+  const INVALID = 'Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.'
+
+  it('shows a declared channel as a value row with «Cambiar», never as a field', () => {
+    renderWizard({ initial: shop })
+
+    const row = screen.getByRole('group', { name: CHANNEL })
+    // The channel is read as the datum the live panel will use, arroba included as
+    // decoration: the stored value never keeps it.
+    expect(within(row).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(row).getByText('La cuenta que transmite el live de esta tienda.')).toBeTruthy()
+    expect(within(row).queryByRole('textbox')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: CHANNEL })).toBeNull()
+    // Editing is a decision the owner takes, not the state the field opens in.
+    expect(within(row).getByRole('button', { name: 'Cambiar' })).toBeTruthy()
+    // The row reserves the place of the verification action (T3) without offering it.
+    expect(within(row).queryByRole('button', { name: /conectar con tiktok/i })).toBeNull()
+  })
+
+  it('opens the field unasked when the shop has no channel', () => {
+    renderWizard({ initial: { ...shop, tiktokBotHandle: null } })
+
+    const input = screen.getByLabelText(CHANNEL) as HTMLInputElement
+    expect(input.value).toBe('')
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    expect(screen.getByText(/no tu cuenta personal/)).toBeTruthy()
+    // Nothing to change: the value row and its action are not painted.
+    expect(screen.queryByRole('button', { name: 'Cambiar' })).toBeNull()
+    expect(screen.queryByText(/pendiente de asignación/i)).toBeNull()
+  })
+
+  it('opens the field with the channel inside it when «Cambiar» is pressed', () => {
+    renderWizard({ initial: shop })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+
+    const input = screen.getByLabelText(CHANNEL) as HTMLInputElement
+    // One leading arroba is stripped, the way the panel reads the stored value.
+    expect(input.value).toBe('livefy_tienda_uno')
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('sends the channel the owner declared, normalised the way the panel reads it', () => {
+    const onSubmit = renderWizard({ initial: { ...shop, tiktokBotHandle: null } })
+
+    fireEvent.change(screen.getByLabelText(CHANNEL), { target: { value: '  @balespi.import1  ' } })
+    next()
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0].tiktokBotHandle).toBe('balespi.import1')
+  })
+
+  it('clears the channel when the owner empties the open field', () => {
+    const onSubmit = renderWizard({ initial: shop })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    fireEvent.change(screen.getByLabelText(CHANNEL), { target: { value: '' } })
+    next()
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    // An empty channel is a legal state, not a missing value: the panel paints it.
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0].tiktokBotHandle).toBe('')
+  })
+
+  it('refuses an invalid channel with the reason and never advances', () => {
+    const onSubmit = renderWizard({ initial: shop })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    const input = screen.getByLabelText(CHANNEL) as HTMLInputElement
+    fireEvent.change(input, { target: { value: 'balespi-import' } })
+    next()
+
+    expect(verdict(input, INVALID)).toBeTruthy()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.closest('[data-slot="field"]')?.getAttribute('data-invalid')).toBe('true')
+    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // Correcting the value takes the verdict away: it described the value that failed.
+    fireEvent.change(input, { target: { value: 'balespi.import' } })
+    expect(screen.queryByText(INVALID)).toBeNull()
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+  })
+})
+
 describe('shop wizard — step 2 · Cómo te pagan', () => {
   it('blocks advancing without a payment method', () => {
     const onSubmit = renderWizard()
@@ -336,6 +426,7 @@ describe('shop wizard — step 3 · Contacto', () => {
       paymentMethodSlugs: ['llave-bre-b'],
       paymentData: [{ slug: 'llave-bre-b', value: 'valentina.lopez' }],
       whatsapp: { dialCode: '+54', number: '1140000001' },
+      tiktokBotHandle: '',
     })
     expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'breBKey')).toBe(false)
   })
@@ -365,6 +456,7 @@ describe('shop wizard — step 3 · Contacto', () => {
         { slug: 'llave-bre-b', value: 'valentina.lopez' },
       ],
       whatsapp: { dialCode: '+57', number: '3001234567' },
+      tiktokBotHandle: '',
     })
     expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'breBKey')).toBe(false)
   })
@@ -395,16 +487,23 @@ describe('shop wizard — step 3 · Contacto', () => {
     expect(screen.getByLabelText('Número de WhatsApp').getAttribute('aria-invalid')).toBeNull()
   })
 
-  it('no longer shows the platform-owned bot identifiers on this screen', () => {
+  it('shows no platform-owned bot identifier: the channel is the owner’s and the WhatsApp bot number is not on this screen', () => {
     renderWizard({
-      initial: { ...shop, tiktokBotHandle: null, whatsappBotNumber: null },
+      initial: { ...shop, tiktokBotHandle: null, whatsappBotNumber: '+57 300 400 0001' },
     })
-    next()
-    next()
-
-    // The bot identifiers left this screen by request; the platform still owns them.
+    // `tiktokBotHandle` is the owner's declared channel now, so the screen carries a field
+    // for it; the platform no longer fills it in, which is why the old placeholder cannot
+    // come back.
+    expect(screen.getByLabelText('Canal de TikTok de la tienda')).toBeTruthy()
     expect(screen.queryByText(/bot tiktok/i)).toBeNull()
     expect(screen.queryByText(/pendiente de asignación/i)).toBeNull()
+
+    // `whatsappBotNumber` stays platform-owned and is not part of anything the operator
+    // configures, so it never appears on any step.
+    next()
+    next()
+    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.queryByText(/300 400 0001/)).toBeNull()
   })
 })
 

@@ -133,6 +133,15 @@ describe('shops.completeWizard — catalogue-backed shop configuration', () => {
     ['an empty WhatsApp number', { whatsapp: { dialCode: '+57', number: '' } }, { code: 'shop-whatsapp-invalid', field: 'number' }],
     ['a name beyond its bound', { name: 'x'.repeat(81) }, { code: 'shop-field-too-long', field: 'name' }],
     ['a description beyond its bound', { description: 'x'.repeat(501) }, { code: 'shop-field-too-long', field: 'description' }],
+    // S2: the channel is the owner's declared handle, so it is validated with the same
+    // rule the live surface accepts: no arroba, no hyphen, 2–24 of `[A-Za-z0-9._]` and at
+    // least one letter or digit so `..` or `__` cannot pass as one.
+    ['a channel with a hyphen', { tiktokBotHandle: 'balespi-import' }, { code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' }],
+    ['a channel with one character', { tiktokBotHandle: '@a' }, { code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' }],
+    ['a channel with twenty-five characters', { tiktokBotHandle: 'a'.repeat(25) }, { code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' }],
+    ['a channel with no letter or digit', { tiktokBotHandle: '..' }, { code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' }],
+    ['a channel with a space', { tiktokBotHandle: 'balespi import1' }, { code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' }],
+    ['a channel with two arrobas', { tiktokBotHandle: '@@balespi.import1' }, { code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' }],
   ])('rejects %s and leaves the stored shop unchanged', async (_case, invalid, expected) => {
     const t = await seeded()
     const caller = t.withIdentity(first)
@@ -200,6 +209,54 @@ describe('shops.completeWizard — catalogue-backed shop configuration', () => {
       { slug: 'daviplata', value: '1'.repeat(15) },
       { slug: 'transferencia-ahorros', value: account },
     ])
+  })
+
+  // S2/S5: the owner declares the account that broadcasts the live, and the value is
+  // stored the way the panel reads it: trimmed and without one leading arroba, because
+  // `electron/live-surface.cjs` refuses a handle that starts with `@`.
+  it('stores the channel the owner declares, normalised the way the panel reads it', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+
+    const created = await caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: '  @balespi.import1  ' })
+    expect(created.tiktokBotHandle).toBe('balespi.import1')
+    let rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].tiktokBotHandle).toBe('balespi.import1')
+
+    // An owner who types it without the arroba declares the same channel.
+    const edited = await caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+    expect(edited.shopId).toBe(created.shopId)
+    expect(edited.tiktokBotHandle).toBe('balespi.import1')
+    rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows).toHaveLength(1)
+  })
+
+  it('treats an empty channel as no channel and clears the one the shop had', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+    await caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+
+    // Without a channel the shop still exists: the panel has a state for it, and the
+    // schema keeps the field optional.
+    expect((await caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: '   ' })).tiktokBotHandle).toBeNull()
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].tiktokBotHandle).toBeUndefined()
+  })
+
+  it('leaves the stored channel alone when the caller does not carry the field at all', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+    await caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+
+    // Absent is not empty: a caller that predates the field (`convex/dashboard.test.ts` is one)
+    // does not declare anything about the channel, so an edit must not wipe what the owner
+    // declared. Only the explicit empty string clears it.
+    const edited = await caller.mutation(completeWizard, { ...wizardInput, name: 'Tienda Dos' })
+    expect(edited.name).toBe('Tienda Dos')
+    expect(edited.tiktokBotHandle).toBe('balespi.import1')
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows).toHaveLength(1)
+    expect(rows[0].tiktokBotHandle).toBe('balespi.import1')
   })
 
   it('counts a phone datum ignoring the spaces, dashes and dots it was typed with', async () => {
@@ -276,8 +333,55 @@ describe('shops.completeWizard — catalogue-backed shop configuration', () => {
   })
 })
 
-describe('platform-owned bot identifiers', () => {
-  it('preserves the values the platform set and never takes them from the client', async () => {
+it('refuses an invalid channel and leaves the stored shop, its channel included, untouched', async () => {
+  const t = await seeded()
+  const caller = t.withIdentity(first)
+  const before = await caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+
+  expect(await rejection(() => caller.mutation(completeWizard, {
+    ...wizardInput,
+    name: 'Tienda Dos',
+    tiktokBotHandle: 'balespi-import',
+  }))).toEqual({ code: 'shop-tiktok-handle-invalid', field: 'tiktokBotHandle' })
+
+  // Nothing was written: not the refused handle, and not the name that travelled with it.
+  expect(await caller.query(current, {})).toEqual(before)
+  const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+  expect(rows).toHaveLength(1)
+  expect(rows[0].name).toBe('Tienda Uno')
+  expect(rows[0].tiktokBotHandle).toBe('balespi.import1')
+})
+
+describe('platform-owned bot number', () => {
+  it('preserves the WhatsApp bot number the platform set and never takes it from the client', async () => {
+    const t = await seeded()
+    await t.run(async ctx => {
+      await ctx.db.insert('shops', {
+        ownerId: first.tokenIdentifier,
+        name: 'Tienda Uno',
+        description: 'Ropa urbana',
+        categorySlugs: ['ropa-y-accesorios'],
+        paymentMethodSlugs: ['nequi'],
+        paymentData: [{ slug: 'nequi', value: '3001234567' }],
+        whatsapp: { dialCode: '+57', number: '3001234567' },
+        tiktokBotHandle: 'livefy_tienda_uno',
+        whatsappBotNumber: '+57 300 400 0001',
+        wizardCompletedAt: 1,
+        updatedAt: 1,
+      })
+    })
+    const caller = t.withIdentity(first)
+
+    const shop = await caller.mutation(completeWizard, { ...wizardInput, name: 'Tienda Renombrada' })
+    expect(shop.name).toBe('Tienda Renombrada')
+    expect(shop.whatsappBotNumber).toBe('+57 300 400 0001')
+
+    await expect(caller.mutation(completeWizard, { ...wizardInput, whatsappBotNumber: '3000000000' })).rejects.toThrow()
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].whatsappBotNumber).toBe('+57 300 400 0001')
+  })
+
+  it('no longer keeps the channel the platform set when the owner declares another', async () => {
     const t = await seeded()
     await t.run(async ctx => {
       await ctx.db.insert('shops', {
@@ -289,20 +393,14 @@ describe('platform-owned bot identifiers', () => {
         paymentData: [{ slug: 'nequi', value: '3001234567' }],
         whatsapp: { dialCode: '+57', number: '3001234567' },
         tiktokBotHandle: '@livefy_tienda_uno',
-        whatsappBotNumber: '+57 300 400 0001',
         wizardCompletedAt: 1,
         updatedAt: 1,
       })
     })
-    const caller = t.withIdentity(first)
 
-    const shop = await caller.mutation(completeWizard, { ...wizardInput, name: 'Tienda Renombrada' })
-    expect(shop.name).toBe('Tienda Renombrada')
-    expect(shop.tiktokBotHandle).toBe('@livefy_tienda_uno')
-    expect(shop.whatsappBotNumber).toBe('+57 300 400 0001')
-
-    await expect(caller.mutation(completeWizard, { ...wizardInput, tiktokBotHandle: '@atacante' })).rejects.toThrow()
-    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
-    expect(rows[0].tiktokBotHandle).toBe('@livefy_tienda_uno')
+    // S5 accepts this consequence in writing: `tiktokBotHandle` is the owner's now, so the
+    // owner fixes the account of the bot too. The guarantee returns with the H2 verification.
+    const shop = await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+    expect(shop.tiktokBotHandle).toBe('balespi.import1')
   })
 })

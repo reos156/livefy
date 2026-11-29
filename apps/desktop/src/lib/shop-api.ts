@@ -22,6 +22,9 @@ export type WizardInput = {
   paymentMethodSlugs: string[]
   paymentData: { slug: string; value: string }[]
   whatsapp: { dialCode: string; number: string }
+  // The channel the owner declares (S2, S5): a handle without the arroba, or an empty
+  // string for a shop that has no channel yet.
+  tiktokBotHandle: string
 }
 
 // Catalogue rows as the backend publishes them: the screen renders whatever the
@@ -86,6 +89,7 @@ export type ShopValidationCode =
   | 'shop-payment-data-invalid'
   | 'shop-dial-code-unknown'
   | 'shop-whatsapp-invalid'
+  | 'shop-tiktok-handle-invalid'
   | 'shop-not-found'
 
 // `code` stays a plain string because the value arrives from the network; the lookup
@@ -126,6 +130,7 @@ const copy: Record<ShopValidationCode, string> = {
   'shop-payment-data-invalid': 'Revisá el dato de tus medios de pago.',
   'shop-dial-code-unknown': 'Elegí un indicativo de la lista.',
   'shop-whatsapp-invalid': 'Ingresá un WhatsApp de contacto: entre 7 y 15 dígitos.',
+  'shop-tiktok-handle-invalid': 'Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.',
   'shop-not-found': 'No encontramos tu tienda. Recargá la pantalla.',
 }
 
