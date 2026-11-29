@@ -1023,7 +1023,8 @@ describe('panel — the live state in the top bar', () => {
     renderWithSurface()
 
     expect(badgeText()).toBe('Desconectado')
-    expect(liveAction().textContent).toBe('Abrir el live')
+    expect(liveAction().getAttribute('aria-label')).toBe('Abrir el live')
+    expect(liveAction().getAttribute('aria-pressed')).toBe('false')
     expect(liveAction().disabled).toBe(true)
     expect(describedText(liveAction())).toContain('Escribí el handle del canal')
   })
@@ -1043,7 +1044,8 @@ describe('panel — the live state in the top bar', () => {
     expect(bridge.api.unmount).toHaveBeenCalled()
     expect(badgeText()).toBe('Desconectado')
     // The same control, back to opening: the handle is still typed, so it is ready again.
-    expect(liveAction().textContent).toBe('Abrir el live')
+    expect(liveAction().getAttribute('aria-label')).toBe('Abrir el live')
+    expect(liveAction().getAttribute('aria-pressed')).toBe('false')
     expect(liveAction().disabled).toBe(false)
   })
 
@@ -1107,6 +1109,19 @@ describe('panel — the live state in the top bar', () => {
 
   // While a live is open the channel is a fact, not a field: the input is gone and the handle
   // that opened it is read like the rest of the bar. It comes back when the live closes.
+  // One glyph for both states: no label to swap, so the name and the pressed state are the only
+  // things a screen reader hears, and the icon is never the only signal.
+  it('uses a power icon instead of a labelled live button', () => {
+    renderWithSurface()
+
+    const button = liveAction()
+    expect(button.textContent?.trim()).toBe('')
+    expect(button.querySelector('svg')).toBeTruthy()
+    expect(button.getAttribute('aria-label')).toBe('Abrir el live')
+    expect(button.getAttribute('title')).toBe('Abrir el live')
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+  })
+
   it('shows the open channel as a value instead of an editable field', async () => {
     const bridge = await openedLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
@@ -1125,7 +1140,8 @@ describe('panel — the live state in the top bar', () => {
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
 
     expect(screen.getAllByRole('button', { name: /^(Abrir|Cerrar) el live$/ })).toHaveLength(1)
-    expect(liveAction().textContent).toBe('Cerrar el live')
+    expect(liveAction().getAttribute('aria-label')).toBe('Cerrar el live')
+    expect(liveAction().getAttribute('aria-pressed')).toBe('true')
     expect(screen.queryByRole('button', { name: 'Cerrar visor' })).toBeNull()
   })
 })

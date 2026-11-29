@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cn } from 'cn'
-import { ChevronsDownIcon, ChevronsUpIcon } from 'lucide-react'
+import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/card'
@@ -128,12 +128,22 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
           />
         </div>
       </>}
+    {/* A power glyph instead of a label: it carries the same action in both states and the
+        button reports which one it is doing. The name and the pressed state are what assistive
+        technology reads, so the icon is never the only signal. */}
     <Button
+      variant={live.status.mounted ? 'default' : 'outline'}
+      size="icon"
       onClick={() => { void live.toggle() }}
       // Open needs a usable handle; closing never needs one.
       disabled={live.status.mounted ? false : !live.canOpen}
+      aria-pressed={live.status.mounted}
+      aria-label={live.status.mounted ? 'Cerrar el live' : 'Abrir el live'}
+      title={live.status.mounted ? 'Cerrar el live' : 'Abrir el live'}
       aria-describedby={reasonId}
-    >{live.status.mounted ? 'Cerrar el live' : 'Abrir el live'}</Button>
+    >
+      <PowerIcon aria-hidden="true" />
+    </Button>
   </div>
 }
 
