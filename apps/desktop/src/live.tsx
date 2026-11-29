@@ -97,7 +97,7 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
       <span aria-hidden="true" className="text-muted-foreground">@</span>
       <Input
         id="live-channel"
-        className="w-32 min-w-0"
+        className="w-32 min-w-0 text-sm font-medium"
         value={live.channel}
         onChange={event => live.setChannel(event.target.value)}
         placeholder="handle"

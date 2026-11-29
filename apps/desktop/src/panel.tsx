@@ -541,14 +541,17 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
       onOpenStore={onEditStore}
     />
     <div className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2">
+      {/* One type size for the whole bar: the shop name, the handle, the state and the actions
+          all read at `text-sm` and the same weight, instead of a `text-xs` badge and an arroba
+          left at the root size. */}
+      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2 text-sm">
         <ShopIdentity name={stats.shopName} />
         <Separator orientation="vertical" aria-hidden="true" />
         {/* The field that opens the live sits next to the shop it belongs to; the column
             below keeps the surface it opens. */}
         <LiveChannelBar live={live} />
         <span className="flex-1" />
-        <Badge variant="outline" className="gap-1.5">
+        <Badge variant="outline" className="h-6 gap-1.5 px-2.5 text-sm">
           <span aria-hidden="true" className={cn('size-1.5 rounded-full', liveDot)} />
           {liveState}
         </Badge>

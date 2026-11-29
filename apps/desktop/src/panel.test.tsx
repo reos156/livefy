@@ -1062,6 +1062,22 @@ describe('panel — the live state in the top bar', () => {
     expect(dotColor()).toBe('bg-destructive')
   })
 
+  // The bar speaks one type: the shop name, the handle, the state and the actions share size
+  // and weight, instead of a text-xs badge and an arroba left at the root size.
+  it('speaks one type size across the bar', () => {
+    renderWithSurface()
+
+    const header = screen.getByRole('banner')
+    expect(header.className.split(/\s+/)).toContain('text-sm')
+
+    const badge = within(header).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
+    expect(badge.className.split(/\s+/)).toContain('text-sm')
+
+    const field = channelInput()
+    expect(field.className.split(/\s+/)).toContain('text-sm')
+    expect(field.className.split(/\s+/)).toContain('font-medium')
+  })
+
   it('keeps a single close control: the end action, not a second icon in the channel bar', async () => {
     const bridge = await openedLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
