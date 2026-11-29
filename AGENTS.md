@@ -25,6 +25,16 @@ A change the human will exercise in the desktop app ends with the Windows mirror
 - When `package.json` or the lockfile changes, say it explicitly: the Windows side needs its own install before it can run.
 - The script carries files, not history. The Windows checkout is a validation surface, not the source of truth, and its git state says nothing about what was delivered.
 
+## Convex deployment — standing premise
+
+Shipping files is not deploying a backend. The `convex/` functions reach an environment only through a deploy, so a change to a mutation's arguments, a validator, a schema or a function body is inert until that runs.
+
+- Development runs `bunx convex dev` (or `convex dev --once`) against the development deployment; production needs its own `convex deploy` at release time. **Production lags development until that command runs.**
+- Pointing an environment at code whose functions were never deployed fails like a code defect, not like a deployment gap: `ArgumentValidationError: Object contains extra field '…' that is not in the validator`. That once made a save button look dead while the console held the real cause. Read the deployed validator (`functionSpec`) before diagnosing a runtime rejection as a bug.
+- `scripts/sync-windows.local.sh` carries files, not deployments. A synced Windows mirror over an undeployed backend reproduces the same failure and misleads twice.
+- Git state says nothing about a deployment: functions, schema and data can all be older than the repository. Never infer deployment state from the working tree or from the Windows mirror.
+- When a change touches a function signature, say in the handover that a deploy is required and to which environment, and announce the target before any deployment-affecting command.
+
 ## Git and delivery — standing premises
 
 - **No work starts before the issue exists and the human approves it.** Open the issue from `.github/ISSUE_TEMPLATE/mvp-task.yml` describing the requirement or the adjustment, then stop and wait for approval before writing code, producing a design brief, or cutting a branch. The issue is the agreement on what will be done: it is what confirms the scope is understood the same way the human understands it, and an ambiguity caught after work started costs a rewrite instead of a message.
