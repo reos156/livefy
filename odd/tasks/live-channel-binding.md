@@ -151,3 +151,9 @@ Issues: #48 (H1, porciones A y B) y #49 (H2, bloqueada por aprobación de app en
   de que exista la promesa. Honestidad sobre el alcance: no se logró reproducir la invisibilidad
   original; lo que se probó es que un rechazo desconocido queda visible y que los códigos conocidos
   conservan su frase.
+- **L20 — Banner falso sobre un live que sí carga (2026-11-29).** Con el canal guardado y andando,
+  apareció «TikTok no cargó: load-rejected» encima de un visor que mostraba el live real. Causa: TikTok
+  redirige camino al live y Chromium reporta el documento abandonado como `ERR_ABORTED` (-3); el
+  proceso principal trataba ese aborto como fallo, tanto en `did-fail-load` como en el `catch` del
+  `loadURL`. Arreglo: el aborto deja de ser un fallo y el resto sigue siéndolo, con un test que lo
+  fija en las dos direcciones para que el perdón no se coma los fallos de verdad.

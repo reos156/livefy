@@ -285,6 +285,39 @@ describe('live surface boundary', () => {
     expect(surface.status()).toEqual({ mounted: true, state: 'failed', reason: 'NAME_NOT_RESOLVED' })
     expect(seen.at(-1)).toEqual({ mounted: true, state: 'failed', reason: 'NAME_NOT_RESOLVED' })
   })
+
+  // TikTok redirects on its way to the live, and Chromium reports the document it abandoned as
+  // ERR_ABORTED. The page that matters still loads, so painting a failure over a live that is
+  // playing is worse than waiting for the document that is on its way.
+  it('keeps waiting when Chromium aborts the document on the way in', () => {
+    const surface = live.createLiveSurface(viewClass([]))
+    surface.mount({ contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } }, live.requireLiveChannel('mundokawaii'))
+    const guest = surface.view().webContents
+    guest.emit('did-fail-load', {}, -3, 'ERR_ABORTED', 'https://www.tiktok.com/@mundokawaii/live', true)
+    expect(surface.status()).toEqual({ mounted: true, state: 'loading' })
+    guest.emit('dom-ready')
+    expect(surface.status().state).toBe('ready')
+  })
+
+  it('keeps waiting when loadURL rejects because the document was aborted', async () => {
+    const views = []
+    const aborted = Object.assign(new Error('ERR_ABORTED (-3) loading'), { code: 'ERR_ABORTED' })
+    const surface = live.createLiveSurface(viewClass(views, () => Promise.reject(aborted)))
+    surface.mount({ contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } }, live.requireLiveChannel('mundokawaii'))
+    await new Promise(resolve => setImmediate(resolve))
+    expect(surface.status()).toEqual({ mounted: true, state: 'loading' })
+    surface.view().webContents.emit('dom-ready')
+    expect(surface.status().state).toBe('ready')
+  })
+
+  // The abort is the only rejection that stops being a failure: everything else still is one.
+  it('still fails when the load rejects for a reason that is not an abort', async () => {
+    const views = []
+    const surface = live.createLiveSurface(viewClass(views, () => Promise.reject(new Error('ERR_INVALID_URL'))))
+    surface.mount({ contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } }, live.requireLiveChannel('mundokawaii'))
+    await new Promise(resolve => setImmediate(resolve))
+    expect(surface.status()).toEqual({ mounted: true, state: 'failed', reason: 'load-rejected' })
+  })
 })
 
 // S11: the renderer names a channel, never a URL. The handle is validated here, the URL is
