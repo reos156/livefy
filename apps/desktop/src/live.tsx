@@ -153,13 +153,15 @@ export function LiveColumn({ live, liveConnection }: {
       {/* Retracted, this region leaves the layout through the `hidden` attribute. The guest
           itself stays mounted and is taken off screen by main, not shrunk to nothing. The
           basis gives it 70 % of the column while both regions are visible; retracting leaves
-          the whole column to the comments. */}
+          the whole column to the comments. No padding: the rectangle main positions the guest
+          over is the frame below, so an inset here would only show as an uncovered band
+          between the header and the live. */}
       <div
         id={LIVE_VIEWER_ID}
         role="region"
         aria-label="Superficie del live de TikTok"
         hidden={retracted}
-        className="flex min-h-0 grow basis-[70%] flex-col gap-2 p-2.5"
+        className="flex min-h-0 grow basis-[70%] flex-col gap-2"
       >
         {/* The reason the button is inert is visible text and the button points at it, so the
             explanation is not carried by an attribute alone. */}
@@ -180,11 +182,13 @@ export function LiveColumn({ live, liveConnection }: {
         {/* The guest paints over this rectangle, so the empty state belongs to `idle` alone:
             during a load or after a failure it would contradict what the column just said. The
             viewer takes the rest of the region but keeps a floor, so a narrow column can never
-            collapse it to nothing. */}
+            collapse it to nothing. This element is exactly what `report()` measures, so it
+            reaches the region's edges: the guest then covers the whole viewer instead of the
+            inset it used to paint inside. */}
         <div
           ref={live.frame}
           aria-busy={status.state === 'loading' || undefined}
-          className="grid min-h-40 flex-1 place-items-center overflow-hidden rounded-lg border border-dashed border-border bg-muted p-4 text-center"
+          className="grid min-h-40 flex-1 place-items-center overflow-hidden border border-dashed border-border bg-muted p-4 text-center"
         >
           {status.state === 'idle' && <div>
             <p className="text-xs font-medium text-foreground">Ningún live conectado</p>

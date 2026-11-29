@@ -1042,3 +1042,19 @@ describe('panel — the live state in the top bar', () => {
     expect(closeLive()).toBeTruthy()
   })
 })
+
+// The guest is positioned over the frame report() measures, so any padding on the region shows
+// as an uncovered band around the live. The rectangle has to reach the region's edges.
+describe('panel — the live fills its viewer region', () => {
+  it('hands the whole viewer region to the live, without an inset', () => {
+    renderWithSurface()
+
+    const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
+    const padding = viewer.className.split(/\s+/).filter(name => /^p[xytrbl]?-/.test(name))
+    expect(padding).toEqual([])
+
+    const frame = viewer.querySelector('.min-h-40') as HTMLElement
+    expect(frame.parentElement).toBe(viewer)
+    expect(frame.className.split(/\s+/)).toContain('flex-1')
+  })
+})
