@@ -40,9 +40,11 @@ function viewClass(views, load = () => Promise.resolve()) {
       this.webContents = new Guest()
       this.webContents.loadURL = vi.fn(load)
       this.bounds = null
+      this.visible = null
       views.push(this)
     }
     setBounds(next) { this.bounds = next }
+    setVisible(next) { this.visible = next }
   }
 }
 
@@ -208,6 +210,8 @@ describe('live surface boundary', () => {
     // rail clips until the column is wide enough.
     expect(live.LIVE_ZOOM).toBe(0.8)
     expect(view.webContents.setZoomFactor).toHaveBeenCalledWith(0.8)
+    // A fresh guest is on screen unless the viewer was retracted before it was mounted.
+    expect(view.visible).toBe(true)
     expect(surface.status()).toEqual({ mounted: true, state: 'loading' })
 
     // Mounting twice must reuse the single surface instead of stacking views.
@@ -226,6 +230,34 @@ describe('live surface boundary', () => {
     expect(window.contentView.removeChildView).toHaveBeenCalledWith(view)
     expect(view.webContents.close).toHaveBeenCalledOnce()
     expect(surface.status()).toEqual({ mounted: false, state: 'idle' })
+  })
+
+  // A retracted viewer is not a 0×0 rectangle: `setBounds` refuses a rectangle without a
+  // visible area, so hiding the guest is its own call, and it has to survive a remount.
+  it('hides and shows the guest without touching its rectangle', () => {
+    const views = []
+    const FakeView = viewClass(views)
+    const window = { contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } }
+    const surface = live.createLiveSurface(FakeView)
+    const url = live.requireLiveChannel('mundokawaii')
+
+    expect(surface.setVisible(false)).toBe(true)
+    surface.mount(window, url)
+    const view = views[0]
+    // A live opened while the viewer is retracted stays hidden instead of flashing on screen.
+    expect(view.visible).toBe(false)
+
+    surface.setBounds({ x: 8, y: 9, width: 640, height: 360 })
+    expect(surface.setVisible(true)).toBe(true)
+    expect(view.visible).toBe(true)
+    // Visibility never moves the rectangle the guest comes back at.
+    expect(view.bounds).toEqual({ x: 8, y: 9, width: 640, height: 360 })
+
+    // Anything that is not a boolean is refused instead of coerced into a state.
+    for (const value of ['false', 0, null, undefined, {}]) {
+      expect(surface.setVisible(value)).toBe(false)
+    }
+    expect(view.visible).toBe(true)
   })
 
   it('reports a failed load honestly instead of an empty column', () => {

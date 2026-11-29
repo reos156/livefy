@@ -128,6 +128,13 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
     // other than 1 the rectangle would drift, so the zoom factor is applied here.
     return liveSurface.setBounds(toViewBounds(args[0], event.sender.zoomFactor))
   })
+  // Visibility is its own channel because a rectangle cannot carry it: a hidden guest is
+  // not a 0×0 rectangle, which `setBounds` refuses, but a view taken off screen.
+  ipcMain.handle('livefy:live-surface-visible', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1 || typeof args[0] !== 'boolean') throw new Error('Denied')
+    return liveSurface.setVisible(args[0])
+  })
   ipcMain.handle('livefy:live-surface-unmount', (event, ...args) => {
     requireRenderer(event)
     if (args.length) throw new Error('Denied')
@@ -158,6 +165,7 @@ app.on('will-quit', () => {
   ipcMain.removeHandler('livefy:session-preserve-and-quit')
   ipcMain.removeHandler('livefy:live-surface-mount')
   ipcMain.removeHandler('livefy:live-surface-bounds')
+  ipcMain.removeHandler('livefy:live-surface-visible')
   ipcMain.removeHandler('livefy:live-surface-unmount')
   ipcMain.removeHandler('livefy:live-surface-status')
   protocol.unhandle('livefy')

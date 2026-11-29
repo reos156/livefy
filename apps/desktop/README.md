@@ -281,6 +281,7 @@ rectángulo, un canal y muestra el estado; no nombra una URL ni instancia un `<w
 | Permisos | Ninguno concedido: pedidos y comprobaciones responden `false`. La reproducción de video y audio no los requiere. |
 | Ventanas y descargas | `window.open` en deny y `will-download` cancelado en la sesión de la partición. |
 | Estado | `idle`, `loading`, `ready` o `failed` con motivo; una carga fallida se muestra como error, no como rectángulo vacío. `ready` llega en `dom-ready` (y en `did-finish-load`, que es el mismo final); un fallo conserva su motivo. |
+| Visibilidad | Retraer el visor oculta el `WebContentsView` con `setVisible(false)` en vez de encogerlo: `main` rechaza un rectángulo sin área visible, así que un 0×0 dejaría el guest pintando sobre los comentarios en su último rectángulo. Un movimiento sin cambio de tamaño (contraer o expandir la barra lateral) vuelve a informar el rectángulo, porque `ResizeObserver` no ve un desplazamiento. |
 | Escala | El guest renderiza al 80 % (`LIVE_ZOOM` en `electron/live-surface.cjs`). El riel de comentarios de TikTok pide ~1000 CSS px y sigue cortado en columnas angostas: ensanchar la columna es la palanca que lo devuelve. Bajar más el zoom fue rechazado por ilegible (0,5) y probado sin convencer (0,9). |
 
 El reparto de las tres columnas es estado de sesión: dos separadores arrastrables y, por

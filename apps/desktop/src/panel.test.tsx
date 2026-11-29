@@ -51,6 +51,7 @@ function bridgeStub(mountFails = false) {
       return { mounted: true, state: 'loading' }
     }),
     setBounds: vi.fn(async () => { calls.push('bounds'); return true }),
+    setVisible: vi.fn(async () => true),
     unmount: vi.fn(async (): Promise<LiveSurfaceStatus> => { calls.push('unmount'); return { mounted: false, state: 'idle' } }),
     onStatus: (listener: (status: LiveSurfaceStatus) => void) => { emit = listener; return () => { emit = undefined } },
   }
@@ -440,6 +441,20 @@ describe('panel — the live surface', () => {
     expect(bridge.api.unmount).toHaveBeenCalledOnce()
   })
 
+  // A move is not a resize: collapsing the sidebar shifts the live column by the sidebar
+  // width without changing the column's own width, so `ResizeObserver` never fires and the
+  // guest would keep painting at the origin it had. The toggle has to re-report.
+  it('re-reports the rectangle when the sidebar collapses, which moves the column without resizing it', async () => {
+    const bridge = renderWithSurface()
+
+    await orderLive()
+    const reported = bridge.api.setBounds.mock.calls.length
+
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Principal' })).getByRole('button', { name: 'Contraer barra lateral' }))
+
+    expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(reported)
+  })
+
   it('closes the surface when the operator asks', async () => {
     const bridge = renderWithSurface()
 
@@ -717,6 +732,7 @@ describe('panel — the live column header', () => {
       status: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: false, state: 'idle' })),
       mount: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: true, state: 'loading' })),
       setBounds: vi.fn(async () => true),
+      setVisible: vi.fn(async () => true),
       unmount: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: false, state: 'idle' })),
       onStatus: () => () => {},
     }
@@ -817,27 +833,50 @@ describe('panel — the live card regions', () => {
     expect(comments.hasAttribute('hidden')).toBe(false)
   })
 
-  // The guest lives in the main process. Retracting moves its rectangle, it never releases it.
-  it('re-measures the guest on retract and expand, without unmounting it', async () => {
+  // The guest lives in the main process. Retracting hides it and expanding measures it
+  // again; neither releases it, so the operator gets back the same live.
+  it('re-measures the guest on expand, without unmounting it', async () => {
     const bridge = renderWithSurface()
 
     typeChannel('mundokawaii')
     fireEvent.click(openLiveButton())
     await act(async () => {})
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
-    const before = bridge.api.setBounds.mock.calls.length
 
     fireEvent.click(retractButton('Retraer el live'))
     await act(async () => {})
-    expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(before)
-
     const retracted = bridge.api.setBounds.mock.calls.length
+
     fireEvent.click(retractButton('Mostrar el live'))
     await act(async () => {})
     expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(retracted)
 
     expect(bridge.api.unmount).not.toHaveBeenCalled()
     expect(bridge.api.mount).toHaveBeenCalledOnce()
+  })
+
+  // Main refuses a rectangle with no visible area, so a 0×0 resize cannot hide the guest:
+  // it keeps its last rectangle and keeps painting over the comments. Visibility is its own
+  // state, and hiding is not releasing.
+  it('hides the guest on retract and shows it again on expand, without unmounting it', async () => {
+    const bridge = renderWithSurface()
+
+    typeChannel('mundokawaii')
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    fireEvent.click(retractButton('Retraer el live'))
+    await act(async () => {})
+    expect(bridge.api.setVisible).toHaveBeenLastCalledWith(false)
+
+    fireEvent.click(retractButton('Mostrar el live'))
+    await act(async () => {})
+    expect(bridge.api.setVisible).toHaveBeenLastCalledWith(true)
+
+    expect(bridge.api.unmount).not.toHaveBeenCalled()
+    expect(bridge.api.mount).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Cerrar visor' })).toBeTruthy()
   })
 
   it('states the comments empty state and renders no comment rows', () => {

@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('livefySession', {
 contextBridge.exposeInMainWorld('livefyLive', {
   mount: channel => ipcRenderer.invoke('livefy:live-surface-mount', channel),
   setBounds: bounds => ipcRenderer.invoke('livefy:live-surface-bounds', bounds),
+  setVisible: visible => ipcRenderer.invoke('livefy:live-surface-visible', visible),
   unmount: () => ipcRenderer.invoke('livefy:live-surface-unmount'),
   status: () => ipcRenderer.invoke('livefy:live-surface-status'),
   onStatus: listener => {

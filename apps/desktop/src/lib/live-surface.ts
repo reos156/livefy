@@ -41,8 +41,18 @@ export function useLiveSurface() {
     return bounds
   }, [bridge])
 
-  // Any layout change moves the rectangle: the sidebar collapsing, the window resizing, the
-  // page scrolling. The observer covers the first two, the listeners the third.
+  // Hiding the guest is not a resize: main refuses a rectangle with no visible area, so a
+  // retracted viewer takes the view off screen through this channel instead of shrinking it
+  // to nothing.
+  const setVisible = useCallback(async (visible: boolean): Promise<boolean | undefined> => {
+    if (!bridge) return undefined
+    return await bridge.setVisible(visible)
+  }, [bridge])
+
+  // A size change moves the rectangle and the observer catches it; the listeners catch the
+  // viewport scrolling or resizing. A move without a size change — the sidebar collapsing
+  // shifts the column without changing its width — is invisible to both, so the panel
+  // re-reports on that toggle itself.
   useEffect(() => {
     if (!bridge) return
     const element = frame.current
@@ -98,5 +108,5 @@ export function useLiveSurface() {
     await mount(channel)
   }, [bridge, mount, unmount])
 
-  return { available: Boolean(bridge), status, frame, report, mount, unmount, restart }
+  return { available: Boolean(bridge), status, frame, report, setVisible, mount, unmount, restart }
 }

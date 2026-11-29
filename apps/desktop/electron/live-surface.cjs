@@ -139,6 +139,11 @@ function toViewBounds(bounds, zoomFactor) {
 function createLiveSurface(WebContentsView) {
   let view = null
   let bounds = null
+  // Whether the guest is on screen. Main refuses a rectangle without a visible area
+  // (`parseBounds` requires a positive width and height), so a 0×0 resize cannot hide the
+  // guest — it returns false and leaves the last rectangle in place. Hiding it is
+  // `setVisible`, and this is the state that makes it survive a remount.
+  let visible = true
   // Every mount is a generation of its own, and the record is the token for it. A listener,
   // a failure or a rejected `loadURL` that arrives after its mount was replaced — or closed
   // — holds a record that is no longer `live`, so it can publish nothing. Without that,
@@ -221,6 +226,9 @@ function createLiveSurface(WebContentsView) {
       })
       attachListeners(view.webContents, token)
       window.contentView.addChildView(view)
+      // A live opened while the viewer is retracted has to stay hidden: visibility is its
+      // own state, so a new guest applies it before it loads anything.
+      view.setVisible(visible)
       // Position and scale before loading, so neither the first paint nor the layout the page
       // measures on arrival lands at the wrong size.
       if (bounds) view.setBounds(bounds)
@@ -237,6 +245,13 @@ function createLiveSurface(WebContentsView) {
       if (!parsed) return false
       bounds = parsed
       if (view) view.setBounds(parsed)
+      return true
+    },
+
+    setVisible(next) {
+      if (typeof next !== 'boolean') return false
+      visible = next
+      if (view) view.setVisible(next)
       return true
     },
 

@@ -504,6 +504,11 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
   const live = useLiveControl()
+  // The guest is positioned from the rectangle the live column reports, and `ResizeObserver`
+  // only sees size changes: collapsing or expanding the sidebar moves the column by the
+  // sidebar's width without changing the column's own width, so the toggle has to re-report
+  // or the guest keeps painting at the origin it had.
+  useEffect(() => { live.report() }, [live.report, collapsed])
   if (stats === undefined) return <WaitingScreen label="Cargando tu panel" />
   // The dashboard query still carries `metrics`; the panel stopped painting them and only
   // reads the shop identity, the live connection and the leads it already had.

@@ -28,7 +28,7 @@ export const connectionCopy: Record<LiveConnection, string> = {
 const CHANNEL_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
 const CHANNEL_REASON_ID = 'live-channel-reason'
 // The rectangle the guest paints over. The retract control points at it, and retracting it
-// is what takes the guest to a 0×0 rectangle instead of releasing it.
+// is what hides the guest instead of releasing it.
 const LIVE_VIEWER_ID = 'live-viewer'
 const LIVE_COMMENTS_ID = 'live-comments-title'
 
@@ -123,13 +123,23 @@ export function LiveColumn({ live, liveConnection }: {
   live: LiveControl
   liveConnection: LiveConnection | null
 }) {
-  const { status, report } = live
+  const { status, report, setVisible } = live
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
-  // The guest is positioned by the main process from this rectangle, so moving the surface
-  // means measuring again: retracted it is 0×0, expanded it is the real one.
-  useEffect(() => { report() }, [report, retracted])
+  // A retracted surface is hidden, not resized: main refuses a rectangle with no visible
+  // area, so a 0×0 measurement would leave the guest painting over the comments at its last
+  // rectangle. Expanding re-measures first and then shows the guest, so it reappears where
+  // the columns put it. `status.mounted` is in the keys because a live opened while the
+  // viewer is retracted has to be hidden as soon as it exists.
+  useEffect(() => {
+    if (retracted) {
+      void setVisible(false)
+      return
+    }
+    report()
+    void setVisible(true)
+  }, [retracted, status.mounted, report, setVisible])
 
   return <section aria-labelledby="column-live" className="flex min-h-0 min-w-0">
     <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
@@ -149,8 +159,8 @@ export function LiveColumn({ live, liveConnection }: {
           {retracted ? <ChevronsUpIcon aria-hidden="true" /> : <ChevronsDownIcon aria-hidden="true" />}
         </Button>
       </CardHeader>
-      {/* Retracted, this region leaves the layout through the `hidden` attribute, which is
-          what the main process reads as a 0×0 rectangle. The guest itself stays mounted. */}
+      {/* Retracted, this region leaves the layout through the `hidden` attribute. The guest
+          itself stays mounted and is taken off screen by main, not shrunk to nothing. */}
       <div
         id={LIVE_VIEWER_ID}
         role="region"
