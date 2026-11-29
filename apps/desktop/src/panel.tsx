@@ -572,16 +572,6 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
           <span aria-hidden="true" className={cn('size-2 rounded-full', liveDot)} />
           {liveState}
         </Badge>
-        {/* Named for what it does: it closes the live session in the app, which is the surface
-            the operator opened. 'Finalizar live' stays reserved for the business action that
-            ends the commercial live, and no backend mutation can do that yet. Outline, not
-            primary: the channel group carries the primary action. */}
-        <Button
-          variant="outline"
-          disabled={!live.status.mounted}
-          title={live.status.mounted ? undefined : 'Requiere un live abierto'}
-          onClick={() => { void live.unmount() }}
-        >Cerrar el live</Button>
         <Button
           variant="ghost"
           size="icon"

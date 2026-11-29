@@ -74,7 +74,17 @@ export function useLiveControl() {
     }
   }
 
-  return { ...live, channel, setChannel, handle, requested, opening, problem, canOpen, open }
+  // One action, not two: the same control opens the live and closes it. The bar's button asks
+  // this what the live is doing now instead of keeping a second button for the other half.
+  async function toggle() {
+    if (status.mounted) {
+      await live.unmount()
+      return
+    }
+    await open()
+  }
+
+  return { ...live, channel, setChannel, handle, requested, opening, problem, canOpen, open, toggle }
 }
 
 export type LiveControl = ReturnType<typeof useLiveControl>
@@ -107,7 +117,12 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
         aria-invalid={live.problem && live.handle ? true : undefined}
       />
     </div>
-    <Button onClick={() => { void live.open() }} disabled={!live.canOpen} aria-describedby={reasonId}>Abrir el live</Button>
+    <Button
+      onClick={() => { void live.toggle() }}
+      // Open needs a usable handle; closing never needs one.
+      disabled={live.status.mounted ? false : !live.canOpen}
+      aria-describedby={reasonId}
+    >{live.status.mounted ? 'Cerrar el live' : 'Abrir el live'}</Button>
   </div>
 }
 

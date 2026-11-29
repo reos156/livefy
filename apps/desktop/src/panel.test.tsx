@@ -133,7 +133,8 @@ describe('panel — the empty three-column dashboard', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
 
-    expect((screen.getByRole('button', { name: 'Cerrar el live' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Cerrar el live' })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Conectá tu primer live' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('renders the unimplemented destinations as disabled and the reachable ones as enabled', () => {
@@ -805,7 +806,7 @@ describe('panel — the live column header', () => {
     const banner = screen.getByRole('banner')
     expect(field.closest('header')).toBe(banner)
     expect(within(banner).getByText('Mundo Kawaii')).toBeTruthy()
-    expect(within(banner).getByRole('button', { name: 'Cerrar el live' })).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
     expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
     // The field is not inside any card: the live column is the only card it used to sit in.
     expect(field.closest('[data-slot="card"]')).toBeNull()
@@ -994,8 +995,10 @@ describe('panel — the live state in the top bar', () => {
     return (dot as HTMLElement).className.split(/\s+/).find(name => name.startsWith('bg-')) ?? ''
   }
 
-  function closeLive(): HTMLButtonElement {
-    return screen.getByRole('button', { name: 'Cerrar el live' }) as HTMLButtonElement
+  // One control for the live, not two: it opens while no surface is open and closes while one
+  // is, and this finds it by either label.
+  function liveAction(): HTMLButtonElement {
+    return screen.getByRole('button', { name: /^(Abrir|Cerrar) el live$/ }) as HTMLButtonElement
   }
 
   async function openedLive() {
@@ -1006,29 +1009,32 @@ describe('panel — the live state in the top bar', () => {
     return bridge
   }
 
-  it('starts disconnected and says what ending the live needs', () => {
+  it('starts disconnected, with one action that opens the live and says what it needs', () => {
     renderWithSurface()
 
     expect(badgeText()).toBe('Desconectado')
-    expect(closeLive().disabled).toBe(true)
-    expect(closeLive().title).toBe('Requiere un live abierto')
+    expect(liveAction().textContent).toBe('Abrir el live')
+    expect(liveAction().disabled).toBe(true)
+    expect(describedText(liveAction())).toContain('Escribí el handle del canal')
   })
 
   it('follows the surface from connecting to connected and back when the live ends', async () => {
     const bridge = await openedLive()
 
     expect(badgeText()).toBe('Conectando')
-    expect(closeLive().disabled).toBe(false)
+    expect(liveAction().disabled).toBe(false)
 
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
     expect(badgeText()).toBe('Conectado')
 
-    fireEvent.click(closeLive())
+    fireEvent.click(liveAction())
     await act(async () => {})
 
     expect(bridge.api.unmount).toHaveBeenCalled()
     expect(badgeText()).toBe('Desconectado')
-    expect(closeLive().disabled).toBe(true)
+    // The same control, back to opening: the handle is still typed, so it is ready again.
+    expect(liveAction().textContent).toBe('Abrir el live')
+    expect(liveAction().disabled).toBe(false)
   })
 
   it('names a failed load as Error instead of leaving the badge on Conectado', async () => {
@@ -1038,7 +1044,7 @@ describe('panel — the live state in the top bar', () => {
 
     expect(badgeText()).toBe('Error')
     // A failed surface still owns the guest, so the operator can still end it.
-    expect(closeLive().disabled).toBe(false)
+    expect(liveAction().disabled).toBe(false)
   })
 
   // The dot is the accent, not the signal: the label beside it always says the state in words.
@@ -1089,12 +1095,13 @@ describe('panel — the live state in the top bar', () => {
     expect(badge.className).toContain('text-sm')
   })
 
-  it('keeps a single close control: the end action, not a second icon in the channel bar', async () => {
+  it('keeps one action for the live instead of an open button and a close button', async () => {
     const bridge = await openedLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
 
+    expect(screen.getAllByRole('button', { name: /^(Abrir|Cerrar) el live$/ })).toHaveLength(1)
+    expect(liveAction().textContent).toBe('Cerrar el live')
     expect(screen.queryByRole('button', { name: 'Cerrar visor' })).toBeNull()
-    expect(closeLive()).toBeTruthy()
   })
 })
 
