@@ -170,12 +170,12 @@ function Column({ id, title, aside, header, children }: {
 }) {
   return <section aria-labelledby={id} className="flex min-h-0 min-w-0">
     <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
-      <CardHeader className="flex flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
+      <CardHeader className="flex min-h-9 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
         <h2 id={id} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">{title}</h2>
         {aside && <div className={cn('flex items-center gap-2', !header && 'ml-auto')}>{aside}</div>}
         {header && <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">{header}</div>}
       </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-2 py-2.5">{children}</CardContent>
+      <CardContent className="flex min-h-0 flex-1 flex-col gap-2 py-2">{children}</CardContent>
     </Card>
   </section>
 }
@@ -514,9 +514,14 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   // The dashboard query still carries `metrics`; the panel stopped painting them and only
   // reads the shop identity, the live connection and the leads it already had.
   const { liveConnection } = stats
-  // S11: ending the commercial live is explicit, and it is only possible while a live
-  // is connected. Closing the app stops the local runner, not the live.
-  const canEndLive = liveConnection === 'connected'
+  // The badge reports the live the operator is watching: the surface, when one is open, and
+  // the state the backend reports otherwise. Deriving it only from the backend left it on
+  // "Desconectado" with a live playing next to it.
+  const liveState = live.status.mounted
+    ? live.status.state === 'ready'
+      ? 'Conectado'
+      : live.status.state === 'failed' ? 'Error' : 'Conectando'
+    : liveConnection ? connectionCopy[liveConnection] : 'Desconectado'
   return <div className={cn(
     'grid bg-background text-foreground',
     collapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
@@ -530,7 +535,7 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
       onOpenStore={onEditStore}
     />
     <div className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2.5">
+      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2">
         <ShopIdentity name={stats.shopName} />
         <Separator orientation="vertical" aria-hidden="true" />
         {/* The field that opens the live sits next to the shop it belongs to; the column
@@ -538,11 +543,18 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
         <LiveChannelBar live={live} />
         <span className="flex-1" />
         <Badge variant="outline" className="gap-1.5">
-          <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground" />
-          {liveConnection ? connectionCopy[liveConnection] : 'Desconectado'}
+          <span aria-hidden="true" className={cn('size-1.5 rounded-full', liveState === 'Conectado' ? 'bg-foreground' : 'bg-muted-foreground')} />
+          {liveState}
         </Badge>
-        {/* Outline, not primary: the channel group already carries the one primary action. */}
-        <Button variant="outline" disabled={!canEndLive} title={canEndLive ? undefined : 'Requiere un live conectado'}>Finalizar live</Button>
+        {/* Ending the live closes the surface: the guest is what the operator opened. There is
+            no backend mutation that ends a commercial live yet, so this does not pretend to
+            reach one. Outline, not primary: the channel group carries the primary action. */}
+        <Button
+          variant="outline"
+          disabled={!live.status.mounted}
+          title={live.status.mounted ? undefined : 'Requiere un live abierto'}
+          onClick={() => { void live.unmount() }}
+        >Finalizar live</Button>
         <Button
           variant="ghost"
           size="icon"

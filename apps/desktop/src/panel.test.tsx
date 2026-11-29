@@ -289,7 +289,7 @@ describe('panel — the channel field', () => {
     fireEvent.click(openLiveButton())
     await act(async () => {})
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar visor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar live' }))
     await act(async () => {})
 
     expect(channelInput().value).toBe('mundokawaii')
@@ -378,8 +378,8 @@ describe('panel — the live surface', () => {
     expect(bridge.calls.filter(call => call !== 'bounds')).toEqual(['mount', 'unmount', 'mount'])
     // The retry asks for the channel that failed, not for whatever the field holds now.
     expect(bridge.api.mount).toHaveBeenLastCalledWith('mundokawaii')
-    // The retry re-attaches, so the explicit close is still there afterwards.
-    expect(screen.getByRole('button', { name: 'Cerrar visor' })).toBeTruthy()
+    // The retry re-attaches, so the end action is enabled again afterwards.
+    expect((screen.getByRole('button', { name: 'Finalizar live' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('states the empty column only before the operator asks for the live', async () => {
@@ -460,7 +460,7 @@ describe('panel — the live surface', () => {
 
     await orderLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar visor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Finalizar live' }))
     await act(async () => {})
 
     expect(bridge.api.unmount).toHaveBeenCalledOnce()
@@ -932,7 +932,7 @@ describe('panel — the live card regions', () => {
 
     expect(bridge.api.unmount).not.toHaveBeenCalled()
     expect(bridge.api.mount).toHaveBeenCalledOnce()
-    expect(screen.getByRole('button', { name: 'Cerrar visor' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Finalizar live' })).toBeTruthy()
   })
 
   // jsdom has no layout, so the flex basis is the artifact, like the viewer's floor above:
@@ -976,5 +976,69 @@ describe('panel — the live card regions', () => {
     expect(within(comments).queryAllByRole('listitem')).toHaveLength(0)
     expect(within(comments).queryByRole('log')).toBeNull()
     expect(within(comments).queryByRole('switch')).toBeNull()
+  })
+})
+
+// The badge used to read the backend state alone, so it stayed on "Desconectado" with a live
+// playing next to it. It now reports the surface the operator opened, and "Finalizar live" is
+// the single close action: the X that duplicated it in the channel bar is gone.
+describe('panel — the live state in the top bar', () => {
+  function badgeText(): string {
+    return within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/).textContent ?? ''
+  }
+
+  function endLive(): HTMLButtonElement {
+    return screen.getByRole('button', { name: 'Finalizar live' }) as HTMLButtonElement
+  }
+
+  async function openedLive() {
+    const bridge = renderWithSurface()
+    typeChannel('mundokawaii')
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    return bridge
+  }
+
+  it('starts disconnected and says what ending the live needs', () => {
+    renderWithSurface()
+
+    expect(badgeText()).toBe('Desconectado')
+    expect(endLive().disabled).toBe(true)
+    expect(endLive().title).toBe('Requiere un live abierto')
+  })
+
+  it('follows the surface from connecting to connected and back when the live ends', async () => {
+    const bridge = await openedLive()
+
+    expect(badgeText()).toBe('Conectando')
+    expect(endLive().disabled).toBe(false)
+
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+    expect(badgeText()).toBe('Conectado')
+
+    fireEvent.click(endLive())
+    await act(async () => {})
+
+    expect(bridge.api.unmount).toHaveBeenCalled()
+    expect(badgeText()).toBe('Desconectado')
+    expect(endLive().disabled).toBe(true)
+  })
+
+  it('names a failed load as Error instead of leaving the badge on Conectado', async () => {
+    const bridge = await openedLive()
+
+    act(() => bridge.emit({ mounted: true, state: 'failed', reason: 'NAME_NOT_RESOLVED' }))
+
+    expect(badgeText()).toBe('Error')
+    // A failed surface still owns the guest, so the operator can still end it.
+    expect(endLive().disabled).toBe(false)
+  })
+
+  it('keeps a single close control: the end action, not a second icon in the channel bar', async () => {
+    const bridge = await openedLive()
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    expect(screen.queryByRole('button', { name: 'Cerrar visor' })).toBeNull()
+    expect(endLive()).toBeTruthy()
   })
 })

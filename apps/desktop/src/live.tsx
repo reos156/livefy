@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ChevronsDownIcon, ChevronsUpIcon, XIcon } from 'lucide-react'
+import { ChevronsDownIcon, ChevronsUpIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardHeader } from '@/components/ui/card'
@@ -104,15 +104,6 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
       />
     </div>
     <Button onClick={() => { void live.open() }} disabled={!live.canOpen} aria-describedby={reasonId}>Abrir el live</Button>
-    {live.status.mounted && <Button
-      variant="outline"
-      size="icon-sm"
-      aria-label="Cerrar visor"
-      title="Cerrar visor"
-      onClick={() => { void live.unmount() }}
-    >
-      <XIcon aria-hidden="true" />
-    </Button>}
   </div>
 }
 
@@ -143,7 +134,7 @@ export function LiveColumn({ live, liveConnection }: {
 
   return <section aria-labelledby="column-live" className="flex min-h-0 min-w-0">
     <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
-      <CardHeader className="flex flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
+      <CardHeader className="flex min-h-9 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
         <h2 id="column-live" className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Live de TikTok</h2>
         {liveConnection !== null && <span className="text-xs text-muted-foreground">{connectionCopy[liveConnection]}</span>}
         <span className="flex-1" />
