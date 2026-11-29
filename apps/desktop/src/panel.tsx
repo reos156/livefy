@@ -13,39 +13,18 @@ import {
   SunIcon,
   UserRoundIcon,
   UsersIcon,
-  XIcon,
   type LucideIcon,
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
-import { Spinner } from '@/components/ui/spinner'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { LogoutButton, useLogout } from './lib/session'
-import { useLiveSurface } from './lib/live-surface'
 import { dashboardFunctions, type LiveConnection } from './lib/shop-api'
 import { WaitingScreen } from './components/waiting-screen'
-
-// Operator copy for the state the backend reports. `null` is not a state of its own:
-// it means there is no live, which the operator reads as disconnected. After the six-state
-// legend left the column, this map is the only place those states reach the screen, through
-// the top bar badge.
-const connectionCopy: Record<LiveConnection, string> = {
-  connected: 'Conectado',
-  reconnecting: 'Reconectando',
-  offline: 'Sin conexión',
-  'suspended-risk': 'Suspendido',
-  disconnected: 'Desconectado',
-  ended: 'Finalizado',
-}
-
-// The explanation both disabled controls point at: there is one shop per operator and
-// no notification system, so the controls stay inert instead of implying a feature.
+import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
 
 // The project's tokens already answer to `.dark` on the document root, so the toggle owns
 // that single class and reports its state through `aria-pressed`.
@@ -199,127 +178,6 @@ function Column({ id, title, aside, header, children }: {
       <CardContent className="flex min-h-0 flex-1 flex-col gap-2 py-2.5">{children}</CardContent>
     </Card>
   </section>
-}
-
-// The handle rule the open button reads. The authoritative copy lives in the main process
-// (`electron/live-surface.cjs`), which validates it before building the address and
-// loading it; this copy only decides whether the button is enabled and which reason the
-// operator reads. The renderer never builds or names a URL.
-const CHANNEL_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
-const CHANNEL_REASON_ID = 'live-channel-reason'
-
-function channelProblem(raw: string): string | null {
-  const value = raw.trim()
-  if (!value) return 'Escribí el handle del canal para abrir el live.'
-  if (!CHANNEL_PATTERN.test(value)) {
-    return 'Ese handle no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres, sin la arroba.'
-  }
-  return null
-}
-
-function LiveColumn() {
-  const live = useLiveSurface()
-  const { status } = live
-  // Session state, not persisted: the last handle typed survives while the panel stays
-  // mounted, and the retry asks for the channel that actually failed.
-  const [channel, setChannel] = useState('')
-  const [requested, setRequested] = useState<string | null>(null)
-  const [opening, setOpening] = useState(false)
-  const handle = channel.trim()
-  const problem = channelProblem(channel)
-  // The field is the only way in, so the button stays inert until what it would open is a
-  // channel main will accept.
-  const canOpen = live.available && !problem && !status.mounted && !opening
-  // The explanation only exists while there is one to give, so the field and the button
-  // never point at an element that was not rendered.
-  const reasonId = problem ? CHANNEL_REASON_ID : undefined
-
-  async function open() {
-    if (!canOpen) return
-    setOpening(true)
-    try {
-      await live.mount(handle)
-      setRequested(handle)
-    } finally {
-      setOpening(false)
-    }
-  }
-
-  // The field lives in the header: it is what the column is about, and keeping it out of
-  // the body leaves the body's whole remainder to the viewer.
-  // One row: the column title already names the area, so the field's label is for assistive
-  // technology only and never takes a line of its own at any column width.
-  const channelField = <>
-    <Label htmlFor="live-channel" className="sr-only">Canal de TikTok</Label>
-    <div className="flex min-w-0 flex-1 items-center gap-1.5">
-      {/* The arroba is a fixed part of the address, never something the operator types. */}
-      <span aria-hidden="true" className="text-muted-foreground">@</span>
-      <Input
-        id="live-channel"
-        className="min-w-0 flex-1"
-        value={channel}
-        onChange={event => setChannel(event.target.value)}
-        placeholder="handle"
-        autoComplete="off"
-        spellCheck={false}
-        aria-describedby={reasonId}
-        aria-invalid={problem && handle ? true : undefined}
-      />
-    </div>
-    <Button onClick={() => { void open() }} disabled={!canOpen} aria-describedby={reasonId}>Abrir el live</Button>
-    {status.mounted && <Button
-      variant="outline"
-      size="icon-sm"
-      aria-label="Cerrar visor"
-      title="Cerrar visor"
-      onClick={() => { void live.unmount() }}
-    >
-      <XIcon aria-hidden="true" />
-    </Button>}
-  </>
-
-  return <Column
-    id="column-live"
-    title="Live de TikTok"
-    // The operator opens the live explicitly. The surface is owned by the main process, so
-    // this sends a channel instead of embedding anything in this document.
-    header={live.available
-      ? channelField
-      : <Button disabled aria-describedby="first-live-note">Conectá tu primer live</Button>}
-  >
-    {/* The reason the button is inert is visible text and the button points at it, so the
-        explanation is not carried by an attribute alone. */}
-    {live.available
-      ? problem && <p id={CHANNEL_REASON_ID} className="text-xs text-muted-foreground">{problem}</p>
-      : <p id="first-live-note" className="text-xs text-muted-foreground">La conexión de lives llega en la próxima etapa.</p>}
-    {status.state === 'failed' && <Alert variant="destructive" role="alert">
-      <AlertDescription>{`TikTok no cargó: ${status.reason}. Revisá la conexión y reintentá.`}</AlertDescription>
-      <AlertAction>
-        <Button variant="outline" size="xs" onClick={() => { if (requested) void live.restart(requested) }}>Reintentar</Button>
-      </AlertAction>
-    </Alert>}
-    {/* One status element: the spinner is decoration next to the sentence, not a second
-        announcement of the same load. */}
-    {status.state === 'loading' && <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
-      <Spinner aria-hidden="true" role="presentation" /> Cargando TikTok…
-    </p>}
-    {/* The guest paints over this rectangle, so the empty state belongs to `idle` alone:
-        during a load or after a failure it would contradict what the column just said. The
-        viewer takes the rest of the column but keeps a floor, so a narrow column can never
-        collapse it to nothing. */}
-    <div
-      ref={live.frame}
-      role="region"
-      aria-label="Superficie del live de TikTok"
-      aria-busy={status.state === 'loading' || undefined}
-      className="grid min-h-40 flex-1 place-items-center overflow-hidden rounded-lg border border-dashed border-border bg-muted p-4 text-center"
-    >
-      {status.state === 'idle' && <div>
-        <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
-        <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada, sin Node y con sandbox.</p>
-      </div>}
-    </div>
-  </Column>
 }
 
 function ProductsColumn() {
@@ -582,10 +440,12 @@ function ColumnSeparator({ index, label, width, min, max, onResize }: {
   </div>
 }
 
-function Workspace({ shopName, leadCount, narrow }: {
+function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
   shopName: string
   leadCount: number
   narrow: boolean
+  live: LiveControl
+  liveConnection: LiveConnection | null
 }) {
   const columns = useColumnWidths(narrow)
   // One column below the artboard breakpoint, and one column when the measured width cannot
@@ -609,7 +469,7 @@ function Workspace({ shopName, leadCount, narrow }: {
       )}
       style={stacked ? undefined : ({ gridTemplateColumns: template } as CSSProperties)}
     >
-      <LiveColumn />
+      <LiveColumn live={live} liveConnection={liveConnection} />
       {!stacked && <ColumnSeparator
         index={0}
         label="Ancho de la columna Live de TikTok"
@@ -641,6 +501,9 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const [collapsed, setCollapsed] = useState(false)
   const { dark, toggle: toggleTheme } = useThemeToggle()
   const narrow = useNarrowWorkspace()
+  // The live control belongs to the panel: the top bar opens the live and the guest's
+  // release is tied to the panel unmounting, so both read one instance of it.
+  const live = useLiveControl()
   if (stats === undefined) return <WaitingScreen label="Cargando tu panel" />
   // The dashboard query still carries `metrics`; the panel stopped painting them and only
   // reads the shop identity, the live connection and the leads it already had.
@@ -661,14 +524,19 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
       onOpenStore={onEditStore}
     />
     <div className="flex min-h-0 min-w-0 flex-col">
-      <header className="flex items-center gap-2.5 border-b border-border bg-card px-4 py-2.5">
+      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2.5">
         <ShopIdentity name={stats.shopName} />
+        <Separator orientation="vertical" aria-hidden="true" />
+        {/* The field that opens the live sits next to the shop it belongs to; the column
+            below keeps the surface it opens. */}
+        <LiveChannelBar live={live} />
         <span className="flex-1" />
         <Badge variant="outline" className="gap-1.5">
           <span aria-hidden="true" className="size-1.5 rounded-full bg-muted-foreground" />
           {liveConnection ? connectionCopy[liveConnection] : 'Desconectado'}
         </Badge>
-        <Button disabled={!canEndLive} title={canEndLive ? undefined : 'Requiere un live conectado'}>Finalizar live</Button>
+        {/* Outline, not primary: the channel group already carries the one primary action. */}
+        <Button variant="outline" disabled={!canEndLive} title={canEndLive ? undefined : 'Requiere un live conectado'}>Finalizar live</Button>
         <Button
           variant="ghost"
           size="icon"
@@ -685,6 +553,8 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
         shopName={stats.shopName}
         leadCount={stats.lives.length}
         narrow={narrow}
+        live={live}
+        liveConnection={liveConnection}
       />
     </div>
   </div>

@@ -233,7 +233,9 @@ describe('panel — dashboard chrome', () => {
     for (const state of ['connected', 'reconnecting', 'offline', 'suspended-risk', 'disconnected', 'ended']) {
       expect(screen.queryByText(state)).toBeNull()
     }
-    expect(screen.getByText('Conectado')).toBeTruthy()
+    // The state now reaches the screen twice: the badge and the live column header. The
+    // badge belongs to the top bar, so that is where this is asserted.
+    expect(within(screen.getByRole('banner')).getByText('Conectado')).toBeTruthy()
     // The ingestor line and its note left the column with the legend: while there is no
     // ingestor, the only honest thing those rows said was that nothing was measured.
     expect(screen.queryByText(/Ingestor:/)).toBeNull()
@@ -407,14 +409,17 @@ describe('panel — the live surface', () => {
   it('leaves the viewer the remaining height of the column, without an inner scroll', async () => {
     renderWithSurface()
 
+    // The region is the strip the column owns; the frame inside it is the rectangle the
+    // guest paints over, and it is the one that keeps a floor.
     const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
-    const classes = viewer.className.split(/\s+/)
+    const frame = viewer.querySelector('.min-h-40') as HTMLElement
+    expect(frame).toBeTruthy()
+    const classes = frame.className.split(/\s+/)
     expect(classes).toContain('flex-1')
     expect(classes).toContain('min-h-40')
     expect(classes).not.toContain('overflow-auto')
 
-    const body = viewer.parentElement as HTMLElement
-    const bodyClasses = body.className.split(/\s+/)
+    const bodyClasses = viewer.className.split(/\s+/)
     expect(bodyClasses).toContain('flex-col')
     expect(bodyClasses).toContain('min-h-0')
     expect(bodyClasses).not.toContain('overflow-auto')
@@ -719,14 +724,19 @@ describe('panel — the live column header', () => {
     render(<Panel onEditStore={() => {}} />)
   }
 
-  it('keeps the title, the channel field and the actions in one header row', () => {
+  // The channel field left the column for the top bar: it is what opens the live, and the
+  // column header now spends its row on the live itself.
+  it('keeps the channel field in the top bar, next to the shop and the live action', () => {
     renderPanel()
 
     const field = screen.getByLabelText('Canal de TikTok')
-    const header = field.closest('[data-slot="card-header"]')
-    expect(header).toBeTruthy()
-    expect(within(header as HTMLElement).getByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeTruthy()
-    expect(within(header as HTMLElement).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
+    const banner = screen.getByRole('banner')
+    expect(field.closest('header')).toBe(banner)
+    expect(within(banner).getByText('Mundo Kawaii')).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Finalizar live' })).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
+    // The field is not inside any card: the live column is the only card it used to sit in.
+    expect(field.closest('[data-slot="card"]')).toBeNull()
   })
 
   it('labels the channel field for assistive technology without spending a visible line', () => {
@@ -750,5 +760,96 @@ describe('panel — the live column header', () => {
     expect(button.disabled).toBe(true)
     const describedBy = button.getAttribute('aria-describedby') as string
     expect(document.getElementById(describedBy)?.textContent).toContain('Escribí el handle del canal')
+  })
+})
+
+// The chosen artboard is one card for the live column with two regions: the isolated surface
+// as a strip on top and the comments below it. Only the surface exists as data today, so the
+// comments region states its empty state instead of inventing a feed.
+describe('panel — the live card regions', () => {
+  function retractButton(name: 'Retraer el live' | 'Mostrar el live'): HTMLButtonElement {
+    return screen.getByRole('button', { name }) as HTMLButtonElement
+  }
+
+  function viewerRegion(): HTMLElement {
+    return screen.getByRole('region', { name: 'Superficie del live de TikTok' })
+  }
+
+  function commentsRegion(): HTMLElement {
+    return screen.getByRole('region', { name: 'Comentarios' })
+  }
+
+  it('splits the live column into exactly the viewer and the comments regions', () => {
+    renderWithSurface()
+
+    const column = screen.getByRole('region', { name: 'Live de TikTok' })
+    const regions = within(column).getAllByRole('region')
+
+    expect(regions).toHaveLength(2)
+    expect(regions[0]).toBe(viewerRegion())
+    expect(regions[1]).toBe(commentsRegion())
+  })
+
+  it('retracts the viewer, keeps the comments region and restores both', () => {
+    renderWithSurface()
+    const viewer = viewerRegion()
+    const comments = commentsRegion()
+    const toggle = retractButton('Retraer el live')
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(viewer.id)
+    expect(viewer.hasAttribute('hidden')).toBe(false)
+
+    fireEvent.click(toggle)
+
+    const restore = retractButton('Mostrar el live')
+    expect(restore.getAttribute('aria-expanded')).toBe('false')
+    expect(viewer.hasAttribute('hidden')).toBe(true)
+    expect(comments.hasAttribute('hidden')).toBe(false)
+    // Retracted, the comments region is the only one left with height to claim.
+    expect(comments.className.split(/\s+/)).toContain('flex-1')
+    expect(comments.className.split(/\s+/)).toContain('min-h-0')
+
+    fireEvent.click(restore)
+
+    expect(retractButton('Retraer el live').getAttribute('aria-expanded')).toBe('true')
+    expect(viewer.hasAttribute('hidden')).toBe(false)
+    expect(comments.hasAttribute('hidden')).toBe(false)
+  })
+
+  // The guest lives in the main process. Retracting moves its rectangle, it never releases it.
+  it('re-measures the guest on retract and expand, without unmounting it', async () => {
+    const bridge = renderWithSurface()
+
+    typeChannel('mundokawaii')
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+    const before = bridge.api.setBounds.mock.calls.length
+
+    fireEvent.click(retractButton('Retraer el live'))
+    await act(async () => {})
+    expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(before)
+
+    const retracted = bridge.api.setBounds.mock.calls.length
+    fireEvent.click(retractButton('Mostrar el live'))
+    await act(async () => {})
+    expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(retracted)
+
+    expect(bridge.api.unmount).not.toHaveBeenCalled()
+    expect(bridge.api.mount).toHaveBeenCalledOnce()
+  })
+
+  it('states the comments empty state and renders no comment rows', () => {
+    renderWithSurface()
+    const comments = commentsRegion()
+
+    expect(within(comments).getByRole('heading', { level: 3, name: 'Comentarios' })).toBeTruthy()
+    expect(within(comments).getByText('Sin comentarios todavía')).toBeTruthy()
+    expect(within(comments).getByText('La lectura de comentarios llega en la próxima etapa.')).toBeTruthy()
+    // A feed and a reader count are exactly what does not exist yet.
+    expect(within(comments).queryAllByRole('listitem')).toHaveLength(0)
+    expect(within(comments).queryByRole('log')).toBeNull()
+    expect(within(comments).queryByRole('switch')).toBeNull()
   })
 })

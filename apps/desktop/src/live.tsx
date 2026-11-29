@@ -1,0 +1,207 @@
+import { useEffect, useState } from 'react'
+import { ChevronsDownIcon, ChevronsUpIcon, XIcon } from 'lucide-react'
+import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
+import { Button } from '@/components/ui/button'
+import { Card, CardHeader } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/spinner'
+import { useLiveSurface } from './lib/live-surface'
+import type { LiveConnection } from './lib/shop-api'
+
+// Operator copy for the state the backend reports. `null` is not a state of its own:
+// it means there is no live, which the operator reads as disconnected. The top bar badge
+// and the live column header are the two places these states reach the screen.
+export const connectionCopy: Record<LiveConnection, string> = {
+  connected: 'Conectado',
+  reconnecting: 'Reconectando',
+  offline: 'Sin conexión',
+  'suspended-risk': 'Suspendido',
+  disconnected: 'Desconectado',
+  ended: 'Finalizado',
+}
+
+// The handle rule the open button reads. The authoritative copy lives in the main process
+// (`electron/live-surface.cjs`), which validates it before building the address and
+// loading it; this copy only decides whether the button is enabled and which reason the
+// operator reads. The renderer never builds or names a URL.
+const CHANNEL_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
+const CHANNEL_REASON_ID = 'live-channel-reason'
+// The rectangle the guest paints over. The retract control points at it, and retracting it
+// is what takes the guest to a 0×0 rectangle instead of releasing it.
+const LIVE_VIEWER_ID = 'live-viewer'
+const LIVE_COMMENTS_ID = 'live-comments-title'
+
+function channelProblem(raw: string): string | null {
+  const value = raw.trim()
+  if (!value) return 'Escribí el handle del canal para abrir el live.'
+  if (!CHANNEL_PATTERN.test(value)) {
+    return 'Ese handle no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres, sin la arroba.'
+  }
+  return null
+}
+
+// The live control is owned by the panel, not by the column: the field that opens the live
+// lives in the top bar and the surface lifetime has to be the panel's, because the guest is
+// a sibling of this document and only a panel unmount releases it. The hook returns that
+// same object to the bar and to the column, so both read one state.
+export function useLiveControl() {
+  const live = useLiveSurface()
+  const { status } = live
+  // Session state, not persisted: the last handle typed survives while the panel stays
+  // mounted, and the retry asks for the channel that actually failed.
+  const [channel, setChannel] = useState('')
+  const [requested, setRequested] = useState<string | null>(null)
+  const [opening, setOpening] = useState(false)
+  const handle = channel.trim()
+  const problem = channelProblem(channel)
+  // The field is the only way in, so the button stays inert until what it would open is a
+  // channel main will accept.
+  const canOpen = live.available && !problem && !status.mounted && !opening
+
+  async function open() {
+    if (!canOpen) return
+    setOpening(true)
+    try {
+      await live.mount(handle)
+      setRequested(handle)
+    } finally {
+      setOpening(false)
+    }
+  }
+
+  return { ...live, channel, setChannel, handle, requested, opening, problem, canOpen, open }
+}
+
+export type LiveControl = ReturnType<typeof useLiveControl>
+
+// The top bar group that opens the live. The column title already names the area, so the
+// field's label is for assistive technology only and never takes a line of its own.
+export function LiveChannelBar({ live }: { live: LiveControl }) {
+  // Without the native surface there is nothing this field could open, so the bar keeps the
+  // inert call to action and the column explains why.
+  if (!live.available) {
+    return <Button disabled aria-describedby="first-live-note">Conectá tu primer live</Button>
+  }
+  // The explanation only exists while there is one to give, so the field and the button
+  // never point at an element that was not rendered.
+  const reasonId = live.problem ? CHANNEL_REASON_ID : undefined
+  return <div className="flex min-w-0 flex-wrap items-center gap-2">
+    <Label htmlFor="live-channel" className="sr-only">Canal de TikTok</Label>
+    <div className="flex items-center gap-1.5">
+      {/* The arroba is a fixed part of the address, never something the operator types. */}
+      <span aria-hidden="true" className="text-muted-foreground">@</span>
+      <Input
+        id="live-channel"
+        className="w-32 min-w-0"
+        value={live.channel}
+        onChange={event => live.setChannel(event.target.value)}
+        placeholder="handle"
+        autoComplete="off"
+        spellCheck={false}
+        aria-describedby={reasonId}
+        aria-invalid={live.problem && live.handle ? true : undefined}
+      />
+    </div>
+    <Button onClick={() => { void live.open() }} disabled={!live.canOpen} aria-describedby={reasonId}>Abrir el live</Button>
+    {live.status.mounted && <Button
+      variant="outline"
+      size="icon-sm"
+      aria-label="Cerrar visor"
+      title="Cerrar visor"
+      onClick={() => { void live.unmount() }}
+    >
+      <XIcon aria-hidden="true" />
+    </Button>}
+  </div>
+}
+
+// The live column is one card with two regions: the surface the guest paints over and the
+// comments below it. Retracting moves the surface out of the layout without unmounting the
+// guest, so the column can hand its height to the comments and give it back unchanged.
+export function LiveColumn({ live, liveConnection }: {
+  live: LiveControl
+  liveConnection: LiveConnection | null
+}) {
+  const { status, report } = live
+  // Session state, not persisted: the operator retracts the surface for the session, and a
+  // reopened panel starts with the live visible again.
+  const [retracted, setRetracted] = useState(false)
+  // The guest is positioned by the main process from this rectangle, so moving the surface
+  // means measuring again: retracted it is 0×0, expanded it is the real one.
+  useEffect(() => { report() }, [report, retracted])
+
+  return <section aria-labelledby="column-live" className="flex min-h-0 min-w-0">
+    <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
+      <CardHeader className="flex flex-row flex-wrap items-center gap-2 border-b border-border py-2.5">
+        <h2 id="column-live" className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Live de TikTok</h2>
+        {liveConnection !== null && <span className="text-xs text-muted-foreground">{connectionCopy[liveConnection]}</span>}
+        <span className="flex-1" />
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-expanded={!retracted}
+          aria-controls={LIVE_VIEWER_ID}
+          aria-label={retracted ? 'Mostrar el live' : 'Retraer el live'}
+          title={retracted ? 'Mostrar el live' : 'Retraer el live'}
+          onClick={() => setRetracted(current => !current)}
+        >
+          {retracted ? <ChevronsUpIcon aria-hidden="true" /> : <ChevronsDownIcon aria-hidden="true" />}
+        </Button>
+      </CardHeader>
+      {/* Retracted, this region leaves the layout through the `hidden` attribute, which is
+          what the main process reads as a 0×0 rectangle. The guest itself stays mounted. */}
+      <div
+        id={LIVE_VIEWER_ID}
+        role="region"
+        aria-label="Superficie del live de TikTok"
+        hidden={retracted}
+        className="flex min-h-0 flex-1 flex-col gap-2 p-2.5"
+      >
+        {/* The reason the button is inert is visible text and the button points at it, so the
+            explanation is not carried by an attribute alone. */}
+        {live.available
+          ? live.problem && <p id={CHANNEL_REASON_ID} className="text-xs text-muted-foreground">{live.problem}</p>
+          : <p id="first-live-note" className="text-xs text-muted-foreground">La conexión de lives llega en la próxima etapa.</p>}
+        {status.state === 'failed' && <Alert variant="destructive" role="alert">
+          <AlertDescription>{`TikTok no cargó: ${status.reason}. Revisá la conexión y reintentá.`}</AlertDescription>
+          <AlertAction>
+            <Button variant="outline" size="xs" onClick={() => { if (live.requested) void live.restart(live.requested) }}>Reintentar</Button>
+          </AlertAction>
+        </Alert>}
+        {/* One status element: the spinner is decoration next to the sentence, not a second
+            announcement of the same load. */}
+        {status.state === 'loading' && <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+          <Spinner aria-hidden="true" role="presentation" /> Cargando TikTok…
+        </p>}
+        {/* The guest paints over this rectangle, so the empty state belongs to `idle` alone:
+            during a load or after a failure it would contradict what the column just said. The
+            viewer takes the rest of the region but keeps a floor, so a narrow column can never
+            collapse it to nothing. */}
+        <div
+          ref={live.frame}
+          aria-busy={status.state === 'loading' || undefined}
+          className="grid min-h-40 flex-1 place-items-center overflow-hidden rounded-lg border border-dashed border-border bg-muted p-4 text-center"
+        >
+          {status.state === 'idle' && <div>
+            <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
+            <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada, sin Node y con sandbox.</p>
+          </div>}
+        </div>
+      </div>
+      {/* No reader exists yet (the TikTools key answers 401), so the region states that
+          instead of painting a feed, a count or a scroll control that would invent data. */}
+      <div
+        role="region"
+        aria-labelledby={LIVE_COMMENTS_ID}
+        className="flex min-h-0 flex-1 flex-col gap-2 border-t border-border p-2.5"
+      >
+        <h3 id={LIVE_COMMENTS_ID} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Comentarios</h3>
+        <div className="flex min-h-40 flex-1 flex-col justify-center rounded-lg border border-dashed border-border bg-muted p-4 text-center">
+          <p className="text-xs font-medium text-foreground">Sin comentarios todavía</p>
+          <p className="text-xs text-muted-foreground">La lectura de comentarios llega en la próxima etapa.</p>
+        </div>
+      </div>
+    </Card>
+  </section>
+}
