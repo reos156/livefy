@@ -3,8 +3,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DashboardStats } from './lib/shop-api'
 
-const state = vi.hoisted(() => ({ stats: undefined as DashboardStats | undefined }))
-vi.mock('convex/react', () => ({ useQuery: () => state.stats }))
+const state = vi.hoisted(() => ({
+  stats: undefined as DashboardStats | undefined,
+  // What the stored shop records as its TikTok channel; `null` is a shop that has none.
+  shopHandle: 'mundokawaii' as string | null,
+}))
+vi.mock('convex/react', () => {
+  // The renderer subscribes with real function references; the name inside one is the only
+  // stable key a mock can read without importing the module under test. The shop is a query
+  // of its own, so the panel's channel comes from the same record the entry screen reads.
+  const referenced = (ref: object) => {
+    const [symbol] = Object.getOwnPropertySymbols(ref)
+    return (ref as Record<symbol, string>)[symbol]
+  }
+  return {
+    useQuery: (ref: object) => referenced(ref) === 'shops:current'
+      ? { tiktokBotHandle: state.shopHandle }
+      : state.stats,
+  }
+})
 
 import { Panel } from './panel'
 
@@ -20,7 +37,7 @@ const stats: DashboardStats = {
 
 afterEach(() => {
   cleanup()
-  Object.assign(state, { stats: undefined })
+  Object.assign(state, { stats: undefined, shopHandle: 'mundokawaii' })
   document.documentElement.classList.remove('dark')
   delete window.livefyLive
   vi.unstubAllGlobals()
@@ -59,21 +76,17 @@ function bridgeStub(mountFails = false) {
   return { api, calls, emit: (status: LiveSurfaceStatus) => emit?.(status) }
 }
 
-function renderWithSurface(mountFails = false) {
+function renderWithSurface({ mountFails = false, handle = 'mundokawaii' }: {
+  mountFails?: boolean
+  handle?: string | null
+} = {}) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const bridge = bridgeStub(mountFails)
   window.livefyLive = bridge.api
   state.stats = stats
+  state.shopHandle = handle
   const view = render(<Panel onEditStore={() => {}} />)
   return { ...bridge, view }
-}
-
-function channelInput(): HTMLInputElement {
-  return screen.getByLabelText('Canal de TikTok') as HTMLInputElement
-}
-
-function typeChannel(value: string) {
-  fireEvent.change(channelInput(), { target: { value } })
 }
 
 function openLiveButton(): HTMLButtonElement {
@@ -255,55 +268,86 @@ describe('panel — dashboard chrome', () => {
   })
 })
 
-describe('panel — the channel field', () => {
-  it('labels the handle field, keeps the arroba out of the input and shows it as an adornment', () => {
-    renderWithSurface()
+// S1/S5/S6: the live shows the channel the shop declares, and nothing in the panel lets an
+// operator name a different one. These three are the rules of that binding.
+describe('panel — the channel belongs to the shop', () => {
+  it('shows the shop channel in the top bar', () => {
+    renderWithSurface({ handle: 'balespi.import1' })
 
-    expect(channelInput().value).toBe('')
-    expect(channelInput().getAttribute('aria-describedby')).toBeTruthy()
-    expect(screen.getByText('@').getAttribute('aria-hidden')).toBe('true')
+    expect(within(screen.getByRole('banner')).getByText('balespi.import1')).toBeTruthy()
+    // The arroba is the bar's decoration, not part of the stored value.
+    expect(within(screen.getByRole('banner')).getByText('@').getAttribute('aria-hidden')).toBe('true')
   })
 
-  it('disables the open button while the field is empty and says what is missing', () => {
-    renderWithSurface()
+  it('offers no text input that could point the live at another shop', () => {
+    renderWithSurface({ handle: 'balespi.import1' })
+
+    // Not a labelled field, not a bare textbox: the bar states the channel, it never asks.
+    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(within(screen.getByRole('banner')).queryAllByRole('textbox')).toHaveLength(0)
+  })
+
+  it('leaves the live unopenable and states why when the shop has no channel', () => {
+    renderWithSurface({ handle: null })
 
     const button = openLiveButton()
     expect(button.disabled).toBe(true)
-    expect(describedText(button)).toContain('Escribí el handle')
+    // The reason is the shop's missing channel, never an instruction to type one.
+    expect(describedText(button)).toContain('no tiene un canal de TikTok')
+    expect(describedText(button)).not.toContain('Escribí')
+    expect(screen.queryByRole('textbox')).toBeNull()
+  })
+})
+
+// The channel used to be a field the operator typed in. It is now the shop's datum: these are
+// the same behaviours the field had — the arroba, the rule, the value main receives, what
+// survives a close — reading it from the shop record instead.
+describe('panel — the channel the shop declares', () => {
+  it('reads the handle as the shop stores it, with the arroba painted as an adornment', () => {
+    renderWithSurface({ handle: 'mundokawaii' })
+
+    const banner = screen.getByRole('banner')
+    expect(within(banner).getByText('mundokawaii')).toBeTruthy()
+    expect(within(banner).getByText('@').getAttribute('aria-hidden')).toBe('true')
+    // Nothing to fill in and nothing to describe: the value is not a control.
+    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
   })
 
-  it('disables the open button while the handle is invalid and states the rule', () => {
-    renderWithSurface()
+  // A shop stores the handle, and the arroba is the bar's decoration: main only accepts the
+  // handle itself, so the value is normalised before it is validated and mounted.
+  it('sends the shop handle to main without the arroba the bar paints', async () => {
+    const bridge = renderWithSurface({ handle: '  @balespi.import1  ' })
 
-    for (const invalid of ['a', 'a'.repeat(25), '@mundokawaii', 'mundo kawaii', 'mundo-kawaii']) {
-      typeChannel(invalid)
-      expect(openLiveButton().disabled).toBe(true)
-      expect(describedText(openLiveButton())).toContain('entre 2 y 24 caracteres')
-    }
-  })
-
-  it('enables the open button for a valid handle and sends only the handle to main', async () => {
-    const bridge = renderWithSurface()
-
-    typeChannel('  mundokawaii  ')
     expect(openLiveButton().disabled).toBe(false)
     fireEvent.click(openLiveButton())
     await act(async () => {})
 
-    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    expect(bridge.api.mount).toHaveBeenCalledWith('balespi.import1')
   })
 
-  it('keeps the last handle typed while the panel stays mounted', async () => {
-    const bridge = renderWithSurface()
+  it('keeps the open button inert while the shop channel is unusable and states the rule', () => {
+    for (const invalid of ['a', 'a'.repeat(25), 'mundo kawaii', 'mundo-kawaii']) {
+      const { view } = renderWithSurface({ handle: invalid })
+      expect(openLiveButton().disabled).toBe(true)
+      // Stated as a fact about the stored channel, never as something to retype.
+      expect(describedText(openLiveButton())).toContain('El canal de la tienda no sirve')
+      expect(describedText(openLiveButton())).toContain('entre 2 y 24 caracteres')
+      expect(describedText(openLiveButton())).not.toContain('Escribí')
+      view.unmount()
+    }
+  })
 
-    typeChannel('mundokawaii')
+  it('keeps showing the shop channel after the live closes', async () => {
+    const bridge = renderWithSurface({ handle: 'mundokawaii' })
+
     fireEvent.click(openLiveButton())
     await act(async () => {})
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar el live' }))
     await act(async () => {})
 
-    expect(channelInput().value).toBe('mundokawaii')
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
     expect(openLiveButton().disabled).toBe(false)
   })
 })
@@ -313,7 +357,6 @@ describe('panel — the channel field', () => {
 // without pretending the content is part of this document.
 describe('panel — the live surface', () => {
   async function orderLive() {
-    typeChannel('mundokawaii')
     fireEvent.click(openLiveButton())
     await act(async () => {})
   }
@@ -366,9 +409,8 @@ describe('panel — the live surface', () => {
   })
 
   it('names a channel main refused, instead of leaving the rectangle loading', async () => {
-    renderWithSurface(true)
+    renderWithSurface({ mountFails: true })
 
-    typeChannel('mundokawaii')
     fireEvent.click(openLiveButton())
     await act(async () => {})
 
@@ -790,10 +832,10 @@ describe('panel — the split keeps its own numbers', () => {
   })
 })
 
-// The first column's header is one row: title, channel field and actions. The label is only
-// for assistive technology, and the isolation sentence the operator asked to remove is gone.
+// The first column's header is one row: title and actions, and the channel lives in the top bar
+// as the shop's datum. The isolation sentence the operator asked to remove is gone.
 describe('panel — the live column header', () => {
-  function renderPanel() {
+  function renderPanel(handle: string | null = 'mundokawaii') {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
     window.livefyLive = {
       status: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: false, state: 'idle' })),
@@ -804,30 +846,31 @@ describe('panel — the live column header', () => {
       onStatus: () => () => {},
     }
     state.stats = stats
+    state.shopHandle = handle
     render(<Panel onEditStore={() => {}} />)
   }
 
-  // The channel field left the column for the top bar: it is what opens the live, and the
-  // column header now spends its row on the live itself.
-  it('keeps the channel field in the top bar, next to the shop and the live action', () => {
+  // The channel does not live in the column: it is the shop's, it opens the live from the top
+  // bar, and the column header spends its row on the live itself.
+  it('states the shop channel in the top bar, next to the shop and the live action', () => {
     renderPanel()
 
-    const field = screen.getByLabelText('Canal de TikTok')
     const banner = screen.getByRole('banner')
-    expect(field.closest('header')).toBe(banner)
+    expect(within(banner).getByText('mundokawaii')).toBeTruthy()
     expect(within(banner).getByText('Mundo Kawaii')).toBeTruthy()
     expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
-    expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
-    // The field is not inside any card: the live column is the only card it used to sit in.
-    expect(field.closest('[data-slot="card"]')).toBeNull()
+    // Not inside any card: the live column is the only card it used to sit in.
+    expect(within(banner).getByText('mundokawaii').closest('[data-slot="card"]')).toBeNull()
   })
 
-  it('labels the channel field for assistive technology without spending a visible line', () => {
+  // The field had a label for assistive technology because it was a control. A value has no
+  // label and no field: it is text in the bar, read with the shop name.
+  it('states the channel as text instead of a labelled field', () => {
     renderPanel()
 
-    const label = screen.getByText('Canal de TikTok')
-    expect(label.tagName).toBe('LABEL')
-    expect(label.className).toContain('sr-only')
+    expect(screen.queryByText('Canal de TikTok')).toBeNull()
+    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('no longer explains the isolation or the saved login above the viewer', () => {
@@ -836,13 +879,13 @@ describe('panel — the live column header', () => {
     expect(screen.queryByText(/superficie aislada, sin Node y con sandbox\. El login se guarda/)).toBeNull()
   })
 
-  it('still states why the open button is inert while the channel is empty', () => {
-    renderPanel()
+  it('still states why the open button is inert while the shop has no channel', () => {
+    renderPanel(null)
 
     const button = screen.getByRole('button', { name: 'Abrir el live' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)
     const describedBy = button.getAttribute('aria-describedby') as string
-    expect(document.getElementById(describedBy)?.textContent).toContain('Escribí el handle del canal')
+    expect(document.getElementById(describedBy)?.textContent).toContain('no tiene un canal de TikTok')
   })
 })
 
@@ -906,7 +949,6 @@ describe('panel — the live card regions', () => {
   it('re-measures the guest on expand, without unmounting it', async () => {
     const bridge = renderWithSurface()
 
-    typeChannel('mundokawaii')
     fireEvent.click(openLiveButton())
     await act(async () => {})
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
@@ -929,7 +971,6 @@ describe('panel — the live card regions', () => {
   it('hides the guest on retract and shows it again on expand, without unmounting it', async () => {
     const bridge = renderWithSurface()
 
-    typeChannel('mundokawaii')
     fireEvent.click(openLiveButton())
     await act(async () => {})
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
@@ -1016,20 +1057,30 @@ describe('panel — the live state in the top bar', () => {
 
   async function openedLive() {
     const bridge = renderWithSurface()
-    typeChannel('mundokawaii')
     fireEvent.click(openLiveButton())
     await act(async () => {})
     return bridge
   }
 
-  it('starts disconnected, with one action that opens the live and says what it needs', () => {
-    renderWithSurface()
+  // With the shop's channel the action is armed as soon as the panel paints; with none it stays
+  // inert and points at the reason instead of at a field the operator could fill in.
+  it('starts disconnected, with one action that is inert while the shop has no channel', () => {
+    renderWithSurface({ handle: null })
 
     expect(badgeText()).toBe('Desconectado')
     expect(liveAction().getAttribute('aria-label')).toBe('Abrir el live')
     expect(liveAction().getAttribute('aria-pressed')).toBe('false')
     expect(liveAction().disabled).toBe(true)
-    expect(describedText(liveAction())).toContain('Escribí el handle del canal')
+    expect(describedText(liveAction())).toContain('no tiene un canal de TikTok')
+  })
+
+  it('arms the same action from the shop channel, without asking for one', () => {
+    renderWithSurface()
+
+    expect(badgeText()).toBe('Desconectado')
+    expect(liveAction().disabled).toBe(false)
+    expect(liveAction().getAttribute('aria-describedby')).toBeNull()
+    expect(screen.queryByRole('textbox')).toBeNull()
   })
 
   it('follows the surface from connecting to connected and back when the live ends', async () => {
@@ -1046,7 +1097,8 @@ describe('panel — the live state in the top bar', () => {
 
     expect(bridge.api.unmount).toHaveBeenCalled()
     expect(badgeText()).toBe('Desconectado')
-    // The same control, back to opening: the handle is still typed, so it is ready again.
+    // The same control, back to opening: the shop still declares the channel, so it is ready
+    // again without anything being typed.
     expect(liveAction().getAttribute('aria-label')).toBe('Abrir el live')
     expect(liveAction().getAttribute('aria-pressed')).toBe('false')
     expect(liveAction().disabled).toBe(false)
@@ -1094,9 +1146,10 @@ describe('panel — the live state in the top bar', () => {
     const badge = within(header).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
     expect(badge.className.split(/\s+/)).toContain('text-sm')
 
-    const field = channelInput()
-    expect(field.className.split(/\s+/)).toContain('text-sm')
-    expect(field.className.split(/\s+/)).toContain('font-medium')
+    // The handle inherits the bar's size and carries the bar's weight.
+    const handle = within(header).getByText('mundokawaii')
+    expect(handle.className.split(/\s+/)).toContain('font-medium')
+    expect(handle.className.split(/\s+/)).toContain('text-foreground')
   })
 
   // The state is a label, not a control: no frame, so it sits in the bar like the shop name
@@ -1110,8 +1163,22 @@ describe('panel — the live state in the top bar', () => {
     expect(badge.className).toContain('text-sm')
   })
 
-  // While a live is open the channel is a fact, not a field: the input is gone and the handle
-  // that opened it is read like the rest of the bar. It comes back when the live closes.
+  // The channel is the shop's in both states: the bar reads it while the live is closed and
+  // keeps reading it once it is open. There is never a field in between.
+  it('shows the shop channel as a value both before and after opening it', async () => {
+    const bridge = await openedLive()
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
+
+    fireEvent.click(liveAction())
+    await act(async () => {})
+
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
+  })
+
   // One glyph for both states: no label to swap, so the name and the pressed state are the only
   // things a screen reader hears, and the icon is never the only signal.
   it('uses a power icon instead of a labelled live button', () => {
@@ -1123,19 +1190,6 @@ describe('panel — the live state in the top bar', () => {
     expect(button.getAttribute('aria-label')).toBe('Abrir el live')
     expect(button.getAttribute('title')).toBe('Abrir el live')
     expect(button.getAttribute('aria-pressed')).toBe('false')
-  })
-
-  it('shows the open channel as a value instead of an editable field', async () => {
-    const bridge = await openedLive()
-    act(() => bridge.emit({ mounted: true, state: 'ready' }))
-
-    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
-    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
-
-    fireEvent.click(liveAction())
-    await act(async () => {})
-
-    expect(channelInput().value).toBe('mundokawaii')
   })
 
   it('keeps one action for the live instead of an open button and a close button', async () => {
@@ -1175,11 +1229,12 @@ describe('panel — the live fills its viewer region', () => {
   })
 
   // The message above the surface is the counterweight of that: the frame has no inset, so the
-  // rows above it carry their own or the sentence lands against the card's border.
+  // rows above it carry their own or the sentence lands against the card's border. A shop with
+  // no channel is the case that paints this row.
   it('insets the message above the surface', () => {
-    renderWithSurface()
+    renderWithSurface({ handle: null })
 
-    const message = screen.getByText('Escribí el handle del canal para abrir el live.')
+    const message = screen.getByText('Esta tienda no tiene un canal de TikTok, así que el live no se puede abrir.')
     const inset = message.className.split(/\s+/).filter(name => /^p[xytrbl]?-/.test(name))
     expect(inset).toEqual(['px-3', 'py-1.5'])
   })

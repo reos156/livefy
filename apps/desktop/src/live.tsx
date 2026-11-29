@@ -3,8 +3,6 @@ import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
 import { useLiveSurface } from './lib/live-surface'
 import type { LiveConnection } from './lib/shop-api'
@@ -27,6 +25,10 @@ export const connectionCopy: Record<LiveConnection, string> = {
 // operator reads. The renderer never builds or names a URL.
 const CHANNEL_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
 const CHANNEL_REASON_ID = 'live-channel-reason'
+// The channel belongs to the shop, so a missing or unusable one is a fact about the shop that
+// nothing on this screen can change: both sentences state it instead of asking for a value.
+const CHANNEL_MISSING = 'Esta tienda no tiene un canal de TikTok, así que el live no se puede abrir.'
+const CHANNEL_INVALID = 'El canal de la tienda no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres.'
 // The rectangle the guest paints over. The retract control points at it, and retracting it
 // is what hides the guest instead of releasing it.
 const LIVE_VIEWER_ID = 'live-viewer'
@@ -35,31 +37,37 @@ const LIVE_COMMENTS_ID = 'live-comments-title'
 // they sit above has to reach the region's edges so the live covers it whole.
 const STATUS_ROW = 'px-3 py-1.5 text-xs text-muted-foreground'
 
-function channelProblem(raw: string): string | null {
-  const value = raw.trim()
-  if (!value) return 'Escribí el handle del canal para abrir el live.'
-  if (!CHANNEL_PATTERN.test(value)) {
-    return 'Ese handle no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres, sin la arroba.'
-  }
+// The stored value is a handle, and the arroba the bar paints is decoration: a shop that saved
+// it with one still hands main the handle alone, which is all `electron/live-surface.cjs`
+// accepts.
+function channelHandle(stored: string | null): string {
+  return (stored ?? '').trim().replace(/^@/, '')
+}
+
+function channelProblem(handle: string): string | null {
+  if (!handle) return CHANNEL_MISSING
+  if (!CHANNEL_PATTERN.test(handle)) return CHANNEL_INVALID
   return null
 }
 
-// The live control is owned by the panel, not by the column: the field that opens the live
-// lives in the top bar and the surface lifetime has to be the panel's, because the guest is
-// a sibling of this document and only a panel unmount releases it. The hook returns that
-// same object to the bar and to the column, so both read one state.
-export function useLiveControl() {
+// The live control is owned by the panel, not by the column: the channel that opens the live
+// is the shop's, and the surface lifetime has to be the panel's, because the guest is a
+// sibling of this document and only a panel unmount releases it. The hook returns that same
+// object to the bar and to the column, so both read one state.
+export function useLiveControl(channel: string | null) {
   const live = useLiveSurface()
   const { status } = live
-  // Session state, not persisted: the last handle typed survives while the panel stays
-  // mounted, and the retry asks for the channel that actually failed.
-  const [channel, setChannel] = useState('')
+  // S1: the channel arrives from the shop record. There is no setter, because no path in
+  // this screen may name a different live than the one the shop declares (S6: the operator's
+  // own TikTok account never takes part either).
+  const handle = channelHandle(channel)
+  // The handle that actually opened the live, so a retry asks for the channel that failed
+  // instead of whatever the shop holds once it changes.
   const [requested, setRequested] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
-  const handle = channel.trim()
-  const problem = channelProblem(channel)
-  // The field is the only way in, so the button stays inert until what it would open is a
-  // channel main will accept.
+  const problem = channelProblem(handle)
+  // The shop's channel is the only way in, so the button stays inert until what it would
+  // open is a channel main will accept.
   const canOpen = live.available && !problem && !status.mounted && !opening
 
   async function open() {
@@ -83,50 +91,33 @@ export function useLiveControl() {
     await open()
   }
 
-  return { ...live, channel, setChannel, handle, requested, opening, problem, canOpen, open, toggle }
+  return { ...live, handle, requested, opening, problem, canOpen, open, toggle }
 }
 
 export type LiveControl = ReturnType<typeof useLiveControl>
 
-// The top bar group that opens the live. The column title already names the area, so the
-// field's label is for assistive technology only and never takes a line of its own.
+// The top bar group that opens the live. It states the shop's channel and never asks for one:
+// the live the operator can open is the shop's own, so there is nothing to type here.
 export function LiveChannelBar({ live }: { live: LiveControl }) {
-  // Without the native surface there is nothing this field could open, so the bar keeps the
+  // Without the native surface there is nothing this channel could open, so the bar keeps the
   // inert call to action and the column explains why.
   if (!live.available) {
     return <Button disabled aria-describedby="first-live-note">Conectá tu primer live</Button>
   }
-  // The explanation only exists while there is one to give, so the field and the button
-  // never point at an element that was not rendered.
+  // The explanation only exists while there is one to give, so the button never points at an
+  // element that was not rendered.
   const reasonId = live.problem ? CHANNEL_REASON_ID : undefined
-  // While a live is open the channel is a fact, not something to type: the field is replaced by
-  // the handle that actually opened it, read at the same weight as the rest of the bar. Editing
-  // it would do nothing anyway, because the surface is already mounted.
-  const openedChannel = live.requested ?? live.handle
+  // The channel that is open, or the one the shop declares while there is none. Both are the
+  // shop's; the bar only ever reads it.
+  const channel = live.requested ?? live.handle
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
-    {live.status.mounted
-      ? <p className="flex min-w-0 items-center gap-1.5">
-        <span aria-hidden="true" className="text-muted-foreground">@</span>
-        <span className="truncate font-medium text-foreground">{openedChannel}</span>
-      </p>
-      : <>
-        <Label htmlFor="live-channel" className="sr-only">Canal de TikTok</Label>
-        <div className="flex items-center gap-1.5">
-          {/* The arroba is a fixed part of the address, never something the operator types. */}
-          <span aria-hidden="true" className="text-muted-foreground">@</span>
-          <Input
-            id="live-channel"
-            className="w-32 min-w-0 text-sm font-medium"
-            value={live.channel}
-            onChange={event => live.setChannel(event.target.value)}
-            placeholder="handle"
-            autoComplete="off"
-            spellCheck={false}
-            aria-describedby={reasonId}
-            aria-invalid={live.problem && live.handle ? true : undefined}
-          />
-        </div>
-      </>}
+    {/* A shop with no channel has nothing to state here: the column carries the reason and the
+        power control points at it, so the bar does not paint an empty arroba. */}
+    {channel && <p className="flex min-w-0 items-center gap-1.5">
+      {/* The arroba is a fixed part of the handle, never something the operator types. */}
+      <span aria-hidden="true" className="text-muted-foreground">@</span>
+      <span className="truncate font-medium text-foreground">{channel}</span>
+    </p>}
     {/* A power glyph instead of a label: it carries the same action in both states and the
         button reports which one it is doing. The name and the pressed state are what assistive
         technology reads, so the icon is never the only signal. */}
