@@ -1,0 +1,27 @@
+{
+  "title": "Panel del operador — cómo se dibujan las fronteras de las tres secciones",
+  "brief": "Mismo panel, mismas secciones, mismo contenido y mismo orden: la barra superior con la tienda, el canal y el encendido del live; el riel retraído de 56 px; y las tres columnas de 400, 320 y 612 px —live de TikTok con sus comentarios, Productos y Leads— con los mismos estados vacíos honestos de hoy. Lo único que cambia entre las tres láminas es cómo se dibujan las fronteras entre esas secciones, para explorar la lectura menos «cajón redondeado»: ninguna superficie, una sola superficie, o ninguna forma y sólo tipografía. No hay secciones nuevas, ni otro orden, ni otras columnas, ni datos inventados. Las tres van en tema oscuro porque la app hoy abre en oscuro, con los tokens de .dark de apps/desktop/src/styles.css.",
+  "artboards": [
+    {
+      "file": "01-superficies-sin-caja.html",
+      "title": "Tres superficies sin caja",
+      "tradeoff": "Ninguna forma alrededor de nada: las tres columnas viven sobre el fondo del panel, sin relleno, sin borde, sin radio y sin sombra. Las separan sólo dos reglas verticales de 1 px a todo el alto, y cada fila de etiqueta se corta con un hairline que no sale de su columna; los estados vacíos conservan su contorno punteado, ahora sobre el fondo y sin caja. Beneficio: es la lectura más «panel de trabajo» de las tres y las columnas se leen como paneles, no como tarjetas. Costo: sin nada que las cierre, una columna casi vacía no tiene borde inferior visible y toda la jerarquía queda en las etiquetas y en las reglas; además, en oscuro esas reglas de 1 px miden 1,41:1 contra el fondo, así que separan bastante menos de lo que el dibujo promete.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-un-solo-marco.html",
+      "title": "Un solo marco",
+      "tradeoff": "Una sola superficie redondeada (--card, radio 12 px, 1 px --border) envuelve toda el área de trabajo, con 16 px de aire hasta el borde de la ventana; adentro, las tres secciones se separan con las mismas dos reglas de 1 px y las mismas etiquetas que en la 01. El mismo contenido con una caja en lugar de tres. Beneficio: el área de trabajo vuelve a leerse como un objeto único con un límite exterior, y las columnas vacías ganan ese límite en vez de disolverse en el fondo. Costo: las secciones pierden su cierre individual —Productos y Leads quedan como tramos de una misma superficie— y el marco compite en peso con el bloque del live, que es lo único que debería pesar en la pantalla.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-sin-marcos.html",
+      "title": "Sin marcos, solo tipografía",
+      "tradeoff": "Los bordes casi desaparecen: no hay reglas de columna, ni marco, ni contornos punteados. La separación la hacen 24 px de aire entre columnas, las etiquetas en mayúscula apagadas, un hairline bajo cada fila de etiqueta y el hairline del encabezado de la tabla de leads; los estados vacíos son texto centrado y apagado, sin contorno, y el bloque del live queda como la única masa sólida de la lámina. Beneficio: es la lectura más calma y la menos «cajón» de las tres; el contenido manda y no queda ninguna forma encerrándolo. Costo: las fronteras pasan a ser implícitas, y a primera vista una columna vacía cuesta distinguirse del fondo de la página.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

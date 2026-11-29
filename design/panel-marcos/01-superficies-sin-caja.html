@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="es" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Marcos 01 — Tres superficies sin caja</title>
+<style>
+  /* Tokens de .dark en apps/desktop/src/styles.css (design/system.md, «Colors — dark»). */
+  :root, .dark {
+    --background: oklch(0.2679 0.0036 106.6427);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --card-foreground: oklch(0.9818 0.0054 95.0986);
+    --muted: oklch(0.2213 0.0038 106.7070);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --accent: oklch(0.2130 0.0078 95.4245);
+    --accent-foreground: oklch(0.9663 0.0080 98.8792);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --input: oklch(0.4336 0.0113 100.2195);
+    --ring: oklch(0.9347 0.1825 120.5229);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--background); color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, sans-serif; font-size: 12px; line-height: 1.45;
+    overflow: hidden;
+  }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; }
+  .spacer { flex: 1; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------- chrome: barra lateral retraída y barra superior ---------- */
+  .shell { display: grid; grid-template-columns: 56px 1fr; height: 100vh; }
+  .rail {
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    padding: 8px 0 10px; background: var(--card); border-right: 1px solid var(--border);
+  }
+  .mark {
+    width: 28px; height: 28px; border-radius: 9.6px; background: var(--primary);
+    color: var(--primary-foreground); display: grid; place-items: center;
+    font-weight: 700; font-size: 13px;
+  }
+  .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 2px; margin-top: 2px; }
+  .icon-btn {
+    display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0;
+    border: 1px solid transparent; border-radius: 7px; background: transparent;
+    color: var(--muted-foreground); cursor: pointer; flex: none;
+  }
+  .icon-btn:hover { background: var(--accent); color: var(--foreground); }
+  .icon-btn svg { width: 16px; height: 16px; }
+  .icon-btn.sm { width: 22px; height: 22px; border-radius: 5px; }
+  .icon-btn.sm svg { width: 13px; height: 13px; }
+  .icon-btn[aria-current="page"] { color: var(--foreground); background: var(--accent); }
+
+  .app { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .top {
+    display: flex; align-items: center; gap: 10px; padding: 8px 16px; flex: none;
+    background: var(--card); border-bottom: 1px solid var(--border);
+    font-size: 14px; font-weight: 500;
+  }
+  .shop { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+  .shop svg { width: 16px; height: 16px; color: var(--muted-foreground); }
+  .vr { width: 1px; align-self: stretch; background: var(--border); flex: none; }
+  .handle { display: inline-flex; align-items: baseline; gap: 5px; color: var(--foreground); }
+  .handle .at { color: var(--muted-foreground); }
+  .power {
+    width: 32px; height: 32px; padding: 0; border: 0; border-radius: 8px; flex: none;
+    display: inline-grid; place-items: center; cursor: pointer;
+    background: var(--primary); color: var(--primary-foreground);
+  }
+  .power svg { width: 16px; height: 16px; }
+  .power:focus-visible { outline-color: var(--foreground); }
+  .status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted-foreground); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); flex: none; }
+
+  /* ---------- el área de trabajo: ni caja, ni borde, ni relleno ---------- */
+  .board {
+    flex: 1; min-height: 0; padding: 16px;
+    display: grid; grid-template-columns: 400px 10px 320px 10px 612px;
+  }
+  /* Las dos únicas fronteras: dos reglas verticales a todo el alto. */
+  .sep { position: relative; }
+  .sep::before {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 50%;
+    width: 1px; margin-left: -0.5px; background: var(--border);
+  }
+  .col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+  /* La fila de etiqueta y su hairline, que no sale de su columna. */
+  .row-head {
+    display: flex; align-items: center; gap: 8px; flex: none;
+    min-height: 38px; border-bottom: 1px solid var(--border);
+  }
+  .row-head h2, .row-head h3 {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.05em;
+    text-transform: uppercase; color: var(--muted-foreground);
+  }
+  .count { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+
+  .btn-outline {
+    height: 24px; padding: 0 8px; border-radius: 8px; font: inherit; font-size: 12px;
+    font-weight: 500; border: 1px solid var(--border); background: transparent;
+    color: var(--foreground); cursor: pointer; white-space: nowrap;
+  }
+  .btn-outline[disabled] { opacity: 0.55; cursor: not-allowed; }
+
+  .body { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; padding-top: 10px; }
+
+  /* columna 1: el live es un rectángulo nativo, sólido y sin esquina */
+  .live-slot {
+    flex: 70 1 0; min-height: 0; display: flex; align-items: flex-end;
+    padding: 12px; background: var(--muted);
+  }
+  .live-slot[hidden] { display: none; }
+  .live-slot p { font-size: 11px; color: var(--muted-foreground); }
+  .comments { flex: 30 1 0; min-height: 0; display: flex; flex-direction: column; padding-top: 12px; }
+  .col-live[data-collapsed="true"] .live-slot { display: none; }
+  .col-live[data-collapsed="true"] .comments { flex: 1 1 auto; padding-top: 0; }
+  .col-live[data-collapsed="true"] #retract svg { transform: rotate(180deg); }
+
+  /* estados vacíos: contorno punteado sobre el fondo del panel, sin caja */
+  .empty, .drop {
+    border: 1px dashed var(--border); border-radius: 0; background: transparent;
+    display: flex; flex-direction: column; justify-content: center; text-align: center;
+  }
+  .empty { flex: 1; min-height: 0; padding: 16px; }
+  .comments .empty { margin-top: 10px; }
+  .drop { flex: 1; min-height: 0; padding: 16px 14px; }
+  .empty-title { font-size: 12px; font-weight: 600; color: var(--foreground); margin-bottom: 4px; }
+  .empty-desc { font-size: 12px; color: var(--muted-foreground); }
+
+  .slotline {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    font-size: 12px; color: var(--muted-foreground);
+  }
+  .slotline strong { font-weight: 600; color: var(--foreground); }
+  .note { font-size: 12px; color: var(--muted-foreground); }
+
+  table { width: 100%; border-collapse: collapse; }
+  th {
+    text-align: left; font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
+    text-transform: uppercase; color: var(--muted-foreground);
+    padding: 0 8px 8px 0; border-bottom: 1px solid var(--border); white-space: nowrap;
+  }
+  th:last-child { padding-right: 0; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .icon-btn, .power, .btn-outline { transition: background-color .15s ease, color .15s ease; }
+    .col-live #retract svg { transition: transform .18s ease; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="rail" aria-label="Principal">
+    <span class="mark" aria-hidden="true">L</span>
+    <button class="icon-btn" type="button" aria-label="Expandir la barra lateral" aria-expanded="false" aria-controls="work">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 17 5-5-5-5"/><path d="m13 17 5-5-5-5"/></svg>
+    </button>
+    <nav class="rail-nav" aria-label="Secciones">
+      <a class="icon-btn" href="#" aria-label="Panel" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+      </a>
+      <a class="icon-btn" href="#" aria-label="Leads">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+      </a>
+      <a class="icon-btn" href="#" aria-label="Productos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+      </a>
+      <a class="icon-btn" href="#" aria-label="Tienda">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+      </a>
+    </nav>
+    <span class="spacer"></span>
+    <a class="icon-btn" href="#" aria-label="Ajustes">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V22a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 20.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.6V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 16.9 4.6l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    </a>
+  </aside>
+
+  <div class="app">
+    <header class="top">
+      <p class="shop">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M3 9 5 3h14l2 6"/><path d="M9 21v-6h6v6"/></svg>
+        <span>Mundo Kawaii</span>
+      </p>
+      <span class="vr" aria-hidden="true"></span>
+      <p class="handle"><span class="at" aria-hidden="true">@</span>balespi.import1</p>
+      <button class="power" type="button" aria-label="Cerrar el live">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
+      </button>
+      <span class="spacer"></span>
+      <p class="status"><span class="dot" aria-hidden="true"></span>Conectado</p>
+      <button class="icon-btn" type="button" aria-label="Modo oscuro" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <button class="icon-btn" type="button" aria-label="Cuenta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M6 21v-1a6 6 0 0 1 12 0v1"/></svg>
+      </button>
+    </header>
+
+    <main class="board" id="work">
+      <section class="col col-live" aria-labelledby="live-title" data-collapsed="false">
+        <div class="row-head">
+          <h2 id="live-title">Live de TikTok</h2>
+          <span class="spacer"></span>
+          <button class="icon-btn sm" type="button" id="retract" aria-expanded="true"
+            aria-controls="live-surface" aria-label="Retraer el live">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/></svg>
+          </button>
+        </div>
+
+        <div class="live-slot" id="live-surface" role="region" aria-label="Superficie del live de TikTok">
+          <p>Superficie del live (la dibuja Electron)</p>
+        </div>
+
+        <div class="comments">
+          <div class="row-head"><h3 id="comments-title">Comentarios</h3></div>
+          <div class="empty">
+            <p class="empty-title">Sin comentarios todavía</p>
+            <p class="empty-desc">La lectura de comentarios llega en la próxima etapa.</p>
+          </div>
+        </div>
+      </section>
+
+      <div class="sep" aria-hidden="true"></div>
+
+      <section class="col" aria-labelledby="prod-title">
+        <div class="row-head">
+          <h2 id="prod-title">Productos</h2>
+          <span class="spacer"></span>
+          <button class="btn-outline" type="button" disabled>Crear</button>
+        </div>
+        <div class="body">
+          <p class="slotline"><span>Producto activo</span><strong>ninguno</strong></p>
+          <div class="drop">
+            <p class="empty-title">Arrastrá un producto acá</p>
+            <p class="empty-desc">El activo es el que se ofrece y se notifica según el estado de cada lead.</p>
+          </div>
+          <p class="note">Sin productos cargados. Se persisten en Convex.</p>
+        </div>
+      </section>
+
+      <div class="sep" aria-hidden="true"></div>
+
+      <section class="col" aria-labelledby="leads-title">
+        <div class="row-head">
+          <h2 id="leads-title">Leads</h2>
+          <span class="spacer"></span>
+          <span class="count">0 en el live</span>
+        </div>
+        <div class="body">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">Handle</th>
+                <th scope="col">WhatsApp</th>
+                <th scope="col">Estado</th>
+                <th scope="col">Ítems</th>
+                <th scope="col">Total</th>
+                <th scope="col">Última</th>
+              </tr>
+            </thead>
+          </table>
+          <div class="empty">
+            <p class="empty-title">Sin leads todavía</p>
+            <p class="empty-desc">Entran en tiempo real. El comprobante se valida o rechaza en esta columna.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var column = document.querySelector('.col-live');
+    var button = document.getElementById('retract');
+    var surface = document.getElementById('live-surface');
+    button.addEventListener('click', function () {
+      var collapsed = column.getAttribute('data-collapsed') !== 'true';
+      column.setAttribute('data-collapsed', String(collapsed));
+      surface.hidden = collapsed;
+      button.setAttribute('aria-expanded', String(!collapsed));
+      button.setAttribute('aria-label', collapsed ? 'Mostrar el live' : 'Retraer el live');
+    });
+  })();
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-superficies-sin-caja.html",
+  "handoffs": {
+    "01-superficies-sin-caja.html": {
+      "status": "implemented",
+      "queued": true,
+      "sentAt": "2026-11-29T07:11:29.319Z",
+      "startedAt": "2026-11-29T07:12:01.619Z",
+      "implementedAt": "2026-11-29T07:14:27.286Z",
+      "note": "Implementado (be37cef): las tres secciones son paneles sin superficie, borde, radio ni sombra; las separan las dos reglas del área de trabajo y el hairline de cada fila de etiqueta. Los dos vacíos de lista quedaron con punteado sin relleno; la superficie del live conserva el relleno porque el guest la tapa. El reparto live/comentarios pasó a peso sobre base 0. 70/70 en panel.test.tsx, 602/602 en la suite, typecheck en 0. Aceptación humana pendiente en Windows."
+    }
+  }
+}
