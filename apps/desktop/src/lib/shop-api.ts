@@ -22,6 +22,10 @@ export type WizardInput = {
   paymentMethodSlugs: string[]
   paymentData: { slug: string; value: string }[]
   whatsapp: { dialCode: string; number: string }
+  // The channel the owner declares (S2, S5): a handle without the arroba. The wizard cannot
+  // save a shop without one, so it never sends an empty value, but the mutation still
+  // accepts it from other callers as "clear the stored channel".
+  tiktokBotHandle: string
 }
 
 // Catalogue rows as the backend publishes them: the screen renders whatever the
@@ -86,6 +90,7 @@ export type ShopValidationCode =
   | 'shop-payment-data-invalid'
   | 'shop-dial-code-unknown'
   | 'shop-whatsapp-invalid'
+  | 'shop-tiktok-handle-invalid'
   | 'shop-not-found'
 
 // `code` stays a plain string because the value arrives from the network; the lookup
@@ -126,6 +131,7 @@ const copy: Record<ShopValidationCode, string> = {
   'shop-payment-data-invalid': 'Revisá el dato de tus medios de pago.',
   'shop-dial-code-unknown': 'Elegí un indicativo de la lista.',
   'shop-whatsapp-invalid': 'Ingresá un WhatsApp de contacto: entre 7 y 15 dígitos.',
+  'shop-tiktok-handle-invalid': 'Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.',
   'shop-not-found': 'No encontramos tu tienda. Recargá la pantalla.',
 }
 
@@ -134,5 +140,8 @@ export function shopErrorMessage(cause: unknown): string {
   const payload = (cause as { data?: ShopValidationPayload })?.data
   const code = payload?.code
   const known = code && Object.hasOwn(copy, code) ? copy[code as ShopValidationCode] : undefined
-  return known ?? 'No pudimos guardar la tienda. Probá de nuevo.'
+  // Anything the backend did not name — a server error, a code this build does not know, a
+  // failure with no payload at all — still answers with a sentence. A rejected save that
+  // says nothing leaves the operator pressing the button and guessing.
+  return known ?? 'No pudimos guardar la tienda. No se perdió nada de lo que cargaste: probá de nuevo.'
 }

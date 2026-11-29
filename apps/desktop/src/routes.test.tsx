@@ -139,7 +139,9 @@ const storedShop: ShopView = {
   paymentMethodSlugs: ['nequi'],
   paymentData: [{ slug: 'nequi', value: '3005089676' }],
   whatsapp: { dialCode: '+57', number: '3001234567' },
-  tiktokBotHandle: null,
+  // A saved shop always carries a channel now that step 1 requires one, so this fixture models
+  // a shop the wizard can advance from.
+  tiktokBotHandle: 'livefy_tienda_uno',
   whatsappBotNumber: null,
 }
 const categories: CatalogCategory[] = [{ slug: 'accesorios', label: 'Accesorios' }]

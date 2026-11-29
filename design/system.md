@@ -1,6 +1,6 @@
 # Livefy design system
 
-Captured from the repository on 2026-11-20. Read-only sync: no project source was edited.
+Captured from the repository on 2026-11-20 and re-synced on 2026-11-29 against `apps/desktop/src/styles.css` and the installed primitives. Read-only sync: no project source was edited.
 
 ## Sources
 
@@ -8,12 +8,14 @@ Captured from the repository on 2026-11-20. Read-only sync: no project source wa
 | --- | --- |
 | `apps/desktop/src/styles.css` | The only token source. Tailwind v4 CSS entry with `@theme inline`, `:root` (light), `.dark` (dark), and two `@layer` blocks. |
 | `apps/desktop/components.json` | Declares `"css": "src/styles.css"` and `"config": ""` (Tailwind v4, no separate config file). `style: base-nova`, `baseColor: neutral`, `cssVariables: true`. |
-| `apps/desktop/src/components/ui/*.tsx` | Installed primitives: `alert`, `button`, `card`, `field`, `input`, `label`, `separator`. Their class lists are the geometry recorded under "Component rules". |
+| `apps/desktop/src/components/ui/*.tsx` | Installed primitives: `alert`, `badge`, `button`, `card`, `dropdown-menu`, `field`, `input`, `label`, `select`, `separator`, `spinner`, `table`. Their class lists are the geometry recorded under "Component rules". |
 | `apps/desktop/src/components/visual-shell.tsx` + the `.visual-shell` / `.provider-surface` / `.visual-mark` / `.visual-content` rules in `styles.css` | The shared shell the loading state lives in. |
 | `odd/tasks/mvp-theme-issue-14.md` | Records the theme origin: tweakcn "Claude green" registry theme, and the decision that Geist Variable is the locally loaded font. |
 | `.pi/skills/shadcn/SKILL.md`, `.pi/skills/shadcn/rules/composition.md` | The project premise that every surface is built from official shadcn/ui items, and the loading rules: `Skeleton` for placeholders, no custom `animate-pulse` divs, `Button` + `Spinner` + `disabled` for pending actions, and `Progress` for measured progress. |
 
 Verified counts with a script over `apps/desktop/src/styles.css`: **53 light tokens** in `:root`, **52 dark tokens** in `.dark` (only `--tracking-normal` is absent from `.dark`), and **66 entries** in the `@theme inline` bridge. Every value below is copied verbatim from that file; nothing is invented, converted, or rounded.
+
+Re-verified on 2026-11-29: the counts and every token value below are unchanged since the 2026-11-20 capture (`git diff 4500c47..HEAD -- apps/desktop/src/styles.css` touches only deleted component rules). What the 2026-11-29 sync did change is the installed-primitive set (`badge`, `dropdown-menu`, `select`, `spinner`, `table` were added) and the removal of the `.brand-loader` / `.brand-dots` rules.
 
 ## Colors — light (`:root`)
 
@@ -173,12 +175,16 @@ The bridge maps utility names onto the semantic tokens; it adds no new colors.
 | Field / Label | Field group `flex flex-col gap-2`; label `text-sm leading-none font-medium`; description `text-sm leading-normal text-muted-foreground`; error `text-sm text-destructive` with `role="alert"`. | `apps/desktop/src/components/ui/field.tsx`, `apps/desktop/src/components/ui/label.tsx` |
 | Separator | `shrink-0 bg-border`, horizontal `h-px w-full`, vertical `w-px self-stretch`. | `apps/desktop/src/components/ui/separator.tsx` |
 | Focus | The project adds `:focus-visible` only to ordinary links without `data-slot` (`outline: 2px solid var(--foreground); outline-offset: 3px; box-shadow: 0 0 0 3px var(--ring)`). It never overrides primitive focus. | `apps/desktop/src/styles.css` |
-| Motion | The existing `.brand-loader` / `.brand-dots` cues animate regardless of `prefers-reduced-motion` by explicit owner decision; the accessible state is announced out of band, never by the animation. | `apps/desktop/src/styles.css` |
+| Badge | `inline-flex h-5 w-fit shrink-0 items-center justify-center gap-1 overflow-hidden rounded-4xl border border-transparent px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all`; variants `default` (`bg-primary text-primary-foreground`), `secondary` (`bg-secondary text-secondary-foreground`), `destructive` (`bg-destructive/10 text-destructive`), `outline` (`border-border text-foreground`), `ghost`, `link`. Focus is primitive-owned (`focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50`). | `apps/desktop/src/components/ui/badge.tsx` |
+| Select | Trigger `flex w-fit items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent py-2 pr-2 pl-2.5 text-sm whitespace-nowrap`, `h-8` at the default size and `h-7` at `size="sm"`; chevron `size-4 text-muted-foreground`. Content `rounded-lg bg-popover text-popover-foreground shadow-md ring-1 ring-foreground/10`, anchored to the trigger's width. | `apps/desktop/src/components/ui/select.tsx` |
+| Spinner | `Loader2Icon` with `size-4 animate-spin`, `role="status"` and `aria-label="Loading"`; its colour is `currentColor`, so it inherits the host's text colour. It is the only wait cue installed: `Button` + `Spinner` + `disabled` + `data-icon`, as the wizard's save action does. | `apps/desktop/src/components/ui/spinner.tsx`, `apps/desktop/src/shop-wizard.tsx` |
+| Table | Container `relative w-full overflow-x-auto`; `table w-full caption-bottom text-sm`; header row `border-t bg-muted/50 font-medium`; body row `border-b transition-colors hover:bg-muted/50`; head cell `h-10 px-2 text-left align-middle font-medium whitespace-nowrap`; cell `p-2 align-middle whitespace-nowrap`. | `apps/desktop/src/components/ui/table.tsx` |
+| Motion | `styles.css` declares no `@keyframes` and no `animation`; the former `.brand-loader` / `.brand-dots` cues were removed in `90cf2c4`. Motion today comes only from primitive utilities: `transition-*` on Button, Input, Select and Badge, and `animate-spin` on Spinner. | `apps/desktop/src/styles.css`, `apps/desktop/src/components/ui/spinner.tsx` |
 
 ## Loading indication rule
 
 - A loading state is expressed with an official registry item: `spinner` (indeterminate wait), `skeleton` (reserved content shape), `progress` (measured progress), or `button` + `spinner` + `disabled` + `data-icon` (a pending action). Never a bespoke loader: no pulsing brand mark, no hand-animated dots, no hand-styled shimmer. Sources: `.pi/skills/shadcn/SKILL.md` ("Use `Skeleton` for loading placeholders. No custom `animate-pulse` divs.", "Button has no `isPending`/`isLoading`. Compose with `Spinner` + `data-icon` + `disabled`.") and `.pi/skills/shadcn/rules/composition.md`.
-- Installed today: `alert`, `button`, `card`, `field`, `input`, `label`, `separator` (`apps/desktop/src/components/ui`). `spinner`, `skeleton` and `progress` are **not installed**; a direction that needs one names it explicitly instead of drawing a substitute mechanism.
+- Installed today: `alert`, `badge`, `button`, `card`, `dropdown-menu`, `field`, `input`, `label`, `select`, `separator`, `spinner`, `table` (`apps/desktop/src/components/ui`). `spinner` is installed (`Loader2Icon` + `animate-spin`); `skeleton` and `progress` are **not installed**, so a direction that needs one names it explicitly instead of drawing a substitute mechanism.
 - Primitive colours are not restyled (`--primary` on a card is 1.17:1 in light), so a loading direction is judged on the contrast its primitive already has, not on a colour override. Measured: spinner glyph as `currentColor` on `--card` 14.35:1 light / 12.36:1 dark; `--muted` skeleton block on `--card` 1.05:1 / 1.23:1 (`--accent` 1.19:1 / 1.26:1); `--primary` progress indicator on a `--primary/20` track 1.14:1 / 3.74:1.
 
 ## Measured contrast (WCAG 2.x ratios)

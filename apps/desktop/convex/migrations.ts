@@ -178,7 +178,9 @@ export const migrateShopsToCatalogs = internalMutation({
       }
 
       // `replace` writes exactly this shape, which is what removes the old fields and
-      // keeps everything the platform owns intact.
+      // carries the bot identifiers through untouched. `whatsappBotNumber` is platform-owned;
+      // `tiktokBotHandle` is the channel the shop owner declares, and this copy neither sets
+      // nor clears it.
       await ctx.db.replace(shop._id, {
         ownerId: shop.ownerId,
         name: shop.name,

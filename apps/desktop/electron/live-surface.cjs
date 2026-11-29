@@ -190,15 +190,26 @@ function createLiveSurface(WebContentsView) {
     publish({ mounted: true, state: 'failed', reason })
   }
 
+  // TikTok redirects on its way to the live, and Chromium reports the document it abandoned as
+  // ERR_ABORTED (-3) while the page that matters still loads. An abort is therefore not a
+  // failure: painting an error banner over a live that is playing is worse than waiting for
+  // the document that is on its way.
+  const ABORTED = -3
+  function aborted(cause) {
+    return cause?.code === 'ERR_ABORTED' || String(cause?.message ?? '').includes('ERR_ABORTED')
+  }
+
   function attachListeners(guest, token) {
     // `dom-ready` is the end of the load the operator waits for. `did-finish-load` can
     // arrive after the page is already usable, so waiting for it left the caption stuck on
     // "Cargando" over a live document. Both mean the same state.
     guest.on('dom-ready', () => ready(token))
     guest.on('did-finish-load', () => ready(token))
-    guest.on('did-fail-load', (_event, _code, description, _url, isMainFrame) => {
+    guest.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
       // Subresource failures are normal on a live stream; only the document counts.
       if (isMainFrame === false) return
+      // The abandoned document of a redirect is not a failed live.
+      if (code === ABORTED) return
       fail(token, description || 'unknown')
     })
   }
@@ -240,7 +251,12 @@ function createLiveSurface(WebContentsView) {
       publish({ mounted: true, state: 'loading' })
       // The rejection belongs to this generation: if the operator closed the surface first,
       // `fail` finds a retired token and publishes nothing over the `idle` it already sent.
-      view.webContents.loadURL(url).catch(() => fail(token, 'load-rejected'))
+      view.webContents.loadURL(url).catch(cause => {
+        // Same story as `did-fail-load`: a redirected document rejects here and still loads.
+        // Every other rejection is a real failure, and `did-fail-load` reports the codes.
+        if (aborted(cause)) return
+        fail(token, 'load-rejected')
+      })
       return view
     },
 

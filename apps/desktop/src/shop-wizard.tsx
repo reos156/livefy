@@ -1,10 +1,10 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { VisualShell } from './components/visual-shell'
 import type { CatalogCategory, CatalogDialCode, CatalogPaymentMethod, ShopView, WizardInput } from './lib/shop-api'
@@ -24,6 +24,28 @@ const ACCOUNT_VALUE = /^[\p{L}0-9 .#-]{5,60}$/u
 const WHATSAPP_SEPARATORS = /[\s-]/g
 const WHATSAPP_DIGITS = /^[0-9]{7,15}$/
 const COLOMBIA_DIAL_CODE = '+57'
+
+// The channel rule the mutation enforces, and the one `electron/live-surface.cjs` accepts
+// before it loads anything: letters, digits, dot and underscore, 2–24 characters, at least
+// one letter or digit. Mirrored here only to spare a round trip.
+const TIKTOK_HANDLE = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
+const TIKTOK_HANDLE_MESSAGE = 'Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.'
+// The channel is mandatory: without one the live panel cannot open anything, so a shop
+// saved through the wizard always carries it.
+const TIKTOK_HANDLE_REQUIRED = 'Ingresá el canal de TikTok de la tienda.'
+const CHANNEL_LABEL = 'Canal de TikTok de la tienda'
+const CHANNEL_HINT = 'La cuenta que transmite el live de esta tienda.'
+// The empty state says why the field matters, because a shop without a channel cannot open
+// its live; the declared one only has to name the datum.
+const CHANNEL_EMPTY_HINT = 'La cuenta que transmite el live de esta tienda, no tu cuenta personal. Sin declararla, el panel del live no puede abrir nada.'
+
+// The stored value is a handle, and the arroba is decoration: the panel strips one leading
+// `@` and the surrounding spaces before it names the channel, and the live surface refuses
+// a handle that still starts with one. The form reads and writes the value the same way, so
+// one shop cannot be stored in two shapes.
+function declaredHandle(value: string | null | undefined): string {
+  return (value ?? '').trim().replace(/^@/, '')
+}
 
 // One rule per catalogue datum kind, so a new method reuses the rule its `dataKind` names.
 const DATUM_RULES: Record<CatalogPaymentMethod['dataKind'], { valid: (value: string) => boolean; message: string }> = {
@@ -62,6 +84,8 @@ type Form = {
   name: string
   description: string
   categorySlugs: string[]
+  // The channel as the owner typed it: normalised when it is read and when it is sent.
+  tiktokHandle: string
   paymentMethodSlugs: string[]
   // Keyed by payment-method slug: each accepted method owns exactly one datum.
   paymentData: Record<string, string>
@@ -79,7 +103,7 @@ function datumField(slug: string): DatumField {
 }
 
 const STEP_FIELDS: Record<Step, Exclude<keyof Form, 'paymentData'>[]> = {
-  1: ['name', 'description', 'categorySlugs'],
+  1: ['name', 'description', 'categorySlugs', 'tiktokHandle'],
   2: ['paymentMethodSlugs'],
   3: ['dialCode', 'whatsappNumber'],
 }
@@ -89,6 +113,7 @@ function initialForm(initial: ShopView | null | undefined): Form {
     name: initial?.name ?? '',
     description: initial?.description ?? '',
     categorySlugs: initial?.categorySlugs ?? [],
+    tiktokHandle: declaredHandle(initial?.tiktokBotHandle),
     paymentMethodSlugs: initial?.paymentMethodSlugs ?? [],
     paymentData: Object.fromEntries((initial?.paymentData ?? []).map(entry => [entry.slug, entry.value])),
     dialCode: initial?.whatsapp.dialCode ?? COLOMBIA_DIAL_CODE,
@@ -114,6 +139,14 @@ function validateStore(form: Form): Errors {
 
   if (form.categorySlugs.length === 0) errors.categorySlugs = 'Elegí al menos una categoría.'
   else if (form.categorySlugs.length > MAX_CATEGORIES) errors.categorySlugs = 'Quitá alguna: la lista es demasiado larga.'
+
+  // The channel is mandatory (T2): a shop without one exists in practice — a legacy shop
+  // that never declared it — but it cannot be saved again until it declares one, because
+  // the live panel has nothing to open otherwise. Replacing a declared channel still
+  // works; emptying it does not, so the wizard never sends an empty one.
+  const handle = declaredHandle(form.tiktokHandle)
+  if (handle.length === 0) errors.tiktokHandle = TIKTOK_HANDLE_REQUIRED
+  else if (!TIKTOK_HANDLE.test(handle)) errors.tiktokHandle = TIKTOK_HANDLE_MESSAGE
   return errors
 }
 
@@ -169,6 +202,9 @@ function toInput(form: Form, paymentMethods: CatalogPaymentMethod[]): WizardInpu
       value: (form.paymentData[method.slug] ?? '').trim(),
     })),
     whatsapp: { dialCode: form.dialCode, number: form.whatsappNumber.replace(WHATSAPP_SEPARATORS, '') },
+    // A shop cannot be saved without a channel, so the wizard never sends an empty one:
+    // the mutation still accepts it from other callers, that is the backend's contract.
+    tiktokBotHandle: declaredHandle(form.tiktokHandle),
   }
 }
 
@@ -220,6 +256,14 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   const [internalStep, setInternalStep] = useState<Step>(1)
   const step = ownedStep ?? internalStep
   const [errors, setErrors] = useState<Errors>({})
+  // Editing the channel is a decision, not the state the field opens in: a shop that already
+  // declared one reads it as a value, and only a shop without a channel sees the field open.
+  const [editingChannel, setEditingChannel] = useState(() => declaredHandle(initial?.tiktokBotHandle).length === 0)
+  // Set by «Cambiar» so the opening field receives the cursor; a first run does not steal it,
+  // because then the field is not the result of an action.
+  const focusChannel = useRef(false)
+  const channel = declaredHandle(form.tiktokHandle)
+  const channelOpen = editingChannel || channel.length === 0
 
   // Every move reports itself, so an owning caller (the URL) can record it. The internal
   // state keeps the wizard working unchanged for callers that own nothing.
@@ -341,6 +385,45 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
           />
           {errors.description && <FieldError>{errors.description}</FieldError>}
         </Field>
+        {/* The channel is a datum of the shop (S2): declared here, read by the live panel,
+            never typed on the panel. A declared value is shown as data with «Cambiar» next
+            to it, so editing it is an explicit decision. */}
+        {channelOpen ? <Field data-invalid={errors.tiktokHandle ? true : undefined}>
+          <FieldLabel htmlFor="shop-channel">{CHANNEL_LABEL}</FieldLabel>
+          <Input
+            id="shop-channel"
+            ref={node => {
+              if (!node || !focusChannel.current) return
+              focusChannel.current = false
+              node.focus()
+            }}
+            value={form.tiktokHandle}
+            aria-invalid={errors.tiktokHandle ? true : undefined}
+            aria-describedby={errors.tiktokHandle ? 'shop-channel-hint shop-channel-error' : 'shop-channel-hint'}
+            onChange={event => update('tiktokHandle', event.target.value)}
+          />
+          <FieldDescription id="shop-channel-hint">{channel ? CHANNEL_HINT : CHANNEL_EMPTY_HINT}</FieldDescription>
+          {errors.tiktokHandle && <FieldError id="shop-channel-error">{errors.tiktokHandle}</FieldError>}
+        </Field> : <Field aria-labelledby="shop-channel-label">
+          <FieldTitle id="shop-channel-label">{CHANNEL_LABEL}</FieldTitle>
+          {/* The value line is a row: the handle reads as data and the actions sit at the
+              end. That row is where the TikTok verification of T3 lands, before «Cambiar»;
+              it is reserved and stays empty until that action exists. */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p data-slot="shop-channel-value" className="min-w-0 font-medium break-words">{`@${channel}`}</p>
+            <div data-slot="shop-channel-actions" className="flex flex-none items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  focusChannel.current = true
+                  setEditingChannel(true)
+                }}
+              >Cambiar</Button>
+            </div>
+          </div>
+          <FieldDescription>{CHANNEL_HINT}</FieldDescription>
+        </Field>}
         <FieldSet>
           <FieldLegend>Categorías</FieldLegend>
           <FieldDescription>Qué vendés. Podés elegir más de una.</FieldDescription>

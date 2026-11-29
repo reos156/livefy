@@ -1,0 +1,28 @@
+{
+  "title": "Configuración de tienda — el canal de TikTok de la tienda",
+  "brief": "El campo que declara la cuenta de TikTok que transmite el live de la tienda (issue #48, tarea T2), dentro de la pantalla de configuración ya aceptada: el paso 1 «Tu tienda» de «Configurá tu tienda», con la tarjeta, el progreso de tres pasos y el pie que la app ya pinta. Un vendedor colombiano de TikTok LIVE (Mundo Kawaii, handle real balespi.import1) declara ahí su cuenta de streaming; el panel del operador la lee de la tienda y nunca la pide en pantalla. Criterio de éxito: el dueño entiende que declara la cuenta que transmite el live de la tienda y no la suya personal, el estado vacío dice qué falta y qué se pierde en vez de «pendiente de asignación», un handle inválido se rechaza con el motivo, y la forma deja el lugar de «Conectar con TikTok» (tarea T3) sin dibujarla. Las tres direcciones cambian solo la forma del campo: un Field más del paso; un bloque de declaración que repite la consecuencia en palabras; o el canal como valor declarado con la edición detrás de un botón. Todas en tema oscuro, con los tokens de apps/desktop/src/styles.css y solo primitivas shadcn/ui instaladas (Field, FieldLabel, FieldDescription, FieldError, Input, Button).",
+  "feature": "odd/tasks/live-channel-binding.md",
+  "artboards": [
+    {
+      "file": "01-canal-en-el-paso.html",
+      "title": "Un campo más en el paso",
+      "tradeoff": "No agrega estructura: es un Field más del paso, con la etiqueta, la descripción y el error que la pantalla ya usa, así que no hay nada nuevo que aceptar. El precio es que la declaración se lee como un dato más y todo el peso de «esta cuenta transmite el live» cae en la descripción; el lugar de T3 no existe hasta que se agregue.",
+      "width": 1280,
+      "height": 1200
+    },
+    {
+      "file": "02-declaracion-con-consecuencia.html",
+      "title": "Declaración con frase de consecuencia",
+      "tradeoff": "La consecuencia se lee en palabras, con el nombre de la tienda y el handle («El live de Mundo Kawaii se abre con @balespi.import1»), así que declarar no es escribir un dato suelto y esa frase es el lugar natural de la verificación de T3. Cuesta una caja más adentro de la tarjeta, que el contrato visual evita, y una frase que hay que mantener sincronizada mientras se escribe.",
+      "width": 1280,
+      "height": 1490
+    },
+    {
+      "file": "03-declarado-como-valor.html",
+      "title": "Declarado como valor, edición a pedido",
+      "tradeoff": "La tienda con canal lo ve como un valor, no como un formulario: se lee qué handle usa el panel, editarlo es una decisión explícita y la fila de acciones ya aloja a T3. A cambio el campo tiene dos formas; la que más se usa al principio —tienda nueva, campo abierto— es la más cara de mantener, y cambiar el canal pide un clic de más.",
+      "width": 1280,
+      "height": 1180
+    }
+  ]
+}

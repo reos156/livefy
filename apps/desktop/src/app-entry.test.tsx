@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 
 // The stored shop and the catalogues the entry screen reads. A `null` shop is a
 // first-run operator, which the screen must still take to the form.
@@ -46,6 +46,21 @@ afterEach(() => {
   Object.assign(data, { shop: null, categories: [], paymentMethods: [], dialCodes: [] })
 })
 
+// The whole form, filled the way an operator fills it, up to the save control of step 3.
+// The channel is mandatory, so step 1 does not open without it.
+function fillWholeForm() {
+  fireEvent.change(screen.getByLabelText('Nombre de la tienda'), { target: { value: 'Mundo Kawaii' } })
+  fireEvent.change(screen.getByLabelText('Descripción'), { target: { value: 'Accesorios y papelería' } })
+  fireEvent.change(screen.getByLabelText('Canal de TikTok de la tienda'), { target: { value: 'livefy_tienda_uno' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Ropa' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+  fireEvent.click(screen.getByRole('button', { name: /nequi/i }))
+  fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '300 508 9676' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+  fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '3001234567' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+}
+
 describe('app entry — first run', () => {
   it('keeps an operator without a shop on the form instead of the panel', async () => {
     Object.assign(data, { categories, paymentMethods, dialCodes })
@@ -61,15 +76,7 @@ describe('app entry — first run', () => {
     render(<AppEntry />)
 
     await screen.findByRole('heading', { name: 'Configurá tu tienda' })
-    fireEvent.change(screen.getByLabelText('Nombre de la tienda'), { target: { value: 'Mundo Kawaii' } })
-    fireEvent.change(screen.getByLabelText('Descripción'), { target: { value: 'Accesorios y papelería' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Ropa' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-    fireEvent.click(await screen.findByRole('button', { name: /nequi/i }))
-    fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '300 508 9676' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-    fireEvent.change(await screen.findByLabelText('Número de WhatsApp'), { target: { value: '3001234567' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+    fillWholeForm()
 
     expect(data.mutation).toHaveBeenCalledTimes(1)
     expect(data.mutation).toHaveBeenCalledWith({
@@ -79,6 +86,47 @@ describe('app entry — first run', () => {
       paymentMethodSlugs: ['nequi'],
       paymentData: [{ slug: 'nequi', value: '300 508 9676' }],
       whatsapp: { dialCode: '+57', number: '3001234567' },
+      // The channel is mandatory, so the wizard never sends an empty one: a saved shop
+      // always carries the account that broadcasts its live.
+      tiktokBotHandle: 'livefy_tienda_uno',
     })
+  })
+})
+
+describe('app entry — a rejected save', () => {
+  it('says the save failed and that nothing was lost when the failure is not one it recognises', async () => {
+    Object.assign(data, { categories, paymentMethods, dialCodes })
+    // The shape Convex answered while the deployed function still validated against the
+    // pre-T2 argument list: no validation code, only a server-side error.
+    data.mutation.mockRejectedValueOnce(
+      new Error('ArgumentValidationError: Object is missing the required field `tiktokBotHandle`'),
+    )
+    render(<AppEntry />)
+
+    await screen.findByRole('heading', { name: 'Configurá tu tienda' })
+    fillWholeForm()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('No pudimos guardar la tienda. No se perdió nada de lo que cargaste: probá de nuevo.')).toBeTruthy()
+    // The server's raw message, and any stack behind it, never reaches the operator.
+    expect(screen.queryByText(/ArgumentValidationError/)).toBeNull()
+    // Nothing typed is lost: the screen keeps what the operator wrote, on the step that saves.
+    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect((screen.getByLabelText('Número de WhatsApp') as HTMLInputElement).value).toBe('3001234567')
+    expect(data.mutation).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps its own sentence for a validation code it recognises', async () => {
+    Object.assign(data, { categories, paymentMethods, dialCodes })
+    data.mutation.mockRejectedValueOnce({ data: { code: 'shop-tiktok-handle-invalid' } })
+    render(<AppEntry />)
+
+    await screen.findByRole('heading', { name: 'Configurá tu tienda' })
+    fillWholeForm()
+
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getByText('Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.')).toBeTruthy()
+    // The generic fallback does not stand in for a sentence the backend already named.
+    expect(screen.queryByText(/No se perdió nada de lo que cargaste/)).toBeNull()
   })
 })

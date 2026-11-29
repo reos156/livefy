@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "03-declarado-como-valor.html",
+  "handoffs": {
+    "03-declarado-como-valor.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-11-29T17:08:40.345Z",
+      "startedAt": "2026-11-29T17:08:53.632Z",
+      "implementedAt": "2026-11-29T17:22:49.189Z",
+      "feature": "odd/tasks/live-channel-binding.md",
+      "note": "T2 implementada en c9e348e: fila de valor con «Cambiar» cuando hay canal, campo abierto cuando no, y «pendiente de asignación» eliminado. Suite 622/622, typecheck 0, verificación independiente en MET. Sin app corriendo acá: la aceptación de pantalla es tuya en Windows."
+    }
+  }
+}

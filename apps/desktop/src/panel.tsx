@@ -21,7 +21,7 @@ import { Separator } from '@/components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { LogoutButton, useLogout } from './lib/session'
-import { dashboardFunctions, type LiveConnection } from './lib/shop-api'
+import { dashboardFunctions, shopFunctions, type LiveConnection } from './lib/shop-api'
 import { WaitingScreen } from './components/waiting-screen'
 import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
 
@@ -514,6 +514,10 @@ function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
 
 export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const stats = useQuery(dashboardFunctions.getDashboardStats)
+  // S1: the live's channel is a datum of the shop, not of this screen. The panel reads the
+  // same shop record the entry screen already subscribes to, so the channel comes from one
+  // source and no operator input can name a different one.
+  const shop = useQuery(shopFunctions.current)
   // Session-only chrome state: the rail, the theme and the column widths are remembered
   // while the panel is mounted, which is all the operator asked for.
   const [collapsed, setCollapsed] = useState(false)
@@ -521,15 +525,18 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const narrow = useNarrowWorkspace()
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
-  const live = useLiveControl()
+  const live = useLiveControl(shop?.tiktokBotHandle ?? null)
   // The guest is positioned from the rectangle the live column reports, and `ResizeObserver`
   // only sees size changes: collapsing or expanding the sidebar moves the column by the
   // sidebar's width without changing the column's own width, so the toggle has to re-report
   // or the guest keeps painting at the origin it had.
   useEffect(() => { live.report() }, [live.report, collapsed])
-  if (stats === undefined) return <WaitingScreen label="Cargando tu panel" />
+  // The shop and the dashboard arrive from two queries, and the live channel comes from the
+  // first: painting the panel before the shop resolves would show a shop with no channel for a
+  // moment, which is a state the operator would read as a fact.
+  if (stats === undefined || shop === undefined) return <WaitingScreen label="Cargando tu panel" />
   // The dashboard query still carries `metrics`; the panel stopped painting them and only
-  // reads the shop identity, the live connection and the leads it already had.
+  // reads the live connection and the leads it already had.
   const { liveConnection } = stats
   // The badge reports the live the operator is watching: the surface, when one is open, and
   // the state the backend reports otherwise. Deriving it only from the backend left it on
@@ -564,8 +571,10 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
       <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2 text-sm">
         <ShopIdentity name={stats.shopName} />
         <Separator orientation="vertical" aria-hidden="true" />
-        {/* The field that opens the live sits next to the shop it belongs to; the column
-            below keeps the surface it opens. */}
+        {/* The channel the shop declares, read at the same weight as the rest of the bar. It
+            states what the live will open and never offers a field: that is what keeps the
+            live of one shop out of another shop's panel. The column below keeps the surface it
+            opens. */}
         <LiveChannelBar live={live} />
         <span className="flex-1" />
         {/* Frameless on purpose: the state is a label, not a control, so it sits in the bar like

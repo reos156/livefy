@@ -26,6 +26,11 @@ const ACCOUNT_VALUE = /^[\p{L}0-9 .#-]{5,60}$/u
 const WHATSAPP_SEPARATORS = /[\s-]/g
 const WHATSAPP_DIGITS = /^[0-9]{7,15}$/
 
+// The channel the shop declares (S2, S5). The rule is the one the live surface accepts, so
+// a stored handle is always one the panel can open: letters, digits, dot and underscore,
+// 2–24 characters, and at least one letter or digit so `..` cannot pass as a channel.
+const TIKTOK_HANDLE = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
+
 type ValidationCode =
   | 'shop-name-required'
   | 'shop-description-required'
@@ -41,6 +46,7 @@ type ValidationCode =
   | 'shop-payment-data-invalid'
   | 'shop-dial-code-unknown'
   | 'shop-whatsapp-invalid'
+  | 'shop-tiktok-handle-invalid'
 
 // A stable code per failure instead of prose: the screen owns the operator-facing copy.
 function invalid(code: ValidationCode, field: string): never {
@@ -129,6 +135,23 @@ async function validWhatsapp(ctx: MutationCtx, whatsapp: { dialCode: string; num
   return { dialCode: dial.dial, number: digits }
 }
 
+// The owner declares the account that broadcasts the live, and it is stored the way the
+// panel reads it (the same normalisation `panel.tsx`/`live.tsx` run): trimmed and without
+// one leading arroba, which `electron/live-surface.cjs` refuses.
+// Three outcomes, and they are not the same one:
+// - `undefined`: the caller did not carry the field, so it declares nothing about the channel
+//   and the stored value is left alone,
+// - `null`: the caller sent an empty value, which is the explicit way to say the shop has no
+//   channel — a legal state the panel paints,
+// - a handle: validated with the live surface rule, or refused before anything is written.
+function declaredChannel(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined
+  const handle = value.trim().replace(/^@/, '')
+  if (handle.length === 0) return null
+  if (!TIKTOK_HANDLE.test(handle)) invalid('shop-tiktok-handle-invalid', 'tiktokBotHandle')
+  return handle
+}
+
 const whatsappView = v.object({ dialCode: v.string(), number: v.string() })
 const paymentDataView = v.array(v.object({ slug: v.string(), value: v.string() }))
 
@@ -183,6 +206,9 @@ export const completeWizard = mutation({
     paymentMethodSlugs: v.array(v.string()),
     paymentData: paymentDataView,
     whatsapp: whatsappView,
+    // Optional so a caller that predates the field still completes. Omitting it says nothing
+    // about the channel and leaves the stored one alone; an empty value is what clears it.
+    tiktokBotHandle: v.optional(v.string()),
   },
   returns: shopView,
   handler: async (ctx, args) => {
@@ -194,6 +220,9 @@ export const completeWizard = mutation({
     const paymentMethodSlugs = paymentMethodRows.map(row => row.slug)
     const paymentData = validPaymentData(paymentMethodRows, args.paymentData)
     const whatsapp = await validWhatsapp(ctx, args.whatsapp)
+    // Everything is validated before the write, so a refused channel leaves the stored shop
+    // exactly as it was, name included.
+    const declared = declaredChannel(args.tiktokBotHandle)
 
     const existing = await ctx.db
       .query('shops')
@@ -202,8 +231,10 @@ export const completeWizard = mutation({
 
     const now = Date.now()
     // Ownership invariant: `ownerId` is server-derived and written only when the shop is
-    // created, never on an edit. The platform-owned bot identifiers are absent from these
-    // arguments too, so no later completion can rewrite either of them.
+    // created, never on an edit. The platform-owned WhatsApp bot number is absent from these
+    // arguments too, so no later completion can rewrite it. The channel is not: the owner
+    // declares it (S2, S5), so the column is written only when the caller carried the field —
+    // absent leaves it untouched and an empty value clears it.
     const operatorFields = {
       name,
       description,
@@ -211,6 +242,7 @@ export const completeWizard = mutation({
       paymentMethodSlugs,
       paymentData,
       whatsapp,
+      ...(declared === undefined ? {} : { tiktokBotHandle: declared ?? undefined }),
       updatedAt: now,
     }
 
