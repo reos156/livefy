@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useQuery } from 'convex/react'
 import { cn } from 'cn'
 import {
@@ -339,6 +339,7 @@ function useNarrowWorkspace(): boolean {
 // layout, so nothing happens there and the ARIA contract falls back to the default widths.
 function useColumnWidths(narrow: boolean) {
   const grid = useRef<HTMLDivElement | null>(null)
+  const observer = useRef<ResizeObserver | null>(null)
   const [widths, setWidths] = useState<Widths>(DEFAULT_WIDTHS)
   // Whether the measured width can hold the three minimums and both rails. When it cannot,
   // the workspace stacks instead of drawing a split it cannot honour: the alternatives are a
@@ -348,33 +349,47 @@ function useColumnWidths(narrow: boolean) {
   // expanded is the only real case).
   const [fits, setFits] = useState(true)
 
-  useEffect(() => {
+  const measure = useCallback(() => {
     if (narrow) return
     const element = grid.current
     if (!element) return
-    function measure() {
-      const available = contentWidth(element as HTMLElement)
-      if (available <= 0) return
-      const next = available - SEPARATOR_WIDTH * 2
-      if (next <= 0) return
-      setFits(next >= MIN_TOTAL)
-      setWidths(current => {
-        const fitted = fitWidths(current, next)
-        return fitted[0] === current[0] && fitted[1] === current[1] && fitted[2] === current[2] ? current : fitted
-      })
-    }
-    measure()
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
-    observer?.observe(element)
-    window.addEventListener('resize', measure)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', measure)
-    }
+    const available = contentWidth(element)
+    if (available <= 0) return
+    const next = available - SEPARATOR_WIDTH * 2
+    if (next <= 0) return
+    setFits(next >= MIN_TOTAL)
+    setWidths(current => {
+      const fitted = fitWidths(current, next)
+      return fitted[0] === current[0] && fitted[1] === current[1] && fitted[2] === current[2] ? current : fitted
+    })
   }, [narrow])
 
+  // The panel paints a waiting screen until the dashboard query resolves, so an effect that
+  // reads this ref once can run before the grid exists and never observe it afterwards: the
+  // columns then kept the opening split whatever the window did. A callback ref attaches the
+  // observer the moment the grid appears, and measures right away.
+  const gridRef = useCallback((element: HTMLDivElement | null) => {
+    grid.current = element
+    observer.current?.disconnect()
+    observer.current = null
+    if (!element) return
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const created = new ResizeObserver(measure)
+    observer.current = created
+    created.observe(element)
+  }, [measure])
+
+  useEffect(() => {
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.current?.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [measure])
+
   return {
-    grid,
+    grid: gridRef,
     widths,
     fits,
     resize: (index: 1, target: number) => setWidths(current => moveColumns(current, index, target)),

@@ -1112,3 +1112,29 @@ describe('panel — the live fills its viewer region', () => {
     expect(inset).toEqual(['px-3', 'py-1.5'])
   })
 })
+
+// The panel paints a waiting screen until the dashboard query resolves. Both observers used to
+// attach on that first commit, find no element and never run again: the live kept the geometry
+// of its first measurement (it only filled its column after retracting it) and the columns kept
+// the opening split whatever the window did. They now attach when the element appears.
+describe('panel — following the layout', () => {
+  it('observes the live rectangle and the grid once the panel leaves the waiting screen', () => {
+    const observed: Element[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      observe(element: Element) { observed.push(element) }
+      unobserve() {}
+      disconnect() {}
+    })
+    window.livefyLive = bridgeStub().api
+    state.stats = undefined
+    const view = render(<Panel onEditStore={() => {}} />)
+    expect(screen.queryByRole('region', { name: 'Superficie del live de TikTok' })).toBeNull()
+
+    state.stats = stats
+    view.rerender(<Panel onEditStore={() => {}} />)
+
+    const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
+    expect(observed).toContain(viewer.querySelector('.min-h-40'))
+    expect(observed).toContain(document.querySelector('[data-slot="workspace"]'))
+  })
+})
