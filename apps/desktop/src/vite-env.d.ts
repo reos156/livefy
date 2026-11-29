@@ -17,6 +17,9 @@ interface Window {
   livefyLive?: {
     mount(channel: string): Promise<LiveSurfaceStatus>
     setBounds(bounds: { x: number; y: number; width: number; height: number }): Promise<boolean>
+    // Hiding is not a resize: main refuses a rectangle without a visible area, so a
+    // retracted viewer takes the guest off screen instead of shrinking it.
+    setVisible(visible: boolean): Promise<boolean>
     unmount(): Promise<LiveSurfaceStatus>
     status(): Promise<LiveSurfaceStatus>
     onStatus(listener: (status: LiveSurfaceStatus) => void): () => void

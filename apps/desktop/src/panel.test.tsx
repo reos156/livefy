@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DashboardStats } from './lib/shop-api'
@@ -51,6 +52,7 @@ function bridgeStub(mountFails = false) {
       return { mounted: true, state: 'loading' }
     }),
     setBounds: vi.fn(async () => { calls.push('bounds'); return true }),
+    setVisible: vi.fn(async () => true),
     unmount: vi.fn(async (): Promise<LiveSurfaceStatus> => { calls.push('unmount'); return { mounted: false, state: 'idle' } }),
     onStatus: (listener: (status: LiveSurfaceStatus) => void) => { emit = listener; return () => { emit = undefined } },
   }
@@ -132,7 +134,8 @@ describe('panel — the empty three-column dashboard', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
 
-    expect((screen.getByRole('button', { name: 'Finalizar live' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Cerrar el live' })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Conectá tu primer live' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('renders the unimplemented destinations as disabled and the reachable ones as enabled', () => {
@@ -206,6 +209,15 @@ describe('panel — dashboard chrome', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false)
   })
 
+  // The shipped document boots in dark; the toggle above proves switching to light works from
+  // there. jsdom renders without the class, so the default itself is pinned on the entry file.
+  it('opens the app in the dark theme', () => {
+    // The renderer tests run under jsdom, whose `import.meta.url` is not a file URL, so the
+    // entry document is read from the package root vitest runs in.
+    const html = readFileSync('index.html', 'utf8')
+    expect(html).toMatch(/<html[^>]*class="dark"/)
+  })
+
   it('opens the account menu with exactly the three entries', async () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
@@ -233,7 +245,9 @@ describe('panel — dashboard chrome', () => {
     for (const state of ['connected', 'reconnecting', 'offline', 'suspended-risk', 'disconnected', 'ended']) {
       expect(screen.queryByText(state)).toBeNull()
     }
-    expect(screen.getByText('Conectado')).toBeTruthy()
+    // The state now reaches the screen twice: the badge and the live column header. The
+    // badge belongs to the top bar, so that is where this is asserted.
+    expect(within(screen.getByRole('banner')).getByText('Conectado')).toBeTruthy()
     // The ingestor line and its note left the column with the legend: while there is no
     // ingestor, the only honest thing those rows said was that nothing was measured.
     expect(screen.queryByText(/Ingestor:/)).toBeNull()
@@ -286,7 +300,7 @@ describe('panel — the channel field', () => {
     fireEvent.click(openLiveButton())
     await act(async () => {})
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar visor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar el live' }))
     await act(async () => {})
 
     expect(channelInput().value).toBe('mundokawaii')
@@ -375,8 +389,8 @@ describe('panel — the live surface', () => {
     expect(bridge.calls.filter(call => call !== 'bounds')).toEqual(['mount', 'unmount', 'mount'])
     // The retry asks for the channel that failed, not for whatever the field holds now.
     expect(bridge.api.mount).toHaveBeenLastCalledWith('mundokawaii')
-    // The retry re-attaches, so the explicit close is still there afterwards.
-    expect(screen.getByRole('button', { name: 'Cerrar visor' })).toBeTruthy()
+    // The retry re-attaches, so the end action is enabled again afterwards.
+    expect((screen.getByRole('button', { name: 'Cerrar el live' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('states the empty column only before the operator asks for the live', async () => {
@@ -407,14 +421,17 @@ describe('panel — the live surface', () => {
   it('leaves the viewer the remaining height of the column, without an inner scroll', async () => {
     renderWithSurface()
 
+    // The region is the strip the column owns; the frame inside it is the rectangle the
+    // guest paints over, and it is the one that keeps a floor.
     const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
-    const classes = viewer.className.split(/\s+/)
+    const frame = viewer.querySelector('.min-h-40') as HTMLElement
+    expect(frame).toBeTruthy()
+    const classes = frame.className.split(/\s+/)
     expect(classes).toContain('flex-1')
     expect(classes).toContain('min-h-40')
     expect(classes).not.toContain('overflow-auto')
 
-    const body = viewer.parentElement as HTMLElement
-    const bodyClasses = body.className.split(/\s+/)
+    const bodyClasses = viewer.className.split(/\s+/)
     expect(bodyClasses).toContain('flex-col')
     expect(bodyClasses).toContain('min-h-0')
     expect(bodyClasses).not.toContain('overflow-auto')
@@ -435,12 +452,26 @@ describe('panel — the live surface', () => {
     expect(bridge.api.unmount).toHaveBeenCalledOnce()
   })
 
+  // A move is not a resize: collapsing the sidebar shifts the live column by the sidebar
+  // width without changing the column's own width, so `ResizeObserver` never fires and the
+  // guest would keep painting at the origin it had. The toggle has to re-report.
+  it('re-reports the rectangle when the sidebar collapses, which moves the column without resizing it', async () => {
+    const bridge = renderWithSurface()
+
+    await orderLive()
+    const reported = bridge.api.setBounds.mock.calls.length
+
+    fireEvent.click(within(screen.getByRole('complementary', { name: 'Principal' })).getByRole('button', { name: 'Contraer barra lateral' }))
+
+    expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(reported)
+  })
+
   it('closes the surface when the operator asks', async () => {
     const bridge = renderWithSurface()
 
     await orderLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Cerrar visor' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar el live' }))
     await act(async () => {})
 
     expect(bridge.api.unmount).toHaveBeenCalledOnce()
@@ -448,23 +479,38 @@ describe('panel — the live surface', () => {
   })
 })
 
-// S14: the operator decides how much each column weighs. The separators are the only
-// controls for that, so their ARIA contract and their keyboard steps are the behaviour.
+// S14: the operator decides how much each column weighs, but only between Products and Leads.
+// The live column is fixed: the guest is positioned from that column's rectangle, so a drag
+// under it would leave the view painted at the old geometry. The one separator that is left
+// is the only control for the distribution, so its ARIA contract and its keyboard steps are
+// the behaviour.
 describe('panel — the draggable distribution', () => {
   function separator(label: string): HTMLElement {
     return screen.getByRole('separator', { name: label })
+  }
+
+  function productsRail(): HTMLElement {
+    return separator('Ancho de la columna Productos')
   }
 
   function value(element: HTMLElement): number {
     return Number(element.getAttribute('aria-valuenow'))
   }
 
-  it('renders two vertical separators between the three columns', () => {
+  // The template is the artifact in jsdom: the five tracks and the two 10 px rails are still
+  // there, so the geometry and the pixel maths did not move even though the first rail is no
+  // longer a control.
+  function template(): string[] {
+    const workspace = document.querySelector('[data-slot="workspace"]') as HTMLElement
+    return workspace.style.gridTemplateColumns.split(/\s+/)
+  }
+
+  it('renders one vertical separator, between the products and the leads columns', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
 
     const separators = screen.getAllByRole('separator')
-    expect(separators).toHaveLength(2)
+    expect(separators).toHaveLength(1)
     for (const element of separators) {
       expect(element.getAttribute('aria-orientation')).toBe('vertical')
       expect(element.getAttribute('tabindex')).toBe('0')
@@ -474,84 +520,97 @@ describe('panel — the draggable distribution', () => {
       expect(element.getAttribute('aria-valuetext')).toBe(`${value(element)} píxeles`)
     }
     expect(separators.map(element => element.getAttribute('aria-label'))).toEqual([
-      'Ancho de la columna Live de TikTok',
       'Ancho de la columna Productos',
     ])
+  })
+
+  // The boundary between Live and Products keeps its 10 px track and draws a line, but it is
+  // not a control: no role, no focus stop, no resize cursor and no grip to grab.
+  it('leaves the live boundary as a static rail with nothing to operate', () => {
+    state.stats = stats
+    render(<Panel onEditStore={() => {}} />)
+
+    expect(screen.queryByRole('separator', { name: 'Ancho de la columna Live de TikTok' })).toBeNull()
+    const rails = document.querySelectorAll('[data-slot="workspace"] > [aria-hidden="true"]')
+    expect(rails).toHaveLength(1)
+    const rail = rails[0] as HTMLElement
+    expect(rail.getAttribute('role')).toBeNull()
+    expect(rail.hasAttribute('tabindex')).toBe(false)
+    expect(rail.className).not.toContain('cursor-col-resize')
+    expect(rail.querySelector('[data-slot="separator"]')).toBeTruthy()
+    // Still a track of its own: the five-track template did not change.
+    expect(template().slice(0, 4)).toEqual(['400px', '10px', '320px', '10px'])
   })
 
   it('moves 16 px with the arrow keys and 48 px with Shift', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
-    const before = value(live)
+    const products = productsRail()
+    const before = value(products)
 
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(value(live)).toBe(before + 16)
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(value(products)).toBe(before + 16)
 
-    fireEvent.keyDown(live, { key: 'ArrowRight', shiftKey: true })
-    expect(value(live)).toBe(before + 64)
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    expect(value(products)).toBe(before + 64)
 
-    fireEvent.keyDown(live, { key: 'ArrowLeft' })
-    expect(value(live)).toBe(before + 48)
+    fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    expect(value(products)).toBe(before + 48)
   })
 
   it('redistributes the pair, so one column only gives what the next one takes', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
-    const products = separator('Ancho de la columna Productos')
-    const beforeLive = value(live)
+    const products = productsRail()
     const beforeProducts = value(products)
 
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
 
-    expect(value(live)).toBe(beforeLive + 16)
-    expect(value(products)).toBe(beforeProducts - 16)
+    // Products grew by exactly one step and the live track did not move at all; the pair's
+    // total is unchanged, so Leads gave up the same 16 px. A separator moves the line, it
+    // never creates width.
+    expect(template().slice(0, 4)).toEqual(['400px', '10px', `${beforeProducts + 16}px`, '10px'])
+    expect(value(products)).toBe(beforeProducts + 16)
   })
 
-  it('clamps every separator at its minimum width', () => {
+  it('clamps the separator at its minimum width', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
+    const products = productsRail()
 
-    for (const [label, min] of [
-      ['Ancho de la columna Live de TikTok', 340],
-      ['Ancho de la columna Productos', 240],
-    ] as const) {
-      const element = separator(label)
-      expect(Number(element.getAttribute('aria-valuemin'))).toBe(min)
-      for (let press = 0; press < 40; press += 1) fireEvent.keyDown(element, { key: 'ArrowLeft' })
-      expect(value(element)).toBe(min)
-    }
+    expect(Number(products.getAttribute('aria-valuemin'))).toBe(240)
+    for (let press = 0; press < 40; press += 1) fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    expect(value(products)).toBe(240)
   })
 
   it('clamps at the ceiling it announces, so ARIA never promises more than the drag gives', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
+    const products = productsRail()
 
-    for (let press = 0; press < 60; press += 1) fireEvent.keyDown(live, { key: 'ArrowRight' })
+    for (let press = 0; press < 60; press += 1) fireEvent.keyDown(products, { key: 'ArrowRight' })
 
-    expect(value(live)).toBe(Number(live.getAttribute('aria-valuemax')))
+    expect(value(products)).toBe(Number(products.getAttribute('aria-valuemax')))
   })
 
   it('follows a drag with the pointer', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
-    const before = value(live)
+    const products = productsRail()
+    const before = value(products)
 
-    fireEvent(live, new MouseEvent('pointerdown', { clientX: 500, bubbles: true }))
-    fireEvent(live, new MouseEvent('pointermove', { clientX: 540, bubbles: true }))
-    fireEvent(live, new MouseEvent('pointerup', { clientX: 540, bubbles: true }))
-    expect(value(live)).toBe(before + 40)
+    fireEvent(products, new MouseEvent('pointerdown', { clientX: 500, bubbles: true }))
+    fireEvent(products, new MouseEvent('pointermove', { clientX: 540, bubbles: true }))
+    fireEvent(products, new MouseEvent('pointerup', { clientX: 540, bubbles: true }))
+    expect(value(products)).toBe(before + 40)
 
     // A move after the pointer is released must not keep resizing.
-    fireEvent(live, new MouseEvent('pointermove', { clientX: 600, bubbles: true }))
-    expect(value(live)).toBe(before + 40)
+    fireEvent(products, new MouseEvent('pointermove', { clientX: 600, bubbles: true }))
+    expect(value(products)).toBe(before + 40)
   })
 
-  // The artboard's breakpoint: one column, and the separators have nothing to separate.
-  it('stacks the columns and drops the separators below the narrow breakpoint', () => {
+  // The artboard's breakpoint: one column, and nothing left to separate.
+  it('stacks the columns and drops the separator below the narrow breakpoint', () => {
     stubMatchMedia(true)
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
@@ -584,7 +643,9 @@ describe('panel — the split keeps its own numbers', () => {
     return { ...bridge, workspace, measure }
   }
 
-  // The template is the artifact: three tracks and the two rails between them. The third
+  // The template is the artifact: three tracks and the two rails between them. The first rail
+  // is a boundary the operator cannot drag and the second one is the control, but both keep
+  // their own 10 px track, so the geometry the pixel maths assumes did not move. The third
   // column is the remainder, so a wrong fit shows up as a wrong remainder instead of
   // disappearing off the end of the row.
   function tracks(workspace: HTMLElement, measured: number): [number, number, number] {
@@ -601,7 +662,11 @@ describe('panel — the split keeps its own numbers', () => {
     return Number(element.getAttribute(name))
   }
 
-  it('keeps every column at its minimum and every rail inside its own range after a resize', () => {
+  function productsRail(): HTMLElement {
+    return screen.getByRole('separator', { name: 'Ancho de la columna Productos' })
+  }
+
+  it('keeps every column at its minimum and the rail inside its own range after a resize', () => {
     const { workspace } = stubLayout(932)
 
     const [live, products, leads] = tracks(workspace, 932)
@@ -611,63 +676,62 @@ describe('panel — the split keeps its own numbers', () => {
     // The measured width is spent exactly: no gap and no horizontal overflow.
     expect(live + products + leads + 20).toBe(932)
 
-    const [first, second] = screen.getAllByRole('separator')
-    for (const element of [first, second]) {
-      expect(rail(element, 'aria-valuenow')).toBeGreaterThanOrEqual(rail(element, 'aria-valuemin'))
-      expect(rail(element, 'aria-valuenow')).toBeLessThanOrEqual(rail(element, 'aria-valuemax'))
-    }
-    // Each rail reports the column it splits, and its ceiling is what the next column can
-    // give up: what the drag and the keys actually deliver.
-    expect(rail(first, 'aria-valuenow')).toBe(live)
-    expect(rail(second, 'aria-valuenow')).toBe(products)
-    expect(rail(first, 'aria-valuemax')).toBe(live + products - 240)
-    expect(rail(second, 'aria-valuemax')).toBe(products + leads - 260)
+    // One control is left, and it splits the products/leads pair.
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
+    const element = productsRail()
+    expect(rail(element, 'aria-valuenow')).toBeGreaterThanOrEqual(rail(element, 'aria-valuemin'))
+    expect(rail(element, 'aria-valuenow')).toBeLessThanOrEqual(rail(element, 'aria-valuemax'))
+    // The rail reports the column it splits, and its ceiling is what the next column can give
+    // up: what the drag and the keys actually deliver.
+    expect(rail(element, 'aria-valuenow')).toBe(products)
+    expect(rail(element, 'aria-valuemax')).toBe(products + leads - 260)
+    // The live boundary has no value to report: it is a static rail now.
+    expect(screen.queryByRole('separator', { name: 'Ancho de la columna Live de TikTok' })).toBeNull()
   })
 
   it('delivers the step the arrows announce, and stops exactly on the bound', () => {
     stubLayout(932)
-    const [live, second] = screen.getAllByRole('separator')
-    const min = rail(live, 'aria-valuemin')
-    const max = rail(live, 'aria-valuemax')
+    const products = productsRail()
+    const max = rail(products, 'aria-valuemax')
 
     // An arrow right never shrinks a column, not even one step away from the ceiling: the
     // step used to be spent pulling a value that had drifted past its own maximum back in.
-    const startedAt = rail(live, 'aria-valuenow')
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(rail(live, 'aria-valuenow')).toBeGreaterThanOrEqual(startedAt)
-    expect(rail(live, 'aria-valuenow')).toBe(Math.min(startedAt + 16, max))
+    const startedAt = rail(products, 'aria-valuenow')
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(rail(products, 'aria-valuenow')).toBeGreaterThanOrEqual(startedAt)
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(startedAt + 16, max))
 
-    // `Shift` moves a whole 48 px of the pair it splits, not the 19 px the ceiling allowed.
-    const secondStart = rail(second, 'aria-valuenow')
-    fireEvent.keyDown(second, { key: 'ArrowRight', shiftKey: true })
-    expect(rail(second, 'aria-valuenow')).toBe(Math.min(secondStart + 48, rail(second, 'aria-valuemax')))
-    expect(rail(second, 'aria-valuenow')).toBeGreaterThan(secondStart)
-    expect(rail(second, 'aria-valuenow')).toBeGreaterThanOrEqual(rail(second, 'aria-valuemin'))
+    // `Shift` moves a whole 48 px of the pair the rail splits, not the remainder the ceiling
+    // happens to leave.
+    const shifted = rail(products, 'aria-valuenow')
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(shifted + 48, rail(products, 'aria-valuemax')))
+    expect(rail(products, 'aria-valuenow')).toBeGreaterThan(shifted)
+    expect(rail(products, 'aria-valuenow')).toBeLessThanOrEqual(rail(products, 'aria-valuemax'))
   })
 
   it('delivers a full step from the floor, and stops exactly on the ceiling', () => {
     stubLayout(932)
-    const [live] = screen.getAllByRole('separator')
-    const min = rail(live, 'aria-valuemin')
+    const products = productsRail()
+    const min = rail(products, 'aria-valuemin')
 
-    for (let press = 0; press < 10; press += 1) fireEvent.keyDown(live, { key: 'ArrowLeft' })
-    expect(rail(live, 'aria-valuenow')).toBe(min)
+    for (let press = 0; press < 10; press += 1) fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    expect(rail(products, 'aria-valuenow')).toBe(min)
 
     // A whole step, not a residue of a value that had drifted out of range.
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(rail(live, 'aria-valuenow')).toBe(min + 16)
-    fireEvent.keyDown(live, { key: 'ArrowLeft', shiftKey: true })
-    expect(rail(live, 'aria-valuenow')).toBe(min)
-    // A whole step as far as the announced ceiling allows: the live column opens narrower now,
-    // so the pair it shares may stop before 48 px. What must hold is that the step is not a
-    // remainder and never passes the bound the rail reports.
-    fireEvent.keyDown(live, { key: 'ArrowRight', shiftKey: true })
-    expect(rail(live, 'aria-valuenow')).toBe(Math.min(min + 48, rail(live, 'aria-valuemax')))
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(rail(products, 'aria-valuenow')).toBe(min + 16)
+    fireEvent.keyDown(products, { key: 'ArrowLeft', shiftKey: true })
+    expect(rail(products, 'aria-valuenow')).toBe(min)
+    // A whole step as far as the announced ceiling allows. What must hold is that the step is
+    // not a remainder and never passes the bound the rail reports.
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(min + 48, rail(products, 'aria-valuemax')))
 
     // From there the ceiling is the only thing left: the bound is reached, never passed.
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(rail(live, 'aria-valuenow')).toBe(Math.min(min + 64, rail(live, 'aria-valuemax')))
-    expect(rail(live, 'aria-valuenow')).toBeLessThanOrEqual(rail(live, 'aria-valuemax'))
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(min + 64, rail(products, 'aria-valuemax')))
+    expect(rail(products, 'aria-valuenow')).toBeLessThanOrEqual(rail(products, 'aria-valuemax'))
   })
 
   // Below the width where all three minimums fit there is no honest split: the tracks would
@@ -686,7 +750,7 @@ describe('panel — the split keeps its own numbers', () => {
     expect(products).toBeGreaterThanOrEqual(240)
     expect(leads).toBeGreaterThanOrEqual(260)
     expect(live + products + leads + 20).toBe(1400)
-    expect(screen.getAllByRole('separator')).toHaveLength(2)
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
   })
 
   // The resize event fires far more often than the layout actually changes, and the fit is
@@ -701,6 +765,29 @@ describe('panel — the split keeps its own numbers', () => {
 
     expect(tracks(workspace, 1400)).toEqual(first)
   })
+
+  // The live column is fixed: the guest is positioned from that column's rectangle, so a drag
+  // under it would leave the view painted at the old geometry. The products rail moves the
+  // line in its own pair and nothing else.
+  it('does not let the products rail move the live column', () => {
+    const { workspace } = stubLayout(1400)
+
+    const [liveBefore, productsBefore, leadsBefore] = tracks(workspace, 1400)
+    const products = productsRail()
+    const valueBefore = rail(products, 'aria-valuenow')
+
+    fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    fireEvent.keyDown(products, { key: 'ArrowLeft', shiftKey: true })
+
+    const [liveAfter, productsAfter, leadsAfter] = tracks(workspace, 1400)
+    expect(liveAfter).toBe(liveBefore)
+    // The pair only moved the line between its two columns, in both directions.
+    expect(productsAfter).not.toBe(productsBefore)
+    expect(productsAfter + leadsAfter).toBe(productsBefore + leadsBefore)
+    expect(rail(products, 'aria-valuenow')).not.toBe(valueBefore)
+    expect(liveAfter + productsAfter + leadsAfter + 20).toBe(1400)
+  })
 })
 
 // The first column's header is one row: title, channel field and actions. The label is only
@@ -712,6 +799,7 @@ describe('panel — the live column header', () => {
       status: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: false, state: 'idle' })),
       mount: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: true, state: 'loading' })),
       setBounds: vi.fn(async () => true),
+      setVisible: vi.fn(async () => true),
       unmount: vi.fn(async (): Promise<LiveSurfaceStatus> => ({ mounted: false, state: 'idle' })),
       onStatus: () => () => {},
     }
@@ -719,14 +807,19 @@ describe('panel — the live column header', () => {
     render(<Panel onEditStore={() => {}} />)
   }
 
-  it('keeps the title, the channel field and the actions in one header row', () => {
+  // The channel field left the column for the top bar: it is what opens the live, and the
+  // column header now spends its row on the live itself.
+  it('keeps the channel field in the top bar, next to the shop and the live action', () => {
     renderPanel()
 
     const field = screen.getByLabelText('Canal de TikTok')
-    const header = field.closest('[data-slot="card-header"]')
-    expect(header).toBeTruthy()
-    expect(within(header as HTMLElement).getByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeTruthy()
-    expect(within(header as HTMLElement).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
+    const banner = screen.getByRole('banner')
+    expect(field.closest('header')).toBe(banner)
+    expect(within(banner).getByText('Mundo Kawaii')).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
+    expect(within(banner).getByRole('button', { name: 'Abrir el live' })).toBeTruthy()
+    // The field is not inside any card: the live column is the only card it used to sit in.
+    expect(field.closest('[data-slot="card"]')).toBeNull()
   })
 
   it('labels the channel field for assistive technology without spending a visible line', () => {
@@ -750,5 +843,408 @@ describe('panel — the live column header', () => {
     expect(button.disabled).toBe(true)
     const describedBy = button.getAttribute('aria-describedby') as string
     expect(document.getElementById(describedBy)?.textContent).toContain('Escribí el handle del canal')
+  })
+})
+
+// The chosen artboard is one card for the live column with two regions: the isolated surface
+// as a strip on top and the comments below it. Only the surface exists as data today, so the
+// comments region states its empty state instead of inventing a feed.
+describe('panel — the live card regions', () => {
+  function retractButton(name: 'Retraer el live' | 'Mostrar el live'): HTMLButtonElement {
+    return screen.getByRole('button', { name }) as HTMLButtonElement
+  }
+
+  function viewerRegion(): HTMLElement {
+    return screen.getByRole('region', { name: 'Superficie del live de TikTok' })
+  }
+
+  function commentsRegion(): HTMLElement {
+    return screen.getByRole('region', { name: 'Comentarios' })
+  }
+
+  it('splits the live column into exactly the viewer and the comments regions', () => {
+    renderWithSurface()
+
+    const column = screen.getByRole('region', { name: 'Live de TikTok' })
+    const regions = within(column).getAllByRole('region')
+
+    expect(regions).toHaveLength(2)
+    expect(regions[0]).toBe(viewerRegion())
+    expect(regions[1]).toBe(commentsRegion())
+  })
+
+  it('retracts the viewer, keeps the comments region and restores both', () => {
+    renderWithSurface()
+    const viewer = viewerRegion()
+    const comments = commentsRegion()
+    const toggle = retractButton('Retraer el live')
+
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-controls')).toBe(viewer.id)
+    expect(viewer.hasAttribute('hidden')).toBe(false)
+
+    fireEvent.click(toggle)
+
+    const restore = retractButton('Mostrar el live')
+    expect(restore.getAttribute('aria-expanded')).toBe('false')
+    expect(viewer.hasAttribute('hidden')).toBe(true)
+    expect(comments.hasAttribute('hidden')).toBe(false)
+    // Retracted, the comments region is the only one left with height to claim.
+    expect(comments.className.split(/\s+/)).toContain('grow-[30]')
+    expect(comments.className.split(/\s+/)).toContain('basis-0')
+    expect(comments.className.split(/\s+/)).toContain('min-h-0')
+
+    fireEvent.click(restore)
+
+    expect(retractButton('Retraer el live').getAttribute('aria-expanded')).toBe('true')
+    expect(viewer.hasAttribute('hidden')).toBe(false)
+    expect(comments.hasAttribute('hidden')).toBe(false)
+  })
+
+  // The guest lives in the main process. Retracting hides it and expanding measures it
+  // again; neither releases it, so the operator gets back the same live.
+  it('re-measures the guest on expand, without unmounting it', async () => {
+    const bridge = renderWithSurface()
+
+    typeChannel('mundokawaii')
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    fireEvent.click(retractButton('Retraer el live'))
+    await act(async () => {})
+    const retracted = bridge.api.setBounds.mock.calls.length
+
+    fireEvent.click(retractButton('Mostrar el live'))
+    await act(async () => {})
+    expect(bridge.api.setBounds.mock.calls.length).toBeGreaterThan(retracted)
+
+    expect(bridge.api.unmount).not.toHaveBeenCalled()
+    expect(bridge.api.mount).toHaveBeenCalledOnce()
+  })
+
+  // Main refuses a rectangle with no visible area, so a 0×0 resize cannot hide the guest:
+  // it keeps its last rectangle and keeps painting over the comments. Visibility is its own
+  // state, and hiding is not releasing.
+  it('hides the guest on retract and shows it again on expand, without unmounting it', async () => {
+    const bridge = renderWithSurface()
+
+    typeChannel('mundokawaii')
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    fireEvent.click(retractButton('Retraer el live'))
+    await act(async () => {})
+    expect(bridge.api.setVisible).toHaveBeenLastCalledWith(false)
+
+    fireEvent.click(retractButton('Mostrar el live'))
+    await act(async () => {})
+    expect(bridge.api.setVisible).toHaveBeenLastCalledWith(true)
+
+    expect(bridge.api.unmount).not.toHaveBeenCalled()
+    expect(bridge.api.mount).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Cerrar el live' })).toBeTruthy()
+  })
+
+  // jsdom has no layout, so the flex basis is the artifact, like the viewer's floor above:
+  // the column opens at 70 % viewer and 30 % comments while both are visible, and retracting
+  // leaves the comments as the only region that can claim the height, because `hidden` takes
+  // the viewer out of the flex line instead of shrinking it.
+  it('opens at 70 % viewer and 30 % comments, and hands the column to the comments when retracted', () => {
+    renderWithSurface()
+    const viewer = viewerRegion()
+    const comments = commentsRegion()
+
+    // The split is by weight over a zero basis, so it holds whatever height the column gets
+    // instead of depending on a percentage of a definite one.
+    const viewerClasses = viewer.className.split(/\s+/)
+    expect(viewerClasses).toContain('grow-[70]')
+    expect(viewerClasses).toContain('basis-0')
+    expect(viewerClasses).toContain('min-h-0')
+
+    const commentsClasses = comments.className.split(/\s+/)
+    expect(commentsClasses).toContain('grow-[30]')
+    expect(commentsClasses).toContain('basis-0')
+    expect(commentsClasses).toContain('min-h-0')
+    // No fixed floor inside the 30 % region: at a short window the empty state would overflow
+    // the card instead of filling what its region owns.
+    expect(comments.querySelector('.min-h-40')).toBeNull()
+
+    fireEvent.click(retractButton('Retraer el live'))
+
+    expect(viewer.hasAttribute('hidden')).toBe(true)
+    expect(comments.className.split(/\s+/)).toContain('grow-[30]')
+    expect(comments.className.split(/\s+/)).not.toContain('grow-[70]')
+    expect(comments.querySelector('.min-h-40')).toBeNull()
+  })
+
+  it('states the comments empty state and renders no comment rows', () => {
+    renderWithSurface()
+    const comments = commentsRegion()
+
+    expect(within(comments).getByRole('heading', { level: 3, name: 'Comentarios' })).toBeTruthy()
+    expect(within(comments).getByText('Sin comentarios todavía')).toBeTruthy()
+    expect(within(comments).getByText('La lectura de comentarios llega en la próxima etapa.')).toBeTruthy()
+    // A feed and a reader count are exactly what does not exist yet.
+    expect(within(comments).queryAllByRole('listitem')).toHaveLength(0)
+    expect(within(comments).queryByRole('log')).toBeNull()
+    expect(within(comments).queryByRole('switch')).toBeNull()
+  })
+})
+
+// The badge used to read the backend state alone, so it stayed on "Desconectado" with a live
+// playing next to it. It now reports the surface the operator opened, and "Cerrar el live" is
+// the single close action: the X that duplicated it in the channel bar is gone.
+describe('panel — the live state in the top bar', () => {
+  function badgeText(): string {
+    return within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/).textContent ?? ''
+  }
+
+  function dotColor(): string {
+    const badge = within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
+    const dot = badge.querySelector('span[aria-hidden="true"]') as HTMLElement | null
+    expect(dot).toBeTruthy()
+    return (dot as HTMLElement).className.split(/\s+/).find(name => name.startsWith('bg-')) ?? ''
+  }
+
+  // One control for the live, not two: it opens while no surface is open and closes while one
+  // is, and this finds it by either label.
+  function liveAction(): HTMLButtonElement {
+    return screen.getByRole('button', { name: /^(Abrir|Cerrar) el live$/ }) as HTMLButtonElement
+  }
+
+  async function openedLive() {
+    const bridge = renderWithSurface()
+    typeChannel('mundokawaii')
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    return bridge
+  }
+
+  it('starts disconnected, with one action that opens the live and says what it needs', () => {
+    renderWithSurface()
+
+    expect(badgeText()).toBe('Desconectado')
+    expect(liveAction().getAttribute('aria-label')).toBe('Abrir el live')
+    expect(liveAction().getAttribute('aria-pressed')).toBe('false')
+    expect(liveAction().disabled).toBe(true)
+    expect(describedText(liveAction())).toContain('Escribí el handle del canal')
+  })
+
+  it('follows the surface from connecting to connected and back when the live ends', async () => {
+    const bridge = await openedLive()
+
+    expect(badgeText()).toBe('Conectando')
+    expect(liveAction().disabled).toBe(false)
+
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+    expect(badgeText()).toBe('Conectado')
+
+    fireEvent.click(liveAction())
+    await act(async () => {})
+
+    expect(bridge.api.unmount).toHaveBeenCalled()
+    expect(badgeText()).toBe('Desconectado')
+    // The same control, back to opening: the handle is still typed, so it is ready again.
+    expect(liveAction().getAttribute('aria-label')).toBe('Abrir el live')
+    expect(liveAction().getAttribute('aria-pressed')).toBe('false')
+    expect(liveAction().disabled).toBe(false)
+  })
+
+  it('names a failed load as Error instead of leaving the badge on Conectado', async () => {
+    const bridge = await openedLive()
+
+    act(() => bridge.emit({ mounted: true, state: 'failed', reason: 'NAME_NOT_RESOLVED' }))
+
+    expect(badgeText()).toBe('Error')
+    // A failed surface still owns the guest, so the operator can still end it.
+    expect(liveAction().disabled).toBe(false)
+  })
+
+  // The dot is the accent, not the signal: the label beside it always says the state in words.
+  // Green while the live is up, red while it is not, neutral while it is coming up.
+  it('paints the state dot green when the live is up and red when it is not', async () => {
+    const bridge = await openedLive()
+
+    expect(dotColor()).toBe('bg-muted-foreground')
+    expect(badgeText()).toBe('Conectando')
+
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+    expect(dotColor()).toBe('bg-primary')
+
+    act(() => bridge.emit({ mounted: true, state: 'failed', reason: 'NAME_NOT_RESOLVED' }))
+    expect(dotColor()).toBe('bg-destructive')
+  })
+
+  it('paints the dot red while no live is open', () => {
+    renderWithSurface()
+
+    expect(dotColor()).toBe('bg-destructive')
+  })
+
+  // The bar speaks one type: the shop name, the handle, the state and the actions share size
+  // and weight, instead of a text-xs badge and an arroba left at the root size.
+  it('speaks one type size across the bar', () => {
+    renderWithSurface()
+
+    const header = screen.getByRole('banner')
+    expect(header.className.split(/\s+/)).toContain('text-sm')
+
+    const badge = within(header).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
+    expect(badge.className.split(/\s+/)).toContain('text-sm')
+
+    const field = channelInput()
+    expect(field.className.split(/\s+/)).toContain('text-sm')
+    expect(field.className.split(/\s+/)).toContain('font-medium')
+  })
+
+  // The state is a label, not a control: no frame, so it sits in the bar like the shop name
+  // instead of reading as one more button.
+  it('states the live without a frame around it', () => {
+    renderWithSurface()
+
+    const badge = within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
+    expect(badge.className).not.toContain('border-border')
+    expect(badge.className).not.toContain('bg-secondary')
+    expect(badge.className).toContain('text-sm')
+  })
+
+  // While a live is open the channel is a fact, not a field: the input is gone and the handle
+  // that opened it is read like the rest of the bar. It comes back when the live closes.
+  // One glyph for both states: no label to swap, so the name and the pressed state are the only
+  // things a screen reader hears, and the icon is never the only signal.
+  it('uses a power icon instead of a labelled live button', () => {
+    renderWithSurface()
+
+    const button = liveAction()
+    expect(button.textContent?.trim()).toBe('')
+    expect(button.querySelector('svg')).toBeTruthy()
+    expect(button.getAttribute('aria-label')).toBe('Abrir el live')
+    expect(button.getAttribute('title')).toBe('Abrir el live')
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('shows the open channel as a value instead of an editable field', async () => {
+    const bridge = await openedLive()
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
+
+    fireEvent.click(liveAction())
+    await act(async () => {})
+
+    expect(channelInput().value).toBe('mundokawaii')
+  })
+
+  it('keeps one action for the live instead of an open button and a close button', async () => {
+    const bridge = await openedLive()
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    expect(screen.getAllByRole('button', { name: /^(Abrir|Cerrar) el live$/ })).toHaveLength(1)
+    expect(liveAction().getAttribute('aria-label')).toBe('Cerrar el live')
+    expect(liveAction().getAttribute('aria-pressed')).toBe('true')
+    expect(screen.queryByRole('button', { name: 'Cerrar visor' })).toBeNull()
+  })
+})
+
+// The guest is positioned over the frame report() measures, so any padding on the region shows
+// as an uncovered band around the live. The rectangle has to reach the region's edges.
+describe('panel — the live fills its viewer region', () => {
+  it('hands the whole viewer region to the live, without an inset', () => {
+    renderWithSurface()
+
+    const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
+    const padding = viewer.className.split(/\s+/).filter(name => /^p[xytrbl]?-/.test(name))
+    expect(padding).toEqual([])
+
+    const frame = viewer.querySelector('.min-h-40') as HTMLElement
+    expect(frame.parentElement).toBe(viewer)
+    expect(frame.className.split(/\s+/)).toContain('flex-1')
+  })
+
+  // The empty surface names what connecting brings, not how the sandbox is built: the operator
+  // does not read about Node, and the events are the reason to connect at all.
+  it('names the events that connecting the live brings', () => {
+    renderWithSurface()
+
+    const note = screen.getByText(/Ningún live conectado/)
+    expect(note.parentElement?.textContent).toContain('comentarios, regalos y espectadores')
+    expect(note.parentElement?.textContent).not.toContain('sin Node')
+  })
+
+  // The message above the surface is the counterweight of that: the frame has no inset, so the
+  // rows above it carry their own or the sentence lands against the card's border.
+  it('insets the message above the surface', () => {
+    renderWithSurface()
+
+    const message = screen.getByText('Escribí el handle del canal para abrir el live.')
+    const inset = message.className.split(/\s+/).filter(name => /^p[xytrbl]?-/.test(name))
+    expect(inset).toEqual(['px-3', 'py-1.5'])
+  })
+})
+
+// The panel paints a waiting screen until the dashboard query resolves. Both observers used to
+// attach on that first commit, find no element and never run again: the live kept the geometry
+// of its first measurement (it only filled its column after retracting it) and the columns kept
+// the opening split whatever the window did. They now attach when the element appears.
+describe('panel — following the layout', () => {
+  it('observes the live rectangle and the grid once the panel leaves the waiting screen', () => {
+    const observed: Element[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      observe(element: Element) { observed.push(element) }
+      unobserve() {}
+      disconnect() {}
+    })
+    window.livefyLive = bridgeStub().api
+    state.stats = undefined
+    const view = render(<Panel onEditStore={() => {}} />)
+    expect(screen.queryByRole('region', { name: 'Superficie del live de TikTok' })).toBeNull()
+
+    state.stats = stats
+    view.rerender(<Panel onEditStore={() => {}} />)
+
+    const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
+    expect(observed).toContain(viewer.querySelector('.min-h-40'))
+    expect(observed).toContain(document.querySelector('[data-slot="workspace"]'))
+  })
+})
+
+// The three sections are panes, not cards: nothing draws a surface, a border or a radius around
+// them. What separates them is the rail between columns and the hairline under each label row,
+// which never leaves its own column.
+describe('panel — sections without boxes', () => {
+  it('draws the three sections as panes instead of cards', () => {
+    renderWithSurface()
+
+    expect(document.querySelectorAll('[data-slot="card"]')).toHaveLength(0)
+    expect(document.querySelectorAll('[data-slot="card-header"]')).toHaveLength(0)
+
+    for (const name of ['Live de TikTok', 'Productos', 'Leads']) {
+      const labelRow = screen.getByRole('heading', { level: 2, name }).parentElement as HTMLElement
+      expect(labelRow.className.split(/\s+/)).toContain('border-b')
+      expect(labelRow.className).not.toContain('rounded')
+    }
+  })
+
+  it('leaves the empty states as an outline on the panel, without a fill or a radius', () => {
+    renderWithSurface()
+
+    // The surface keeps its muted fill, because the guest paints over it; what it loses is the
+    // radius. The two list placeholders lose both: they are an outline on the panel now.
+    for (const [title, keepsFill] of [
+      ['Ningún live conectado', true],
+      ['Arrastrá un producto acá', false],
+      ['Sin leads todavía', false],
+    ] as const) {
+      const box = screen.getByText(title).closest('.border-dashed') as HTMLElement | null
+      expect(box).toBeTruthy()
+      const classes = (box as HTMLElement).className.split(/\s+/)
+      expect(classes).toContain('border-dashed')
+      expect(classes).not.toContain('rounded-lg')
+      if (keepsFill) expect(classes).toContain('bg-muted')
+      else expect(classes).not.toContain('bg-muted')
+    }
   })
 })

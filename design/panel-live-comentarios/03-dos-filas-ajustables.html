@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dirección 03 — Dos filas ajustables con divisor</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0); --foreground: oklch(0.2850 0 0); --card: oklch(1.0000 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477); --muted-foreground: oklch(0.5103 0 0);
+    --border: oklch(0.9269 0.0160 110.5685); --input: oklch(0.9448 0.0134 115.8392);
+    --primary: oklch(0.9347 0.1825 120.5229); --primary-foreground: oklch(0 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248); --ring: oklch(0.9347 0.1825 120.5229);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--background); color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, sans-serif; font-size: 13px; line-height: 1.45; overflow: hidden; }
+  :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  .shell { display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
+  aside.side { border-right: 1px solid var(--border); background: var(--card);
+    padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 2px 6px 14px; }
+  .mark { width: 28px; height: 28px; border-radius: 9px; background: var(--primary);
+    color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .brand strong { font-size: 13.5px; }
+  .icon-btn { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px;
+    border: 1px solid transparent; background: transparent; color: var(--muted-foreground); cursor: pointer;
+    padding: 0; flex: none; }
+  .icon-btn:hover { background: var(--muted); color: var(--foreground); }
+  .icon-btn svg { width: 15px; height: 15px; }
+  .brand .icon-btn { margin-left: auto; }
+  .nav-item { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 8px;
+    color: var(--muted-foreground); font-size: 12.5px; }
+  .nav-item svg { width: 15px; height: 15px; flex: none; }
+  .nav-item[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 600; }
+  .sp { flex: 1; }
+
+  .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+
+  header.top { display: flex; align-items: center; gap: 10px; padding: 9px 16px;
+    border-bottom: 1px solid var(--border); background: var(--card); flex: none; }
+  .shop { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13.5px; }
+  .shop svg { width: 16px; height: 16px; color: var(--muted-foreground); }
+  .vr { width: 1px; align-self: stretch; background: var(--border); flex: none; }
+  /* el control del live, agrupado en un solo bloque de la barra */
+  .live-group { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 8px 0 9px;
+    border: 1px solid var(--border); border-radius: 10px; background: var(--muted); }
+  .live-group .at { color: var(--muted-foreground); font-size: 12.5px; }
+  .live-group input { width: 124px; height: 24px; border: 0; border-radius: 6px; background: transparent;
+    padding: 0 4px; font: inherit; font-size: 12.5px; color: var(--foreground); }
+  .live-group .sep { width: 1px; align-self: stretch; background: var(--border); margin: 4px 0; }
+  .badge { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px;
+    color: var(--muted-foreground); white-space: nowrap; }
+  button.b { height: 29px; padding: 0 11px; border-radius: 8px; font: inherit; font-size: 11.5px;
+    font-weight: 600; border: 1px solid transparent; background: var(--primary);
+    color: var(--primary-foreground); cursor: pointer; white-space: nowrap; }
+  button.g { background: transparent; border-color: var(--border); color: var(--foreground); font-weight: 500; }
+  button.h { background: transparent; border-color: transparent; color: var(--muted-foreground); font-weight: 500; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); flex: none; }
+  .dot.on { background: var(--foreground); }
+
+  .board { flex: 1; min-height: 0; display: grid; grid-template-columns: 434px 10px 300px 10px 1fr; padding: 14px 16px 16px; }
+  .col { display: flex; flex-direction: column; min-width: 0; min-height: 0; gap: 10px; }
+  .card { border: 1px solid var(--border); border-radius: 12px; background: var(--card);
+    display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  .card > header { display: flex; align-items: center; gap: 7px; padding: 9px 12px;
+    border-bottom: 1px solid var(--border); flex: none; }
+  .card > header h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted-foreground); font-weight: 600; }
+  .card > .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+  .rail { display: grid; place-items: center; }
+  .rail > i { width: 1px; height: 100%; background: var(--border); }
+
+  /* ---------- columna 1: dos filas con divisor arrastrable ---------- */
+  .viewer-row { flex: 0 0 55%; }
+  .well { flex: 1; min-height: 0; border: 1px dashed var(--border); border-radius: 9px;
+    background: var(--muted); display: grid; place-items: center; text-align: center; padding: 16px;
+    color: var(--muted-foreground); font-size: 11.5px; }
+  .well .frame { display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .well svg { width: 26px; height: 26px; }
+  .well strong { display: block; color: var(--foreground); font-size: 12px; }
+  .state { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted-foreground); }
+
+  /* divisor horizontal entre las dos filas: mismo lenguaje que los divisores de columna */
+  .row-rail { flex: 0 0 10px; display: grid; place-items: center; cursor: row-resize;
+    border-radius: 6px; background: transparent; border: 0; padding: 0; }
+  .row-rail:hover, .row-rail:focus-visible { background: var(--muted); }
+  .row-rail .grip { display: flex; flex-direction: column; gap: 2px; }
+  .row-rail .grip span { width: 3px; height: 3px; border-radius: 50%; background: var(--muted-foreground); }
+  .row-rail[aria-valuenow="0"] { cursor: default; }
+
+  .comments { flex: 1 1 0; }
+  .count { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border: 1px solid var(--border); border-radius: 999px; font-size: 10.5px;
+    color: var(--muted-foreground); background: transparent; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--muted); color: var(--foreground); }
+  .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+    gap: 9px; overflow: auto; flex: 1; min-height: 0; scrollbar-width: thin; }
+  .feed li { display: grid; grid-template-columns: 22px 1fr; gap: 8px; align-items: start; }
+  .av { width: 22px; height: 22px; border-radius: 999px; background: var(--muted);
+    border: 1px solid var(--border); display: grid; place-items: center; font-size: 10px;
+    font-weight: 700; color: var(--muted-foreground); text-transform: uppercase; }
+  .who { display: flex; align-items: baseline; gap: 6px; }
+  .who b { font-size: 11.5px; font-weight: 600; }
+  .who time { font-size: 10px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .txt { font-size: 12px; overflow-wrap: anywhere; }
+  .feed-hint { font-size: 10.5px; color: var(--muted-foreground); border-top: 1px solid var(--border);
+    padding-top: 7px; flex: none; }
+
+  /* retraído = fila 1 a 0; la fila 2 toma todo el alto */
+  .col[data-collapsed="true"] .viewer-row { flex: 0 0 auto; }
+  .col[data-collapsed="true"] .viewer-row .body { display: none; }
+  .col[data-collapsed="true"] .viewer-row > header { border-bottom: 0; }
+  .col[data-collapsed="true"] .row-rail { display: none; }
+  .col[data-collapsed="true"] .comments { flex: 1 1 auto; }
+  .col[data-collapsed="true"] .reveal { display: inline-flex; }
+
+  .reveal { display: none; }
+
+  .slot { border: 1px solid var(--primary); border-radius: 9px; padding: 8px 10px; font-size: 11.5px;
+    background: var(--accent); display: flex; justify-content: space-between; gap: 8px; }
+  .drop { border: 1px dashed var(--border); border-radius: 9px; padding: 16px 12px; text-align: center;
+    color: var(--muted-foreground); font-size: 11.5px; background: var(--muted); flex: 1;
+    display: flex; flex-direction: column; justify-content: center; }
+  .drop strong { display: block; color: var(--foreground); font-size: 12px; margin-bottom: 3px; }
+  .note { font-size: 10.5px; color: var(--muted-foreground); }
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th { text-align: left; font-weight: 600; padding: 0 6px 7px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .empty { flex: 1; border: 1px dashed var(--border); border-radius: 9px; background: var(--muted);
+    display: grid; place-items: center; text-align: center; padding: 16px; font-size: 11.5px; color: var(--muted-foreground); }
+  .empty strong { display: block; color: var(--foreground); font-size: 12px; margin-bottom: 3px; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" aria-label="Principal">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">L</span><strong>Livefy</strong>
+      <button class="icon-btn" type="button" aria-label="Contraer barra lateral" aria-expanded="true" aria-controls="side">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+      </button>
+    </div>
+    <nav aria-label="Secciones">
+      <a class="nav-item" href="#" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+        Panel
+      </a>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+        Leads
+      </a>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+        Productos
+      </a>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        Tienda
+      </a>
+    </nav>
+    <span class="sp"></span>
+    <a class="nav-item" href="#">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V22a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 20.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.6V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 16.9 4.6l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      Ajustes
+    </a>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <span class="shop">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M3 9 5 3h14l2 6"/><path d="M9 21v-6h6v6"/></svg>
+        Mundo Kawaii
+      </span>
+      <span class="sp"></span>
+
+      <!-- handle, estado y acciones del live en un solo bloque -->
+      <div class="live-group">
+        <label class="sr" for="canal">Canal de TikTok</label>
+        <span class="at" aria-hidden="true">@</span>
+        <input id="canal" type="text" value="mundokawaii" autocomplete="off" spellcheck="false">
+        <button class="b" type="button">Abrir el live</button>
+        <span class="sep" aria-hidden="true"></span>
+        <span class="badge"><span class="dot on" aria-hidden="true"></span>Conectado</span>
+        <button class="b g" type="button">Finalizar live</button>
+      </div>
+
+      <button class="icon-btn" type="button" aria-label="Modo oscuro" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <button class="icon-btn" type="button" aria-label="Cuenta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M6 21v-1a6 6 0 0 1 12 0v1"/></svg>
+      </button>
+    </header>
+
+    <div class="board">
+      <div class="col" id="live-col" data-collapsed="false">
+        <section class="card viewer-row" id="viewer-row" aria-labelledby="live-title">
+          <header>
+            <h2 id="live-title">Live de TikTok</h2>
+            <span class="state"><span class="dot on" aria-hidden="true"></span>843 espectadores</span>
+            <span class="sp"></span>
+            <button class="icon-btn" type="button" id="retract" aria-expanded="true"
+              aria-controls="viewer" aria-label="Retraer el live" title="Retraer el live">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 6 5 5 5-5"/><path d="m7 13 5 5 5-5"/></svg>
+            </button>
+            <button class="icon-btn reveal" type="button" id="reveal" aria-label="Mostrar el live" title="Mostrar el live">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/></svg>
+            </button>
+          </header>
+          <div class="body">
+            <div class="well" id="viewer" role="region" aria-label="Superficie del live de TikTok">
+              <p class="frame">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+                <strong>Live de TikTok</strong>
+                <span>Superficie aislada: acá dibuja Electron el live, sin Node y con sandbox.</span>
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <button class="row-rail" type="button" id="row-rail" role="separator" aria-orientation="horizontal"
+          aria-label="Ajustar el alto del live" aria-valuemin="0" aria-valuemax="100" aria-valuenow="55">
+          <span class="grip" aria-hidden="true"><span></span><span></span><span></span></span>
+        </button>
+
+        <section class="card comments" aria-labelledby="comments-title">
+          <header>
+            <h2 id="comments-title">Comentarios</h2>
+            <span class="count" id="comments-count">248 leídos</span>
+            <span class="sp"></span>
+            <button class="chip" type="button" aria-pressed="true">Seguir</button>
+          </header>
+          <div class="body">
+            <ul class="feed" role="log" aria-live="polite" aria-label="Comentarios del live">
+              <li><span class="av" aria-hidden="true">A</span><div><p class="who"><b>ana.p</b><time>20:41</time></p><p class="txt">hola!! llega a Córdoba?</p></div></li>
+              <li><span class="av" aria-hidden="true">V</span><div><p class="who"><b>vicky</b><time>20:41</time></p><p class="txt">cuánto está el peluche shiba 🐕</p></div></li>
+              <li><span class="av" aria-hidden="true">L</span><div><p class="who"><b>lucia_m</b><time>20:42</time></p><p class="txt">#12 x2</p></div></li>
+              <li><span class="av" aria-hidden="true">F</span><div><p class="who"><b>fer</b><time>20:42</time></p><p class="txt">se puede pagar con transferencia?</p></div></li>
+              <li><span class="av" aria-hidden="true">S</span><div><p class="who"><b>sofi</b><time>20:42</time></p><p class="txt">amooo el llavero de capibara, lo quiero</p></div></li>
+              <li><span class="av" aria-hidden="true">N</span><div><p class="who"><b>nico</b><time>20:43</time></p><p class="txt">ya mandé el comprobante por wsp</p></div></li>
+              <li><span class="av" aria-hidden="true">C</span><div><p class="who"><b>cami</b><time>20:43</time></p><p class="txt">hay stock del morral rosa?</p></div></li>
+              <li><span class="av" aria-hidden="true">A</span><div><p class="who"><b>ale</b><time>20:43</time></p><p class="txt">primer live que veo, muy lindo todo</p></div></li>
+            </ul>
+            <p class="feed-hint">Se leen con la API de TikTools. Quedan solo mientras el live está abierto.</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="rail" aria-hidden="true"><i></i></div>
+
+      <section class="card" aria-labelledby="prod-title">
+        <header><h2 id="prod-title">Productos</h2><span class="sp"></span><button class="b g" type="button" disabled style="opacity:.45">Crear</button></header>
+        <div class="body">
+          <div class="slot"><span>Producto activo</span><b style="font-weight:600">ninguno</b></div>
+          <div class="drop"><p><strong>Arrastrá un producto acá</strong>El activo es el que se ofrece y se notifica según el estado de cada lead.</p></div>
+          <p class="note">Sin productos cargados. Se persisten en Convex.</p>
+        </div>
+      </section>
+
+      <div class="rail" aria-hidden="true"><i></i></div>
+
+      <section class="card" aria-labelledby="leads-title">
+        <header><h2 id="leads-title">Leads</h2><span class="sp"></span><span class="count">0 en el live</span></header>
+        <div class="body">
+          <table><thead><tr><th>Handle</th><th>WhatsApp</th><th>Estado</th><th>Ítems</th><th>Total</th><th>Última</th></tr></thead></table>
+          <div class="empty"><p><strong>Sin leads todavía</strong>Entran en tiempo real. El comprobante se valida o rechaza en esta columna.</p></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var col = document.getElementById('live-col');
+    var row = document.getElementById('viewer-row');
+    var rail = document.getElementById('row-rail');
+    var retract = document.getElementById('retract');
+    var reveal = document.getElementById('reveal');
+    var MAX = 85, MIN = 20;
+    var ratio = 55;
+
+    function apply(next, announce) {
+      ratio = Math.max(0, Math.min(MAX, next));
+      var collapsed = ratio < 1;
+      col.setAttribute('data-collapsed', String(collapsed));
+      row.style.flex = collapsed ? '0 0 auto' : '0 0 ' + ratio + '%';
+      rail.setAttribute('aria-valuenow', String(Math.round(ratio)));
+      rail.setAttribute('aria-valuetext', collapsed ? 'Live retraído' : Math.round(ratio) + ' por ciento para el live');
+      retract.setAttribute('aria-expanded', String(!collapsed));
+      if (announce) {
+        retract.setAttribute('aria-label', collapsed ? 'Mostrar el live' : 'Retraer el live');
+        retract.setAttribute('title', collapsed ? 'Mostrar el live' : 'Retraer el live');
+      }
+    }
+
+    retract.addEventListener('click', function () { apply(0, true); });
+    reveal.addEventListener('click', function () { apply(55, true); });
+
+    rail.addEventListener('keydown', function (event) {
+      var step = event.shiftKey ? 10 : 4;
+      if (event.key === 'ArrowUp') { apply(ratio + step, true); event.preventDefault(); }
+      else if (event.key === 'ArrowDown') { apply(ratio - step, true); event.preventDefault(); }
+      else if (event.key === 'Home') { apply(MAX, true); event.preventDefault(); }
+      else if (event.key === 'End') { apply(0, true); event.preventDefault(); }
+      else if (event.key === 'Enter' || event.key === ' ') { apply(55, true); event.preventDefault(); }
+    });
+
+    var dragging = false;
+    rail.addEventListener('pointerdown', function (event) {
+      dragging = true; rail.setPointerCapture(event.pointerId); event.preventDefault();
+    });
+    rail.addEventListener('pointermove', function (event) {
+      if (!dragging) return;
+      var box = col.getBoundingClientRect();
+      var pct = ((event.clientY - box.top) / box.height) * 100;
+      apply(pct < MIN ? 0 : pct, true);
+    });
+    rail.addEventListener('pointerup', function (event) {
+      dragging = false;
+      try { rail.releasePointerCapture(event.pointerId); } catch (e) {}
+    });
+
+    document.querySelectorAll('.chip').forEach(function (chip) {
+      chip.addEventListener('click', function () {
+        var pressed = chip.getAttribute('aria-pressed') === 'true';
+        chip.setAttribute('aria-pressed', String(!pressed));
+        chip.textContent = pressed ? 'Pausado' : 'Seguir';
+      });
+    });
+  })();
+</script>
+</body>
+</html>

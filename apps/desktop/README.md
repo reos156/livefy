@@ -188,7 +188,7 @@ para escritorio/web ni modificar autenticación por motivos de estilo.
 | Aspecto | Contrato existente |
 | --- | --- |
 | Tema | [styles.css](src/styles.css): tokens semánticos de fondo/texto, card, primary, muted, destructive, border/input y ring, además de radios y sombras. Usar estos roles, no colores aislados por pantalla. |
-| Claro/oscuro | `:root` define claro; la clase `.dark` y la variante `dark` activan oscuro. No hay selector persistente ni seguimiento automático del sistema. |
+| Claro/oscuro | `:root` define claro; la clase `.dark` y la variante `dark` activan oscuro. El documento abre en **oscuro** (`class="dark"` en [index.html](index.html)) y el interruptor de la barra superior cambia a claro mientras la ventana vive. No hay selector persistente ni seguimiento automático del sistema. |
 | Tipografía | Geist Variable se importa como recurso local y se aplica en `html`. Asta Sans y JetBrains Mono están declaradas en los tokens del tema, pero no se cargan sus assets; una declaración no prueba uso efectivo de esas fuentes. No añadir solicitudes remotas. |
 | Estructura | [visual-shell.tsx](src/components/visual-shell.tsx): landmark `main`, marca decorativa `L` con `aria-hidden`, título `h1` dentro de CardTitle y contenido en CardContent/`.visual-content`. Conservar jerarquía de encabezados y semántica al componer una pantalla. |
 | Primitivas | Reutilizar los componentes oficiales shadcn Base UI / base-nova instalados en [ui](src/components/ui): Card, Button, Field/Input/Label, Alert y Separator; no recrear controles o paneles paralelos. |
@@ -281,12 +281,19 @@ rectángulo, un canal y muestra el estado; no nombra una URL ni instancia un `<w
 | Permisos | Ninguno concedido: pedidos y comprobaciones responden `false`. La reproducción de video y audio no los requiere. |
 | Ventanas y descargas | `window.open` en deny y `will-download` cancelado en la sesión de la partición. |
 | Estado | `idle`, `loading`, `ready` o `failed` con motivo; una carga fallida se muestra como error, no como rectángulo vacío. `ready` llega en `dom-ready` (y en `did-finish-load`, que es el mismo final); un fallo conserva su motivo. |
+| Visibilidad | Retraer el visor oculta el `WebContentsView` con `setVisible(false)` en vez de encogerlo: `main` rechaza un rectángulo sin área visible, así que un 0×0 dejaría el guest pintando sobre los comentarios en su último rectángulo. Ocultar también silencia el guest (`setAudioMuted`), así que un visor retraído mantiene el stream corriendo pero sin sonido. Un movimiento sin cambio de tamaño (contraer o expandir la barra lateral) vuelve a informar el rectángulo, porque `ResizeObserver` no ve un desplazamiento. |
 | Escala | El guest renderiza al 80 % (`LIVE_ZOOM` en `electron/live-surface.cjs`). El riel de comentarios de TikTok pide ~1000 CSS px y sigue cortado en columnas angostas: ensanchar la columna es la palanca que lo devuelve. Bajar más el zoom fue rechazado por ilegible (0,5) y probado sin convencer (0,9). |
 
-El reparto de las tres columnas es estado de sesión: dos separadores arrastrables y, por
-teclado, flechas de 16 px y `Shift`+flecha de 48 px, con mínimos de 340 px (live) y 240 px
-(productos). Los anchos no se persisten y, bajo el ancho del artboard (1100 CSS px), el
-layout pasa a una columna y los separadores no se renderizan.
+El reparto de las tres columnas es estado de sesión. La columna Live no se ajusta a mano: el
+guest se posiciona desde su rectángulo, así que su riel es un límite fijo y no un control.
+Conserva su ancho de apertura y solo lo comparte con el resto cuando la ventana se angosta, con
+un mínimo de 340 px. El único separador arrastrable está entre Productos y Leads; por teclado
+responde a flechas de 16 px y `Shift`+flecha de 48 px, con un mínimo de 240 px en Productos.
+Los anchos no se persisten y, bajo el ancho del artboard (1100 CSS px), el layout pasa a una
+columna y el separador no se renderiza.
+
+La columna Live abre con el visor al 70 % de su alto y los comentarios al 30 %; retraer el
+visor deja la columna entera a los comentarios.
 
 La superficie no incorpora eventos: chat, regalos y leads son R4/R6 y todavía no existen.
 Las columnas 2 y 3 conservan su estado vacío real. La fila de cinco KPI dejó de pintarse
@@ -307,12 +314,13 @@ humano. Ningún caso está aceptado todavía.
 | Panel, live abierto con el visor a todo el alto de la columna | claro / oscuro | ventana Electron en Windows dev | Electron dev | aceptado 2026-11-26 (humano, Windows dev: login de TikTok desde la app y comentarios dentro del live) |
 | Panel, carga fallida (sin red) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, foco de teclado en un separador (flechas y `Shift`+flecha) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, reparto arrastrado hasta el mínimo de la columna live (340 px) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, reparto arrastrado hasta el mínimo de la columna Productos (240 px) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, layout de una columna bajo 1100 CSS px, sin separadores | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, barra lateral colapsada | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 
 Reparto de columnas: **aceptado 2026-11-26** por el humano con los valores de apertura
-400 / 320 / 544 px. Siguen ajustables con los divisores y con el teclado.
+400 / 320 / 544 px. El separador entre Productos y Leads sigue ajustable con el arrastre y con
+el teclado; la columna Live quedó fija, porque el guest se posiciona desde su rectángulo.
 
 Riel de comentarios de TikTok: **aceptado 2026-11-26**. Con el zoom del guest en 0,8 y el
 ancho de la columna, el operador lee el chat completo usando el scroll de la página; no se

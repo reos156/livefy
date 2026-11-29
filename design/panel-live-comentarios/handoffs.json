@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-una-tarjeta-franja.html",
+  "handoffs": {
+    "02-una-tarjeta-franja.html": {
+      "status": "implemented",
+      "queued": true,
+      "sentAt": "2026-11-29T04:57:45.946Z",
+      "startedAt": "2026-11-29T04:58:39.242Z",
+      "implementedAt": "2026-11-29T05:20:41.863Z",
+      "note": "Implementado y corregido: el visor retraído ahora oculta el guest con setVisible(false) —main rechaza un rectángulo sin área, así que el 0×0 nunca se aplicaba— y el rectángulo se vuelve a informar cuando la barra lateral mueve la columna. 50/50 en panel.test.tsx, 25/25 en live-surface.test.js, 582/582 en la suite, typecheck en 0. Aceptación humana pendiente en Windows."
+    }
+  }
+}
