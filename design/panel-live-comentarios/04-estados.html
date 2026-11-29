@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Estados — columna del live en dos filas</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0); --foreground: oklch(0.2850 0 0); --card: oklch(1.0000 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477); --muted-foreground: oklch(0.5103 0 0);
+    --border: oklch(0.9269 0.0160 110.5685); --input: oklch(0.9448 0.0134 115.8392);
+    --primary: oklch(0.9347 0.1825 120.5229); --primary-foreground: oklch(0 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248); --ring: oklch(0.9347 0.1825 120.5229);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--muted); color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, sans-serif; font-size: 13px; line-height: 1.45;
+    padding: 20px 22px; overflow: hidden; }
+  :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+  h1, h2, h3, p { margin: 0; }
+  .head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  .head h1 { font-size: 15px; font-weight: 700; }
+  .head p { font-size: 11.5px; color: var(--muted-foreground); }
+
+  .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 14px;
+    height: calc(100vh - 82px); }
+  .frame { display: flex; flex-direction: column; gap: 7px; min-height: 0; }
+  .frame > figcaption { font-size: 11.5px; font-weight: 600; }
+  .frame > figcaption span { display: block; font-weight: 400; font-size: 10.5px;
+    color: var(--muted-foreground); }
+
+  /* franja de barra superior, solo el bloque del live mudado */
+  .topstrip { display: flex; align-items: center; gap: 6px; padding: 6px 8px; background: var(--card);
+    border: 1px solid var(--border); border-radius: 10px; flex: none; }
+  .topstrip .at { color: var(--muted-foreground); font-size: 11.5px; }
+  .topstrip input { width: 76px; height: 24px; border: 1px solid var(--input); border-radius: 7px;
+    background: transparent; padding: 0 7px; font: inherit; font-size: 11.5px; color: var(--foreground); }
+  .topstrip .b { height: 24px; padding: 0 8px; border-radius: 7px; font: inherit; font-size: 10.5px;
+    font-weight: 600; border: 1px solid transparent; background: var(--primary);
+    color: var(--primary-foreground); white-space: nowrap; }
+  .topstrip .b.off { opacity: .45; }
+  .topstrip .st { font-size: 10.5px; color: var(--muted-foreground); display: inline-flex;
+    align-items: center; gap: 5px; margin-left: auto; }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-foreground); flex: none; }
+  .dot.on { background: var(--foreground); }
+
+  /* columna: dos filas, estructura de la dirección 01 */
+  .col { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+  .card { border: 1px solid var(--border); border-radius: 11px; background: var(--card);
+    display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .card > header { display: flex; align-items: center; gap: 6px; padding: 7px 9px;
+    border-bottom: 1px solid var(--border); flex: none; }
+  .card > header h2 { font-size: 9.5px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted-foreground); font-weight: 600; }
+  .card > .body { padding: 8px; display: flex; flex-direction: column; gap: 7px; flex: 1; min-height: 0; }
+  .sp { flex: 1; }
+  .icon-btn { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
+    border: 1px solid transparent; background: transparent; color: var(--muted-foreground); cursor: pointer; padding: 0; }
+  .icon-btn svg { width: 12px; height: 12px; }
+  .icon-btn[aria-expanded="false"] svg { transform: rotate(180deg); }
+
+  .viewer-row { flex: 1 1 52%; }
+  .well { flex: 1; min-height: 0; border: 1px dashed var(--border); border-radius: 8px; background: var(--muted);
+    display: grid; place-items: center; text-align: center; padding: 10px; color: var(--muted-foreground);
+    font-size: 10.5px; }
+  .well .frame-in { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .well svg { width: 20px; height: 20px; }
+  .well strong { display: block; color: var(--foreground); font-size: 11px; }
+  .spinner { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--border);
+    border-top-color: var(--foreground); animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--border); } }
+
+  .comments { flex: 1 1 48%; }
+  .count { font-size: 9.5px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .feed { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px;
+    overflow: hidden; flex: 1; min-height: 0; }
+  .feed li { display: grid; grid-template-columns: 18px 1fr; gap: 6px; align-items: start; }
+  .av { width: 18px; height: 18px; border-radius: 999px; background: var(--muted);
+    border: 1px solid var(--border); display: grid; place-items: center; font-size: 8.5px;
+    font-weight: 700; color: var(--muted-foreground); text-transform: uppercase; }
+  .who { display: flex; align-items: baseline; gap: 5px; }
+  .who b { font-size: 10px; font-weight: 600; }
+  .who time { font-size: 9px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .txt { font-size: 10.5px; overflow-wrap: anywhere; }
+  .feed-hint { font-size: 9.5px; color: var(--muted-foreground); border-top: 1px solid var(--border);
+    padding-top: 6px; flex: none; }
+  .stale { opacity: .5; }
+  .empty { flex: 1; border: 1px dashed var(--border); border-radius: 8px; background: var(--muted);
+    display: grid; place-items: center; text-align: center; padding: 12px; font-size: 10.5px;
+    color: var(--muted-foreground); }
+  .empty strong { display: block; color: var(--foreground); font-size: 11px; margin-bottom: 2px; }
+
+  /* variantes de estado */
+  .collapsed .viewer-row { flex: 0 0 auto; }
+  .collapsed .viewer-row .body { display: none; }
+  .collapsed .viewer-row > header { border-bottom: 0; }
+</style>
+</head>
+<body>
+  <div class="head">
+    <h1>Estados de la columna del live en dos filas</h1>
+    <p>Complemento de las tres direcciones: la estructura de la 01, el comportamiento en las tres.</p>
+  </div>
+
+  <div class="row">
+    <figure class="frame" style="margin:0">
+      <div class="topstrip">
+        <span class="at" aria-hidden="true">@</span>
+        <input type="text" value="mundokawaii" aria-label="Canal de TikTok">
+        <button class="b" type="button">Abrir el live</button>
+        <span class="st"><span class="dot on" aria-hidden="true"></span>Conectado</span>
+      </div>
+      <div class="col">
+        <section class="card viewer-row">
+          <header><h2>Live de TikTok</h2><span class="sp"></span>
+            <button class="icon-btn" type="button" aria-expanded="true" aria-label="Retraer el live">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+            </button>
+          </header>
+          <div class="body"><div class="well"><p class="frame-in"><strong>Live de TikTok</strong><span>Superficie aislada.</span></p></div></div>
+        </section>
+        <section class="card comments">
+          <header><h2>Comentarios</h2><span class="count">248</span></header>
+          <div class="body">
+            <ul class="feed">
+              <li><span class="av" aria-hidden="true">A</span><div><p class="who"><b>ana.p</b><time>20:41</time></p><p class="txt">hola!! llega a Córdoba?</p></div></li>
+              <li><span class="av" aria-hidden="true">V</span><div><p class="who"><b>vicky</b><time>20:41</time></p><p class="txt">cuánto está el peluche shiba 🐕</p></div></li>
+              <li><span class="av" aria-hidden="true">L</span><div><p class="who"><b>lucia_m</b><time>20:42</time></p><p class="txt">#12 x2</p></div></li>
+              <li><span class="av" aria-hidden="true">F</span><div><p class="who"><b>fer</b><time>20:42</time></p><p class="txt">se puede pagar con transferencia?</p></div></li>
+              <li><span class="av" aria-hidden="true">S</span><div><p class="who"><b>sofi</b><time>20:42</time></p><p class="txt">amooo el llavero de capibara</p></div></li>
+              <li><span class="av" aria-hidden="true">N</span><div><p class="who"><b>nico</b><time>20:43</time></p><p class="txt">ya mandé el comprobante por wsp</p></div></li>
+            </ul>
+            <p class="feed-hint">248 leídos con la API de TikTools.</p>
+          </div>
+        </section>
+      </div>
+      <figcaption>Live abierto<span>Las dos filas visibles; el visor se lleva la mitad.</span></figcaption>
+    </figure>
+
+    <figure class="frame collapsed" style="margin:0">
+      <div class="topstrip">
+        <span class="at" aria-hidden="true">@</span>
+        <input type="text" value="mundokawaii" aria-label="Canal de TikTok">
+        <button class="b" type="button">Abrir el live</button>
+        <span class="st"><span class="dot on" aria-hidden="true"></span>Conectado</span>
+      </div>
+      <div class="col">
+        <section class="card viewer-row">
+          <header><h2>Live de TikTok</h2>
+            <span class="count" style="display:inline-flex;align-items:center;gap:5px"><span class="dot on" aria-hidden="true"></span>843 espectadores</span>
+            <span class="sp"></span>
+            <button class="icon-btn" type="button" aria-expanded="false" aria-label="Mostrar el live">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+            </button>
+          </header>
+          <div class="body"><div class="well"></div></div>
+        </section>
+        <section class="card comments">
+          <header><h2>Comentarios</h2><span class="count">248</span></header>
+          <div class="body">
+            <ul class="feed">
+              <li><span class="av" aria-hidden="true">A</span><div><p class="who"><b>ana.p</b><time>20:41</time></p><p class="txt">hola!! llega a Córdoba?</p></div></li>
+              <li><span class="av" aria-hidden="true">V</span><div><p class="who"><b>vicky</b><time>20:41</time></p><p class="txt">cuánto está el peluche shiba 🐕</p></div></li>
+              <li><span class="av" aria-hidden="true">L</span><div><p class="who"><b>lucia_m</b><time>20:42</time></p><p class="txt">#12 x2</p></div></li>
+              <li><span class="av" aria-hidden="true">F</span><div><p class="who"><b>fer</b><time>20:42</time></p><p class="txt">se puede pagar con transferencia?</p></div></li>
+              <li><span class="av" aria-hidden="true">S</span><div><p class="who"><b>sofi</b><time>20:42</time></p><p class="txt">amooo el llavero de capibara</p></div></li>
+              <li><span class="av" aria-hidden="true">N</span><div><p class="who"><b>nico</b><time>20:43</time></p><p class="txt">ya mandé el comprobante por wsp</p></div></li>
+              <li><span class="av" aria-hidden="true">C</span><div><p class="who"><b>cami</b><time>20:43</time></p><p class="txt">hay stock del morral rosa?</p></div></li>
+              <li><span class="av" aria-hidden="true">A</span><div><p class="who"><b>ale</b><time>20:43</time></p><p class="txt">primer live que veo, muy lindo todo</p></div></li>
+              <li><span class="av" aria-hidden="true">M</span><div><p class="who"><b>maru</b><time>20:44</time></p><p class="txt">hacen envío al interior?</p></div></li>
+              <li><span class="av" aria-hidden="true">J</span><div><p class="who"><b>juan</b><time>20:44</time></p><p class="txt">el morral rosa lo tienen en otro color?</p></div></li>
+              <li><span class="av" aria-hidden="true">P</span><div><p class="who"><b>pau</b><time>20:44</time></p><p class="txt">recién entro, qué se está mostrando?</p></div></li>
+            </ul>
+            <p class="feed-hint">248 leídos con la API de TikTools.</p>
+          </div>
+        </section>
+      </div>
+      <figcaption>Live retraído<span>La fila 2 toma todo el alto; la fila 1 queda como franja de estado.</span></figcaption>
+    </figure>
+
+    <figure class="frame" style="margin:0">
+      <div class="topstrip">
+        <span class="at" aria-hidden="true">@</span>
+        <input type="text" placeholder="handle" aria-label="Canal de TikTok">
+        <button class="b off" type="button">Abrir el live</button>
+        <span class="st"><span class="dot" aria-hidden="true"></span>Desconectado</span>
+      </div>
+      <div class="col">
+        <section class="card viewer-row">
+          <header><h2>Live de TikTok</h2><span class="sp"></span>
+            <button class="icon-btn" type="button" aria-expanded="true" aria-label="Retraer el live" disabled style="opacity:.4">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+            </button>
+          </header>
+          <div class="body">
+            <div class="well">
+              <p class="frame-in">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+                <strong>Ningún live conectado</strong>
+                <span>Al conectar, el live se abre en una superficie aislada, sin Node y con sandbox.</span>
+              </p>
+            </div>
+          </div>
+        </section>
+        <section class="card comments">
+          <header><h2>Comentarios</h2><span class="count">0</span></header>
+          <div class="body">
+            <div class="empty"><p><strong>Todavía no hay comentarios</strong>Aparecen cuando abrís el live. Se leen con la API de TikTools.</p></div>
+          </div>
+        </section>
+      </div>
+      <figcaption>Sin live<span>El botón de retraer queda deshabilitado: no hay nada que retraer.</span></figcaption>
+    </figure>
+
+    <figure class="frame" style="margin:0">
+      <div class="topstrip">
+        <span class="at" aria-hidden="true">@</span>
+        <input type="text" value="mundokawaii" aria-label="Canal de TikTok">
+        <button class="b" type="button">Abrir el live</button>
+        <span class="st"><span class="dot" aria-hidden="true"></span>Reconectando</span>
+      </div>
+      <div class="col">
+        <section class="card viewer-row">
+          <header><h2>Live de TikTok</h2><span class="sp"></span>
+            <button class="icon-btn" type="button" aria-expanded="true" aria-label="Retraer el live">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+            </button>
+          </header>
+          <div class="body">
+            <div class="well" role="status">
+              <p class="frame-in"><span class="spinner" aria-hidden="true"></span><strong>Cargando TikTok…</strong><span>La superficie se reconecta sola.</span></p>
+            </div>
+          </div>
+        </section>
+        <section class="card comments">
+          <header><h2>Comentarios</h2><span class="count">248</span></header>
+          <div class="body">
+            <ul class="feed stale">
+              <li><span class="av" aria-hidden="true">A</span><div><p class="who"><b>ana.p</b><time>20:41</time></p><p class="txt">hola!! llega a Córdoba?</p></div></li>
+              <li><span class="av" aria-hidden="true">V</span><div><p class="who"><b>vicky</b><time>20:41</time></p><p class="txt">cuánto está el peluche shiba 🐕</p></div></li>
+              <li><span class="av" aria-hidden="true">L</span><div><p class="who"><b>lucia_m</b><time>20:42</time></p><p class="txt">#12 x2</p></div></li>
+            </ul>
+            <p class="feed-hint">Los comentarios se retoman cuando vuelve el live.</p>
+          </div>
+        </section>
+      </div>
+      <figcaption>Reconectando<span>Los ya leídos quedan atenuados; la fila no desaparece.</span></figcaption>
+    </figure>
+  </div>
+</body>
+</html>

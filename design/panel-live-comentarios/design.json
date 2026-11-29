@@ -1,0 +1,34 @@
+{
+  "title": "Panel del operador — el live en dos filas y la barra de canal en la barra superior",
+  "brief": "Pedido del operador sobre el panel actual de tres columnas: la sección «LIVE DE TIKTOK · @ handle · Abrir el live» sale de la cabecera de la primera columna y pasa a la barra superior (donde ya viven el nombre de la tienda, el estado de conexión y «Finalizar live»). La primera columna se parte en dos filas: arriba el content view donde se dibuja el live de TikTok, con el mismo control de retraer que hoy tiene la barra lateral (el « junto al logo Livefy), porque muchos operadores ya miran el live en vivo y no quieren verlo en el panel; abajo la lista de comentarios que se leen con la API de TikTools. Cuando la fila del visor se retrae, la fila de comentarios toma todo el alto de la columna. Productos y Leads no cambian.",
+  "artboards": [
+    {
+      "file": "01-dos-tarjetas-chevron.html",
+      "title": "Dos tarjetas apiladas con «",
+      "tradeoff": "Dos tarjetas apiladas: el visor arriba y los comentarios abajo, cada uno con su Cabecera, y el retraer es el mismo chevron « de la barra lateral, en la cabecera del visor. Es lo más previsible y lo que menos se aparta del panel de hoy, y mantiene los dos botones lima (Abrir el live y Finalizar live) tal como están ahora en la barra superior. Costo: cuando se retrae, la franja de la fila 1 sigue ocupando una cabecera entera y aparecen dos bordes de tarjeta cerca.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-una-tarjeta-franja.html",
+      "title": "Una tarjeta con el visor como franja",
+      "tradeoff": "Una sola tarjeta para toda la columna: el visor es una región arriba y los comentarios son la otra región, separadas por una regla interna, sin tarjeta anidada. El retraer es un chevron vertical (arriba/abajo), coherente con que lo que se pliega es alto y no ancho, y «Finalizar live» pasa a contorno para que quede un solo botón lima en la barra. Costo: los comentarios pierden cabecera propia y el visor pierde el marco de tarjeta, así que compite menos como territorio separado del contenido no confiable.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-dos-filas-ajustables.html",
+      "title": "Dos filas ajustables con divisor",
+      "tradeoff": "Dos tarjetas con un divisor horizontal arrastrable entre ellas, con el mismo lenguaje que los divisores de columna que el panel ya tiene, más el chevron para llevar la fila 1 a cero y las flechas del teclado para el ajuste fino. Un solo bloque de control del live en la barra superior (handle, Abrir, estado y Finalizar dentro del mismo grupo) con un único botón lima. Costo: suma estado de reparto que hay que decidir si se persiste, y es la dirección con más controles que aprender para un gesto que la mayoría resuelve con un clic.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "04-estados.html",
+      "title": "Estados de la columna en dos filas",
+      "tradeoff": "No es una dirección: es el complemento de estados para aprobar con la estructura de la 01. Muestra live abierto, live retraído, sin live (con el botón de retraer deshabilitado y el estado vacío de comentarios) y reconectando (comentarios ya leídos atenuados). Sirve para acordar qué pasa en cada caso antes de implementar.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

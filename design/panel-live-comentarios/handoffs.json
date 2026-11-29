@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-una-tarjeta-franja.html",
+  "handoffs": {
+    "02-una-tarjeta-franja.html": {
+      "status": "in_progress",
+      "queued": true,
+      "sentAt": "2026-11-29T04:57:45.946Z",
+      "startedAt": "2026-11-29T04:58:39.242Z",
+      "implementedAt": null,
+      "note": "Leyendo el panel actual y el contrato de tests antes de tocar panel.tsx"
+    }
+  }
+}
