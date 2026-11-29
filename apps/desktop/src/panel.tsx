@@ -546,15 +546,16 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
           <span aria-hidden="true" className={cn('size-1.5 rounded-full', liveState === 'Conectado' ? 'bg-foreground' : 'bg-muted-foreground')} />
           {liveState}
         </Badge>
-        {/* Ending the live closes the surface: the guest is what the operator opened. There is
-            no backend mutation that ends a commercial live yet, so this does not pretend to
-            reach one. Outline, not primary: the channel group carries the primary action. */}
+        {/* Named for what it does: it closes the live session in the app, which is the surface
+            the operator opened. 'Finalizar live' stays reserved for the business action that
+            ends the commercial live, and no backend mutation can do that yet. Outline, not
+            primary: the channel group carries the primary action. */}
         <Button
           variant="outline"
           disabled={!live.status.mounted}
           title={live.status.mounted ? undefined : 'Requiere un live abierto'}
           onClick={() => { void live.unmount() }}
-        >Finalizar live</Button>
+        >Cerrar el live</Button>
         <Button
           variant="ghost"
           size="icon"
