@@ -890,7 +890,8 @@ describe('panel — the live card regions', () => {
     expect(viewer.hasAttribute('hidden')).toBe(true)
     expect(comments.hasAttribute('hidden')).toBe(false)
     // Retracted, the comments region is the only one left with height to claim.
-    expect(comments.className.split(/\s+/)).toContain('grow')
+    expect(comments.className.split(/\s+/)).toContain('grow-[30]')
+    expect(comments.className.split(/\s+/)).toContain('basis-0')
     expect(comments.className.split(/\s+/)).toContain('min-h-0')
 
     fireEvent.click(restore)
@@ -955,14 +956,16 @@ describe('panel — the live card regions', () => {
     const viewer = viewerRegion()
     const comments = commentsRegion()
 
+    // The split is by weight over a zero basis, so it holds whatever height the column gets
+    // instead of depending on a percentage of a definite one.
     const viewerClasses = viewer.className.split(/\s+/)
-    expect(viewerClasses).toContain('basis-[70%]')
-    expect(viewerClasses).toContain('grow')
+    expect(viewerClasses).toContain('grow-[70]')
+    expect(viewerClasses).toContain('basis-0')
     expect(viewerClasses).toContain('min-h-0')
 
     const commentsClasses = comments.className.split(/\s+/)
-    expect(commentsClasses).toContain('basis-[30%]')
-    expect(commentsClasses).toContain('grow')
+    expect(commentsClasses).toContain('grow-[30]')
+    expect(commentsClasses).toContain('basis-0')
     expect(commentsClasses).toContain('min-h-0')
     // No fixed floor inside the 30 % region: at a short window the empty state would overflow
     // the card instead of filling what its region owns.
@@ -971,8 +974,8 @@ describe('panel — the live card regions', () => {
     fireEvent.click(retractButton('Retraer el live'))
 
     expect(viewer.hasAttribute('hidden')).toBe(true)
-    expect(comments.className.split(/\s+/)).toContain('grow')
-    expect(comments.className.split(/\s+/)).not.toContain('basis-[70%]')
+    expect(comments.className.split(/\s+/)).toContain('grow-[30]')
+    expect(comments.className.split(/\s+/)).not.toContain('grow-[70]')
     expect(comments.querySelector('.min-h-40')).toBeNull()
   })
 
@@ -1205,5 +1208,43 @@ describe('panel — following the layout', () => {
     const viewer = screen.getByRole('region', { name: 'Superficie del live de TikTok' })
     expect(observed).toContain(viewer.querySelector('.min-h-40'))
     expect(observed).toContain(document.querySelector('[data-slot="workspace"]'))
+  })
+})
+
+// The three sections are panes, not cards: nothing draws a surface, a border or a radius around
+// them. What separates them is the rail between columns and the hairline under each label row,
+// which never leaves its own column.
+describe('panel — sections without boxes', () => {
+  it('draws the three sections as panes instead of cards', () => {
+    renderWithSurface()
+
+    expect(document.querySelectorAll('[data-slot="card"]')).toHaveLength(0)
+    expect(document.querySelectorAll('[data-slot="card-header"]')).toHaveLength(0)
+
+    for (const name of ['Live de TikTok', 'Productos', 'Leads']) {
+      const labelRow = screen.getByRole('heading', { level: 2, name }).parentElement as HTMLElement
+      expect(labelRow.className.split(/\s+/)).toContain('border-b')
+      expect(labelRow.className).not.toContain('rounded')
+    }
+  })
+
+  it('leaves the empty states as an outline on the panel, without a fill or a radius', () => {
+    renderWithSurface()
+
+    // The surface keeps its muted fill, because the guest paints over it; what it loses is the
+    // radius. The two list placeholders lose both: they are an outline on the panel now.
+    for (const [title, keepsFill] of [
+      ['Ningún live conectado', true],
+      ['Arrastrá un producto acá', false],
+      ['Sin leads todavía', false],
+    ] as const) {
+      const box = screen.getByText(title).closest('.border-dashed') as HTMLElement | null
+      expect(box).toBeTruthy()
+      const classes = (box as HTMLElement).className.split(/\s+/)
+      expect(classes).toContain('border-dashed')
+      expect(classes).not.toContain('rounded-lg')
+      if (keepsFill) expect(classes).toContain('bg-muted')
+      else expect(classes).not.toContain('bg-muted')
+    }
   })
 })

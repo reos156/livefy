@@ -3,7 +3,6 @@ import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardHeader } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/spinner'
@@ -173,8 +172,8 @@ export function LiveColumn({ live, liveConnection }: {
   }, [retracted, status.mounted, report, setVisible])
 
   return <section aria-labelledby="column-live" className="flex min-h-0 min-w-0">
-    <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
-      <CardHeader className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
+    <div className="flex min-h-0 w-full flex-col">
+      <div className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border">
         <h2 id="column-live" className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Live de TikTok</h2>
         {liveConnection !== null && <span className="text-xs text-muted-foreground">{connectionCopy[liveConnection]}</span>}
         <span className="flex-1" />
@@ -189,7 +188,7 @@ export function LiveColumn({ live, liveConnection }: {
         >
           {retracted ? <ChevronsUpIcon aria-hidden="true" /> : <ChevronsDownIcon aria-hidden="true" />}
         </Button>
-      </CardHeader>
+      </div>
       {/* Retracted, this region leaves the layout through the `hidden` attribute. The guest
           itself stays mounted and is taken off screen by main, not shrunk to nothing. The
           basis gives it 70 % of the column while both regions are visible; retracting leaves
@@ -201,7 +200,7 @@ export function LiveColumn({ live, liveConnection }: {
         role="region"
         aria-label="Superficie del live de TikTok"
         hidden={retracted}
-        className="flex min-h-0 grow basis-[70%] flex-col gap-2"
+        className="flex min-h-0 basis-0 grow-[70] flex-col gap-2"
       >
         {/* The reason the button is inert is visible text and the button points at it, so the
             explanation is not carried by an attribute alone. These rows carry their own inset:
@@ -245,16 +244,16 @@ export function LiveColumn({ live, liveConnection }: {
       <div
         role="region"
         aria-labelledby={LIVE_COMMENTS_ID}
-        className="flex min-h-0 grow basis-[30%] flex-col gap-2 border-t border-border p-2.5"
+        className="flex min-h-0 basis-0 grow-[30] flex-col pt-3"
       >
-        <h3 id={LIVE_COMMENTS_ID} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Comentarios</h3>
+        <h3 id={LIVE_COMMENTS_ID} className="border-b border-border pb-2 text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Comentarios</h3>
         {/* No floor of its own: a 30 % region cannot afford a fixed minimum height, so the
             empty state fills what the region owns and never overflows the card. */}
-        <div className="flex min-h-0 flex-1 flex-col justify-center rounded-lg border border-dashed border-border bg-muted p-4 text-center">
+        <div className="mt-2.5 flex min-h-0 flex-1 flex-col justify-center border border-dashed border-border p-4 text-center">
           <p className="text-xs font-medium text-foreground">Sin comentarios todavía</p>
           <p className="text-xs text-muted-foreground">La lectura de comentarios llega en la próxima etapa.</p>
         </div>
       </div>
-    </Card>
+    </div>
   </section>
 }

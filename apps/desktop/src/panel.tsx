@@ -17,7 +17,6 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -161,6 +160,9 @@ function UserMenu({ onToggleTheme }: { onToggleTheme: () => void }) {
 // height, so the three columns stay aligned whatever content arrives. The body is a flex
 // column that is allowed to shrink (`min-h-0`), which is what lets the live column hand
 // its remaining height to the viewer instead of scrolling it.
+// A column is a pane, not a card: no surface, no border, no radius, no shadow. The only boundary
+// is the rail between columns, plus the hairline under its own label row, which never leaves the
+// column. That is what keeps the three sections apart without drawing three boxes.
 function Column({ id, title, aside, header, children }: {
   id: string
   title: string
@@ -169,14 +171,14 @@ function Column({ id, title, aside, header, children }: {
   children: ReactNode
 }) {
   return <section aria-labelledby={id} className="flex min-h-0 min-w-0">
-    <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
-      <CardHeader className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
+    <div className="flex min-h-0 w-full flex-col">
+      <div className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border">
         <h2 id={id} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">{title}</h2>
         {aside && <div className={cn('flex items-center gap-2', !header && 'ml-auto')}>{aside}</div>}
         {header && <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">{header}</div>}
-      </CardHeader>
-      <CardContent className="flex min-h-0 flex-1 flex-col gap-2 py-2">{children}</CardContent>
-    </Card>
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-2.5 pt-2.5">{children}</div>
+    </div>
   </section>
 }
 
@@ -186,11 +188,11 @@ function ProductsColumn() {
     title="Productos"
     aside={<Button variant="outline" size="sm" disabled>Crear</Button>}
   >
-    <div className="flex items-center justify-between rounded-lg border border-border bg-muted px-2.5 py-2 text-xs">
+    <div className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
       <span>Producto activo</span>
       <strong className="font-semibold text-foreground">ninguno</strong>
     </div>
-    <div className="flex min-h-40 flex-col justify-center rounded-lg border border-dashed border-border bg-muted p-4 text-center">
+    <div className="flex min-h-40 flex-1 flex-col justify-center border border-dashed border-border p-4 text-center">
       <p className="text-xs font-medium text-foreground">Arrastrá un producto acá</p>
       <p className="text-xs text-muted-foreground">El activo es el que se ofrece y se notifica según el estado de cada lead.</p>
     </div>
@@ -218,7 +220,7 @@ function LeadsColumn({ count }: { count: number }) {
         <TableBody />
       </Table>
     </div>
-    <div className="flex min-h-40 flex-col justify-center rounded-lg border border-dashed border-border bg-muted p-4 text-center">
+    <div className="flex min-h-40 flex-1 flex-col justify-center border border-dashed border-border p-4 text-center">
       <p className="text-xs font-medium text-foreground">Sin leads todavía</p>
       <p className="text-xs text-muted-foreground">Entran en tiempo real. El comprobante se valida o rechaza en esta columna.</p>
     </div>
