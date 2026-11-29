@@ -987,6 +987,13 @@ describe('panel — the live state in the top bar', () => {
     return within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/).textContent ?? ''
   }
 
+  function dotColor(): string {
+    const badge = within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
+    const dot = badge.querySelector('span[aria-hidden="true"]') as HTMLElement | null
+    expect(dot).toBeTruthy()
+    return (dot as HTMLElement).className.split(/\s+/).find(name => name.startsWith('bg-')) ?? ''
+  }
+
   function closeLive(): HTMLButtonElement {
     return screen.getByRole('button', { name: 'Cerrar el live' }) as HTMLButtonElement
   }
@@ -1032,6 +1039,27 @@ describe('panel — the live state in the top bar', () => {
     expect(badgeText()).toBe('Error')
     // A failed surface still owns the guest, so the operator can still end it.
     expect(closeLive().disabled).toBe(false)
+  })
+
+  // The dot is the accent, not the signal: the label beside it always says the state in words.
+  // Green while the live is up, red while it is not, neutral while it is coming up.
+  it('paints the state dot green when the live is up and red when it is not', async () => {
+    const bridge = await openedLive()
+
+    expect(dotColor()).toBe('bg-muted-foreground')
+    expect(badgeText()).toBe('Conectando')
+
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+    expect(dotColor()).toBe('bg-primary')
+
+    act(() => bridge.emit({ mounted: true, state: 'failed', reason: 'NAME_NOT_RESOLVED' }))
+    expect(dotColor()).toBe('bg-destructive')
+  })
+
+  it('paints the dot red while no live is open', () => {
+    renderWithSurface()
+
+    expect(dotColor()).toBe('bg-destructive')
   })
 
   it('keeps a single close control: the end action, not a second icon in the channel bar', async () => {

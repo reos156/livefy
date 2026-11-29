@@ -134,7 +134,7 @@ export function LiveColumn({ live, liveConnection }: {
 
   return <section aria-labelledby="column-live" className="flex min-h-0 min-w-0">
     <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
-      <CardHeader className="flex min-h-9 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
+      <CardHeader className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
         <h2 id="column-live" className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Live de TikTok</h2>
         {liveConnection !== null && <span className="text-xs text-muted-foreground">{connectionCopy[liveConnection]}</span>}
         <span className="flex-1" />

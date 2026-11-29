@@ -170,7 +170,7 @@ function Column({ id, title, aside, header, children }: {
 }) {
   return <section aria-labelledby={id} className="flex min-h-0 min-w-0">
     <Card className="min-h-0 w-full gap-0 overflow-hidden py-0">
-      <CardHeader className="flex min-h-9 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
+      <CardHeader className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border py-0">
         <h2 id={id} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">{title}</h2>
         {aside && <div className={cn('flex items-center gap-2', !header && 'ml-auto')}>{aside}</div>}
         {header && <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">{header}</div>}
@@ -464,7 +464,7 @@ function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
       ref={columns.grid}
       data-slot="workspace"
       className={cn(
-        'grid p-4',
+        'grid px-4 pt-5 pb-4',
         narrow ? 'grid-cols-1 gap-2.5 overflow-y-auto'
           // Stacked by measurement: the panel still owns a viewport-sized height, so the grid
           // is the scroller that keeps the stacked columns reachable.
@@ -522,6 +522,12 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
       ? 'Conectado'
       : live.status.state === 'failed' ? 'Error' : 'Conectando'
     : liveConnection ? connectionCopy[liveConnection] : 'Desconectado'
+  // The dot is the brand green while the live is up and red while it is not. Lime cannot carry
+  // a state alone on a light card (1.17:1 against it), so the label next to it always says the
+  // same thing in words; the dot is the accent, never the only signal.
+  const liveDot = liveState === 'Conectado'
+    ? 'bg-primary'
+    : liveState === 'Desconectado' || liveState === 'Error' ? 'bg-destructive' : 'bg-muted-foreground'
   return <div className={cn(
     'grid bg-background text-foreground',
     collapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
@@ -543,7 +549,7 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
         <LiveChannelBar live={live} />
         <span className="flex-1" />
         <Badge variant="outline" className="gap-1.5">
-          <span aria-hidden="true" className={cn('size-1.5 rounded-full', liveState === 'Conectado' ? 'bg-foreground' : 'bg-muted-foreground')} />
+          <span aria-hidden="true" className={cn('size-1.5 rounded-full', liveDot)} />
           {liveState}
         </Badge>
         {/* Named for what it does: it closes the live session in the app, which is the surface
