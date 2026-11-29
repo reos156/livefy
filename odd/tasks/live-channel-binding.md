@@ -157,3 +157,16 @@ Issues: #48 (H1, porciones A y B) y #49 (H2, bloqueada por aprobación de app en
   proceso principal trataba ese aborto como fallo, tanto en `did-fail-load` como en el `catch` del
   `loadURL`. Arreglo: el aborto deja de ser un fallo y el resto sigue siéndolo, con un test que lo
   fija en las dos direcciones para que el perdón no se coma los fallos de verdad.
+- **L21 — Cierre del alcance (2026-11-29).** El humano dio por cerrados los ajustes de esta feature.
+  Entregado en `fix/live-channel-binding`, 5 commits y 24 archivos, **sin publicar**: T1 (el panel lee
+  el canal de la tienda), el diseño de T2 con su sistema sincronizado, T2 (el dueño declara el canal,
+  dirección 03) y los dos arreglos que el uso real destapó —el canal obligatorio en el paso 1 con el
+  guardado que ya no falla en silencio, y el banner falso por `ERR_ABORTED` sobre un live que sí
+  cargaba—.
+  Verificación final del bloque: suite 628/628 exit 0, typecheck exit 0, sin cambios de `package.json`,
+  espejo de Windows sincronizado.
+  Estado de tareas: **T1 y T2 cerradas. T3 sigue pendiente y bloqueada** por la aprobación de la app
+  en TikTok para una app no publicada; nada de lo entregado depende de ella, porque el canal funciona
+  con el valor declarado.
+  Nota operativa para el release: el deployment de desarrollo (`polite-parrot-887`) ya corre las
+  funciones nuevas; **producción sigue atrás** y se despliega al publicar.
