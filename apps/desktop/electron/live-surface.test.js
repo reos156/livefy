@@ -28,6 +28,7 @@ class Guest extends EventEmitter {
     this.session = sessionStub()
     this.setWindowOpenHandler = vi.fn()
     this.setZoomFactor = vi.fn()
+    this.setAudioMuted = vi.fn()
     this.loadURL = vi.fn(() => Promise.resolve())
     this.close = vi.fn()
   }
@@ -233,7 +234,9 @@ describe('live surface boundary', () => {
   })
 
   // A retracted viewer is not a 0×0 rectangle: `setBounds` refuses a rectangle without a
-  // visible area, so hiding the guest is its own call, and it has to survive a remount.
+  // visible area, so hiding the guest is its own call, and it has to survive a remount. The
+  // guest is muted while it is hidden: a live that keeps playing sound off screen is the bug
+  // this covers, and muting stops the output without pausing the stream.
   it('hides and shows the guest without touching its rectangle', () => {
     const views = []
     const FakeView = viewClass(views)
@@ -244,12 +247,16 @@ describe('live surface boundary', () => {
     expect(surface.setVisible(false)).toBe(true)
     surface.mount(window, url)
     const view = views[0]
-    // A live opened while the viewer is retracted stays hidden instead of flashing on screen.
+    // A live opened while the viewer is retracted stays hidden instead of flashing on screen,
+    // and starts silent: off screen must mean no sound, or the retracted viewer keeps playing
+    // over a column that shows no video.
     expect(view.visible).toBe(false)
+    expect(view.webContents.setAudioMuted).toHaveBeenLastCalledWith(true)
 
     surface.setBounds({ x: 8, y: 9, width: 640, height: 360 })
     expect(surface.setVisible(true)).toBe(true)
     expect(view.visible).toBe(true)
+    expect(view.webContents.setAudioMuted).toHaveBeenLastCalledWith(false)
     // Visibility never moves the rectangle the guest comes back at.
     expect(view.bounds).toEqual({ x: 8, y: 9, width: 640, height: 360 })
 
@@ -258,6 +265,12 @@ describe('live surface boundary', () => {
       expect(surface.setVisible(value)).toBe(false)
     }
     expect(view.visible).toBe(true)
+
+    // A normal mount, with the viewer visible, starts unmuted.
+    surface.unmount(window)
+    surface.mount(window, url)
+    expect(views).toHaveLength(2)
+    expect(views[1].webContents.setAudioMuted).toHaveBeenLastCalledWith(false)
   })
 
   it('reports a failed load honestly instead of an empty column', () => {

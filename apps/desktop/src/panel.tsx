@@ -228,7 +228,8 @@ function LeadsColumn({ count }: { count: number }) {
 // --- Reparto ajustable de las tres columnas -------------------------------------------
 // Session state only: the widths live while the panel is mounted and are never persisted.
 // The three columns and the two rails always add up to the width that was measured, which
-// is what keeps a resize from leaving a horizontal overflow or a column of no width.
+// is what keeps a resize from leaving a horizontal overflow or a column of no width. Only the
+// products/leads pair is adjustable; the first rail is a static boundary (see `Workspace`).
 const COLUMN_MIN = [340, 240, 260] as const
 // The width below which the three columns cannot all keep their minimum and still fill the
 // row. It is the sum of the minimums plus the two rails, and it is what decides between the
@@ -239,7 +240,8 @@ const KEY_STEP = 16
 const KEY_STEP_LARGE = 48
 // The operator set these three numbers by hand, so they are the opening split, not a guess:
 // the live column no longer opens as the widest, Leads does. All three stay above their
-// minimums and the separators still adjust them for the session.
+// minimums, and the products rail still adjusts the pair it splits for the session; the live
+// column keeps this width because the guest is positioned from its rectangle.
 const DEFAULT_WIDTHS: Widths = [400, 320, 544]
 const NARROW_QUERY = '(max-width: 1100px)'
 type Widths = [number, number, number]
@@ -286,8 +288,9 @@ function fitWidths(widths: Widths, budget: number): Widths {
 }
 
 // Two neighbouring columns share one total: a separator only moves the line between them,
-// so one gives exactly what the other takes and neither drops below its minimum.
-function moveColumns(widths: Widths, index: 0 | 1, target: number): Widths {
+// so one gives exactly what the other takes and neither drops below its minimum. The live
+// column is not part of any such pair: its width is fixed for the session.
+function moveColumns(widths: Widths, index: 1, target: number): Widths {
   const pair = widths[index] + widths[index + 1]
   const lower = COLUMN_MIN[index]
   const upper = Math.max(lower, pair - COLUMN_MIN[index + 1])
@@ -309,8 +312,8 @@ function contentWidth(element: HTMLElement): number {
 }
 
 // The artboard's breakpoint, read from `matchMedia` instead of a CSS media query because
-// the pixel widths are session state: below it the layout is one column and the separators
-// have nothing to separate, so they leave the DOM instead of being drawn and hidden.
+// the pixel widths are session state: below it the layout is one column and the rail and the
+// separator have nothing to separate, so they leave the DOM instead of being drawn and hidden.
 function useNarrowWorkspace(): boolean {
   const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia(NARROW_QUERY).matches
@@ -332,8 +335,8 @@ function useNarrowWorkspace(): boolean {
 }
 
 // The grid is measured once it exists and again whenever it changes size: the sidebar
-// collapsing, the window resizing, the operator dragging a rail. jsdom reports no layout,
-// so nothing happens there and the ARIA contract falls back to the default widths.
+// collapsing, the window resizing, the operator dragging the products rail. jsdom reports no
+// layout, so nothing happens there and the ARIA contract falls back to the default widths.
 function useColumnWidths(narrow: boolean) {
   const grid = useRef<HTMLDivElement | null>(null)
   const [widths, setWidths] = useState<Widths>(DEFAULT_WIDTHS)
@@ -374,7 +377,7 @@ function useColumnWidths(narrow: boolean) {
     grid,
     widths,
     fits,
-    resize: (index: 0 | 1, target: number) => setWidths(current => moveColumns(current, index, target)),
+    resize: (index: 1, target: number) => setWidths(current => moveColumns(current, index, target)),
   }
 }
 
@@ -384,14 +387,15 @@ function useColumnWidths(narrow: boolean) {
 // rail owns the interaction. `aria-valuemin`/`aria-valuemax` are exactly the range the keys
 // and the drag deliver (`moveColumns` clamps to the same pair), and the value always sits
 // inside it, so a step is delivered in full until the bound rather than spent correcting a
-// value that had drifted out of range.
+// value that had drifted out of range. It is only the products/leads pair now: the live
+// boundary is a static rail, so this separator is the one control the distribution has.
 function ColumnSeparator({ index, label, width, min, max, onResize }: {
-  index: 0 | 1
+  index: 1
   label: string
   width: number
   min: number
   max: number
-  onResize: (index: 0 | 1, target: number) => void
+  onResize: (index: 1, target: number) => void
 }) {
   const rail = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
@@ -470,16 +474,13 @@ function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
       style={stacked ? undefined : ({ gridTemplateColumns: template } as CSSProperties)}
     >
       <LiveColumn live={live} liveConnection={liveConnection} />
-      {!stacked && <ColumnSeparator
-        index={0}
-        label="Ancho de la columna Live de TikTok"
-        width={columns.widths[0]}
-        min={COLUMN_MIN[0]}
-        // The pair shares one total: the real ceiling is what the next column can give up
-        // while keeping its own minimum, and ARIA must not promise more than the drag does.
-        max={columns.widths[0] + columns.widths[1] - COLUMN_MIN[1]}
-        onResize={columns.resize}
-      />}
+      {/* The live column keeps its width: the guest is positioned from that column's
+          rectangle, so a drag under it would leave the view painted at the old geometry. The
+          rail is a boundary now, not a control — the same 10 px track, drawing the same line,
+          with no role, no focus stop, no resize cursor and no grip to grab. */}
+      {!stacked && <div aria-hidden="true" className="flex items-center justify-center py-1">
+        <Separator orientation="vertical" />
+      </div>}
       <ProductsColumn />
       {!stacked && <ColumnSeparator
         index={1}

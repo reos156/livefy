@@ -468,23 +468,38 @@ describe('panel — the live surface', () => {
   })
 })
 
-// S14: the operator decides how much each column weighs. The separators are the only
-// controls for that, so their ARIA contract and their keyboard steps are the behaviour.
+// S14: the operator decides how much each column weighs, but only between Products and Leads.
+// The live column is fixed: the guest is positioned from that column's rectangle, so a drag
+// under it would leave the view painted at the old geometry. The one separator that is left
+// is the only control for the distribution, so its ARIA contract and its keyboard steps are
+// the behaviour.
 describe('panel — the draggable distribution', () => {
   function separator(label: string): HTMLElement {
     return screen.getByRole('separator', { name: label })
+  }
+
+  function productsRail(): HTMLElement {
+    return separator('Ancho de la columna Productos')
   }
 
   function value(element: HTMLElement): number {
     return Number(element.getAttribute('aria-valuenow'))
   }
 
-  it('renders two vertical separators between the three columns', () => {
+  // The template is the artifact in jsdom: the five tracks and the two 10 px rails are still
+  // there, so the geometry and the pixel maths did not move even though the first rail is no
+  // longer a control.
+  function template(): string[] {
+    const workspace = document.querySelector('[data-slot="workspace"]') as HTMLElement
+    return workspace.style.gridTemplateColumns.split(/\s+/)
+  }
+
+  it('renders one vertical separator, between the products and the leads columns', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
 
     const separators = screen.getAllByRole('separator')
-    expect(separators).toHaveLength(2)
+    expect(separators).toHaveLength(1)
     for (const element of separators) {
       expect(element.getAttribute('aria-orientation')).toBe('vertical')
       expect(element.getAttribute('tabindex')).toBe('0')
@@ -494,84 +509,97 @@ describe('panel — the draggable distribution', () => {
       expect(element.getAttribute('aria-valuetext')).toBe(`${value(element)} píxeles`)
     }
     expect(separators.map(element => element.getAttribute('aria-label'))).toEqual([
-      'Ancho de la columna Live de TikTok',
       'Ancho de la columna Productos',
     ])
+  })
+
+  // The boundary between Live and Products keeps its 10 px track and draws a line, but it is
+  // not a control: no role, no focus stop, no resize cursor and no grip to grab.
+  it('leaves the live boundary as a static rail with nothing to operate', () => {
+    state.stats = stats
+    render(<Panel onEditStore={() => {}} />)
+
+    expect(screen.queryByRole('separator', { name: 'Ancho de la columna Live de TikTok' })).toBeNull()
+    const rails = document.querySelectorAll('[data-slot="workspace"] > [aria-hidden="true"]')
+    expect(rails).toHaveLength(1)
+    const rail = rails[0] as HTMLElement
+    expect(rail.getAttribute('role')).toBeNull()
+    expect(rail.hasAttribute('tabindex')).toBe(false)
+    expect(rail.className).not.toContain('cursor-col-resize')
+    expect(rail.querySelector('[data-slot="separator"]')).toBeTruthy()
+    // Still a track of its own: the five-track template did not change.
+    expect(template().slice(0, 4)).toEqual(['400px', '10px', '320px', '10px'])
   })
 
   it('moves 16 px with the arrow keys and 48 px with Shift', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
-    const before = value(live)
+    const products = productsRail()
+    const before = value(products)
 
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(value(live)).toBe(before + 16)
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(value(products)).toBe(before + 16)
 
-    fireEvent.keyDown(live, { key: 'ArrowRight', shiftKey: true })
-    expect(value(live)).toBe(before + 64)
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    expect(value(products)).toBe(before + 64)
 
-    fireEvent.keyDown(live, { key: 'ArrowLeft' })
-    expect(value(live)).toBe(before + 48)
+    fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    expect(value(products)).toBe(before + 48)
   })
 
   it('redistributes the pair, so one column only gives what the next one takes', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
-    const products = separator('Ancho de la columna Productos')
-    const beforeLive = value(live)
+    const products = productsRail()
     const beforeProducts = value(products)
 
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
 
-    expect(value(live)).toBe(beforeLive + 16)
-    expect(value(products)).toBe(beforeProducts - 16)
+    // Products grew by exactly one step and the live track did not move at all; the pair's
+    // total is unchanged, so Leads gave up the same 16 px. A separator moves the line, it
+    // never creates width.
+    expect(template().slice(0, 4)).toEqual(['400px', '10px', `${beforeProducts + 16}px`, '10px'])
+    expect(value(products)).toBe(beforeProducts + 16)
   })
 
-  it('clamps every separator at its minimum width', () => {
+  it('clamps the separator at its minimum width', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
+    const products = productsRail()
 
-    for (const [label, min] of [
-      ['Ancho de la columna Live de TikTok', 340],
-      ['Ancho de la columna Productos', 240],
-    ] as const) {
-      const element = separator(label)
-      expect(Number(element.getAttribute('aria-valuemin'))).toBe(min)
-      for (let press = 0; press < 40; press += 1) fireEvent.keyDown(element, { key: 'ArrowLeft' })
-      expect(value(element)).toBe(min)
-    }
+    expect(Number(products.getAttribute('aria-valuemin'))).toBe(240)
+    for (let press = 0; press < 40; press += 1) fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    expect(value(products)).toBe(240)
   })
 
   it('clamps at the ceiling it announces, so ARIA never promises more than the drag gives', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
+    const products = productsRail()
 
-    for (let press = 0; press < 60; press += 1) fireEvent.keyDown(live, { key: 'ArrowRight' })
+    for (let press = 0; press < 60; press += 1) fireEvent.keyDown(products, { key: 'ArrowRight' })
 
-    expect(value(live)).toBe(Number(live.getAttribute('aria-valuemax')))
+    expect(value(products)).toBe(Number(products.getAttribute('aria-valuemax')))
   })
 
   it('follows a drag with the pointer', () => {
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
-    const live = separator('Ancho de la columna Live de TikTok')
-    const before = value(live)
+    const products = productsRail()
+    const before = value(products)
 
-    fireEvent(live, new MouseEvent('pointerdown', { clientX: 500, bubbles: true }))
-    fireEvent(live, new MouseEvent('pointermove', { clientX: 540, bubbles: true }))
-    fireEvent(live, new MouseEvent('pointerup', { clientX: 540, bubbles: true }))
-    expect(value(live)).toBe(before + 40)
+    fireEvent(products, new MouseEvent('pointerdown', { clientX: 500, bubbles: true }))
+    fireEvent(products, new MouseEvent('pointermove', { clientX: 540, bubbles: true }))
+    fireEvent(products, new MouseEvent('pointerup', { clientX: 540, bubbles: true }))
+    expect(value(products)).toBe(before + 40)
 
     // A move after the pointer is released must not keep resizing.
-    fireEvent(live, new MouseEvent('pointermove', { clientX: 600, bubbles: true }))
-    expect(value(live)).toBe(before + 40)
+    fireEvent(products, new MouseEvent('pointermove', { clientX: 600, bubbles: true }))
+    expect(value(products)).toBe(before + 40)
   })
 
-  // The artboard's breakpoint: one column, and the separators have nothing to separate.
-  it('stacks the columns and drops the separators below the narrow breakpoint', () => {
+  // The artboard's breakpoint: one column, and nothing left to separate.
+  it('stacks the columns and drops the separator below the narrow breakpoint', () => {
     stubMatchMedia(true)
     state.stats = stats
     render(<Panel onEditStore={() => {}} />)
@@ -604,7 +632,9 @@ describe('panel — the split keeps its own numbers', () => {
     return { ...bridge, workspace, measure }
   }
 
-  // The template is the artifact: three tracks and the two rails between them. The third
+  // The template is the artifact: three tracks and the two rails between them. The first rail
+  // is a boundary the operator cannot drag and the second one is the control, but both keep
+  // their own 10 px track, so the geometry the pixel maths assumes did not move. The third
   // column is the remainder, so a wrong fit shows up as a wrong remainder instead of
   // disappearing off the end of the row.
   function tracks(workspace: HTMLElement, measured: number): [number, number, number] {
@@ -621,7 +651,11 @@ describe('panel — the split keeps its own numbers', () => {
     return Number(element.getAttribute(name))
   }
 
-  it('keeps every column at its minimum and every rail inside its own range after a resize', () => {
+  function productsRail(): HTMLElement {
+    return screen.getByRole('separator', { name: 'Ancho de la columna Productos' })
+  }
+
+  it('keeps every column at its minimum and the rail inside its own range after a resize', () => {
     const { workspace } = stubLayout(932)
 
     const [live, products, leads] = tracks(workspace, 932)
@@ -631,63 +665,62 @@ describe('panel — the split keeps its own numbers', () => {
     // The measured width is spent exactly: no gap and no horizontal overflow.
     expect(live + products + leads + 20).toBe(932)
 
-    const [first, second] = screen.getAllByRole('separator')
-    for (const element of [first, second]) {
-      expect(rail(element, 'aria-valuenow')).toBeGreaterThanOrEqual(rail(element, 'aria-valuemin'))
-      expect(rail(element, 'aria-valuenow')).toBeLessThanOrEqual(rail(element, 'aria-valuemax'))
-    }
-    // Each rail reports the column it splits, and its ceiling is what the next column can
-    // give up: what the drag and the keys actually deliver.
-    expect(rail(first, 'aria-valuenow')).toBe(live)
-    expect(rail(second, 'aria-valuenow')).toBe(products)
-    expect(rail(first, 'aria-valuemax')).toBe(live + products - 240)
-    expect(rail(second, 'aria-valuemax')).toBe(products + leads - 260)
+    // One control is left, and it splits the products/leads pair.
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
+    const element = productsRail()
+    expect(rail(element, 'aria-valuenow')).toBeGreaterThanOrEqual(rail(element, 'aria-valuemin'))
+    expect(rail(element, 'aria-valuenow')).toBeLessThanOrEqual(rail(element, 'aria-valuemax'))
+    // The rail reports the column it splits, and its ceiling is what the next column can give
+    // up: what the drag and the keys actually deliver.
+    expect(rail(element, 'aria-valuenow')).toBe(products)
+    expect(rail(element, 'aria-valuemax')).toBe(products + leads - 260)
+    // The live boundary has no value to report: it is a static rail now.
+    expect(screen.queryByRole('separator', { name: 'Ancho de la columna Live de TikTok' })).toBeNull()
   })
 
   it('delivers the step the arrows announce, and stops exactly on the bound', () => {
     stubLayout(932)
-    const [live, second] = screen.getAllByRole('separator')
-    const min = rail(live, 'aria-valuemin')
-    const max = rail(live, 'aria-valuemax')
+    const products = productsRail()
+    const max = rail(products, 'aria-valuemax')
 
     // An arrow right never shrinks a column, not even one step away from the ceiling: the
     // step used to be spent pulling a value that had drifted past its own maximum back in.
-    const startedAt = rail(live, 'aria-valuenow')
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(rail(live, 'aria-valuenow')).toBeGreaterThanOrEqual(startedAt)
-    expect(rail(live, 'aria-valuenow')).toBe(Math.min(startedAt + 16, max))
+    const startedAt = rail(products, 'aria-valuenow')
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(rail(products, 'aria-valuenow')).toBeGreaterThanOrEqual(startedAt)
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(startedAt + 16, max))
 
-    // `Shift` moves a whole 48 px of the pair it splits, not the 19 px the ceiling allowed.
-    const secondStart = rail(second, 'aria-valuenow')
-    fireEvent.keyDown(second, { key: 'ArrowRight', shiftKey: true })
-    expect(rail(second, 'aria-valuenow')).toBe(Math.min(secondStart + 48, rail(second, 'aria-valuemax')))
-    expect(rail(second, 'aria-valuenow')).toBeGreaterThan(secondStart)
-    expect(rail(second, 'aria-valuenow')).toBeGreaterThanOrEqual(rail(second, 'aria-valuemin'))
+    // `Shift` moves a whole 48 px of the pair the rail splits, not the remainder the ceiling
+    // happens to leave.
+    const shifted = rail(products, 'aria-valuenow')
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(shifted + 48, rail(products, 'aria-valuemax')))
+    expect(rail(products, 'aria-valuenow')).toBeGreaterThan(shifted)
+    expect(rail(products, 'aria-valuenow')).toBeLessThanOrEqual(rail(products, 'aria-valuemax'))
   })
 
   it('delivers a full step from the floor, and stops exactly on the ceiling', () => {
     stubLayout(932)
-    const [live] = screen.getAllByRole('separator')
-    const min = rail(live, 'aria-valuemin')
+    const products = productsRail()
+    const min = rail(products, 'aria-valuemin')
 
-    for (let press = 0; press < 10; press += 1) fireEvent.keyDown(live, { key: 'ArrowLeft' })
-    expect(rail(live, 'aria-valuenow')).toBe(min)
+    for (let press = 0; press < 10; press += 1) fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    expect(rail(products, 'aria-valuenow')).toBe(min)
 
     // A whole step, not a residue of a value that had drifted out of range.
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(rail(live, 'aria-valuenow')).toBe(min + 16)
-    fireEvent.keyDown(live, { key: 'ArrowLeft', shiftKey: true })
-    expect(rail(live, 'aria-valuenow')).toBe(min)
-    // A whole step as far as the announced ceiling allows: the live column opens narrower now,
-    // so the pair it shares may stop before 48 px. What must hold is that the step is not a
-    // remainder and never passes the bound the rail reports.
-    fireEvent.keyDown(live, { key: 'ArrowRight', shiftKey: true })
-    expect(rail(live, 'aria-valuenow')).toBe(Math.min(min + 48, rail(live, 'aria-valuemax')))
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(rail(products, 'aria-valuenow')).toBe(min + 16)
+    fireEvent.keyDown(products, { key: 'ArrowLeft', shiftKey: true })
+    expect(rail(products, 'aria-valuenow')).toBe(min)
+    // A whole step as far as the announced ceiling allows. What must hold is that the step is
+    // not a remainder and never passes the bound the rail reports.
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(min + 48, rail(products, 'aria-valuemax')))
 
     // From there the ceiling is the only thing left: the bound is reached, never passed.
-    fireEvent.keyDown(live, { key: 'ArrowRight' })
-    expect(rail(live, 'aria-valuenow')).toBe(Math.min(min + 64, rail(live, 'aria-valuemax')))
-    expect(rail(live, 'aria-valuenow')).toBeLessThanOrEqual(rail(live, 'aria-valuemax'))
+    fireEvent.keyDown(products, { key: 'ArrowRight' })
+    expect(rail(products, 'aria-valuenow')).toBe(Math.min(min + 64, rail(products, 'aria-valuemax')))
+    expect(rail(products, 'aria-valuenow')).toBeLessThanOrEqual(rail(products, 'aria-valuemax'))
   })
 
   // Below the width where all three minimums fit there is no honest split: the tracks would
@@ -706,7 +739,7 @@ describe('panel — the split keeps its own numbers', () => {
     expect(products).toBeGreaterThanOrEqual(240)
     expect(leads).toBeGreaterThanOrEqual(260)
     expect(live + products + leads + 20).toBe(1400)
-    expect(screen.getAllByRole('separator')).toHaveLength(2)
+    expect(screen.getAllByRole('separator')).toHaveLength(1)
   })
 
   // The resize event fires far more often than the layout actually changes, and the fit is
@@ -720,6 +753,29 @@ describe('panel — the split keeps its own numbers', () => {
     measure()
 
     expect(tracks(workspace, 1400)).toEqual(first)
+  })
+
+  // The live column is fixed: the guest is positioned from that column's rectangle, so a drag
+  // under it would leave the view painted at the old geometry. The products rail moves the
+  // line in its own pair and nothing else.
+  it('does not let the products rail move the live column', () => {
+    const { workspace } = stubLayout(1400)
+
+    const [liveBefore, productsBefore, leadsBefore] = tracks(workspace, 1400)
+    const products = productsRail()
+    const valueBefore = rail(products, 'aria-valuenow')
+
+    fireEvent.keyDown(products, { key: 'ArrowLeft' })
+    fireEvent.keyDown(products, { key: 'ArrowRight', shiftKey: true })
+    fireEvent.keyDown(products, { key: 'ArrowLeft', shiftKey: true })
+
+    const [liveAfter, productsAfter, leadsAfter] = tracks(workspace, 1400)
+    expect(liveAfter).toBe(liveBefore)
+    // The pair only moved the line between its two columns, in both directions.
+    expect(productsAfter).not.toBe(productsBefore)
+    expect(productsAfter + leadsAfter).toBe(productsBefore + leadsBefore)
+    expect(rail(products, 'aria-valuenow')).not.toBe(valueBefore)
+    expect(liveAfter + productsAfter + leadsAfter + 20).toBe(1400)
   })
 })
 
@@ -823,7 +879,7 @@ describe('panel — the live card regions', () => {
     expect(viewer.hasAttribute('hidden')).toBe(true)
     expect(comments.hasAttribute('hidden')).toBe(false)
     // Retracted, the comments region is the only one left with height to claim.
-    expect(comments.className.split(/\s+/)).toContain('flex-1')
+    expect(comments.className.split(/\s+/)).toContain('grow')
     expect(comments.className.split(/\s+/)).toContain('min-h-0')
 
     fireEvent.click(restore)
@@ -877,6 +933,36 @@ describe('panel — the live card regions', () => {
     expect(bridge.api.unmount).not.toHaveBeenCalled()
     expect(bridge.api.mount).toHaveBeenCalledOnce()
     expect(screen.getByRole('button', { name: 'Cerrar visor' })).toBeTruthy()
+  })
+
+  // jsdom has no layout, so the flex basis is the artifact, like the viewer's floor above:
+  // the column opens at 70 % viewer and 30 % comments while both are visible, and retracting
+  // leaves the comments as the only region that can claim the height, because `hidden` takes
+  // the viewer out of the flex line instead of shrinking it.
+  it('opens at 70 % viewer and 30 % comments, and hands the column to the comments when retracted', () => {
+    renderWithSurface()
+    const viewer = viewerRegion()
+    const comments = commentsRegion()
+
+    const viewerClasses = viewer.className.split(/\s+/)
+    expect(viewerClasses).toContain('basis-[70%]')
+    expect(viewerClasses).toContain('grow')
+    expect(viewerClasses).toContain('min-h-0')
+
+    const commentsClasses = comments.className.split(/\s+/)
+    expect(commentsClasses).toContain('basis-[30%]')
+    expect(commentsClasses).toContain('grow')
+    expect(commentsClasses).toContain('min-h-0')
+    // No fixed floor inside the 30 % region: at a short window the empty state would overflow
+    // the card instead of filling what its region owns.
+    expect(comments.querySelector('.min-h-40')).toBeNull()
+
+    fireEvent.click(retractButton('Retraer el live'))
+
+    expect(viewer.hasAttribute('hidden')).toBe(true)
+    expect(comments.className.split(/\s+/)).toContain('grow')
+    expect(comments.className.split(/\s+/)).not.toContain('basis-[70%]')
+    expect(comments.querySelector('.min-h-40')).toBeNull()
   })
 
   it('states the comments empty state and renders no comment rows', () => {

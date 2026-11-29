@@ -160,13 +160,15 @@ export function LiveColumn({ live, liveConnection }: {
         </Button>
       </CardHeader>
       {/* Retracted, this region leaves the layout through the `hidden` attribute. The guest
-          itself stays mounted and is taken off screen by main, not shrunk to nothing. */}
+          itself stays mounted and is taken off screen by main, not shrunk to nothing. The
+          basis gives it 70 % of the column while both regions are visible; retracting leaves
+          the whole column to the comments. */}
       <div
         id={LIVE_VIEWER_ID}
         role="region"
         aria-label="Superficie del live de TikTok"
         hidden={retracted}
-        className="flex min-h-0 flex-1 flex-col gap-2 p-2.5"
+        className="flex min-h-0 grow basis-[70%] flex-col gap-2 p-2.5"
       >
         {/* The reason the button is inert is visible text and the button points at it, so the
             explanation is not carried by an attribute alone. */}
@@ -200,14 +202,19 @@ export function LiveColumn({ live, liveConnection }: {
         </div>
       </div>
       {/* No reader exists yet (the TikTools key answers 401), so the region states that
-          instead of painting a feed, a count or a scroll control that would invent data. */}
+          instead of painting a feed, a count or a scroll control that would invent data. The
+          basis is the other 30 % of the column: together with the viewer's 70 % it fills the
+          card while both are visible, and it grows into the whole column when the viewer is
+          retracted and leaves the flex line. */}
       <div
         role="region"
         aria-labelledby={LIVE_COMMENTS_ID}
-        className="flex min-h-0 flex-1 flex-col gap-2 border-t border-border p-2.5"
+        className="flex min-h-0 grow basis-[30%] flex-col gap-2 border-t border-border p-2.5"
       >
         <h3 id={LIVE_COMMENTS_ID} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Comentarios</h3>
-        <div className="flex min-h-40 flex-1 flex-col justify-center rounded-lg border border-dashed border-border bg-muted p-4 text-center">
+        {/* No floor of its own: a 30 % region cannot afford a fixed minimum height, so the
+            empty state fills what the region owns and never overflows the card. */}
+        <div className="flex min-h-0 flex-1 flex-col justify-center rounded-lg border border-dashed border-border bg-muted p-4 text-center">
           <p className="text-xs font-medium text-foreground">Sin comentarios todavía</p>
           <p className="text-xs text-muted-foreground">La lectura de comentarios llega en la próxima etapa.</p>
         </div>
