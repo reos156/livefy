@@ -204,7 +204,7 @@
   .shadow-tile { height: 4rem; border-radius: var(--radius-md); background: var(--card); }
 
   .components { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; align-items: start; }
-  .component-stack { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; }
+  .component-stack { display: flex; flex-direction: column; gap: 1.25rem; min-width: 0; padding: 1rem; border-radius: var(--radius-xl); background: var(--background); }
   .component-label { margin: 0; font-family: var(--font-mono); font-size: 0.6875rem; color: var(--muted-foreground); }
 
   /* Shared shell, from styles.css */
@@ -275,12 +275,38 @@
     border: 1px solid var(--input); border-radius: var(--radius-lg);
     background: transparent; color: var(--foreground); font: inherit; font-size: 0.875rem;
   }
-  .input:focus-visible { outline: none; border-color: var(--input); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
   .field-description { margin: 0; font-size: 0.875rem; line-height: normal; color: var(--muted-foreground); }
   .field-error { margin: 0; font-size: 0.875rem; color: var(--destructive); }
 
   /* Separator primitive */
   .separator { height: 1px; width: 100%; background: var(--border); }
+
+  /* Badge primitive: h-5 px-2 py-0.5 rounded-4xl text-xs font-medium */
+  .badge {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.25rem;
+    height: 1.25rem; width: fit-content; flex: none; padding: 0.125rem 0.5rem;
+    border: 1px solid transparent; border-radius: var(--radius-4xl);
+    font-size: 0.75rem; font-weight: 500; white-space: nowrap; overflow: hidden;
+  }
+  .badge--default { background: var(--primary); color: var(--primary-foreground); }
+  .badge--secondary { background: var(--secondary); color: var(--secondary-foreground); }
+  .badge--destructive { background: color-mix(in oklab, var(--destructive) 10%, transparent); color: var(--destructive); }
+  .badge--outline { border-color: var(--border); color: var(--foreground); }
+
+  /* Spinner primitive: Loader2Icon size-4 animate-spin, currentColor */
+  .spinner { width: 1rem; height: 1rem; flex: none; animation: ds-spin 1s linear infinite; }
+  @keyframes ds-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+
+  /* Select trigger: h-8 pr-2 pl-2.5 rounded-lg border-input, chevron size-4 */
+  .select-trigger {
+    display: inline-flex; align-items: center; justify-content: space-between; gap: 0.375rem;
+    height: 2rem; padding: 0.5rem 0.5rem 0.5rem 0.625rem;
+    border: 1px solid var(--input); border-radius: var(--radius-lg);
+    background: transparent; color: var(--foreground); font: inherit; font-size: 0.875rem;
+  }
+  .select-trigger svg { width: 1rem; height: 1rem; color: var(--muted-foreground); }
   .sr-only {
     position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
     overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
@@ -292,7 +318,7 @@
   <header class="board-head">
     <h1>Livefy design system</h1>
     <p>Source: <code>apps/desktop/src/styles.css</code></p>
-    <p>53 light tokens · 52 dark tokens · 66 bridge entries · 7 installed primitives</p>
+    <p>53 light tokens · 52 dark tokens · 66 bridge entries · 12 installed primitives</p>
   </header>
 
   <section aria-labelledby="colors-heading">
@@ -460,7 +486,7 @@
 
   <section aria-labelledby="components-heading">
     <h2 id="components-heading">Components</h2>
-    <p class="note">Appearance of the installed base-nova primitives: <code>card</code>, <code>button</code>, <code>alert</code>, <code>field</code>, <code>input</code>, <code>label</code>, <code>separator</code>. The production app renders the React primitives; this board restates their geometry with the same tokens.</p>
+    <p class="note">Appearance of the installed base-nova primitives: <code>alert</code>, <code>badge</code>, <code>button</code>, <code>card</code>, <code>dropdown-menu</code>, <code>field</code>, <code>input</code>, <code>label</code>, <code>select</code>, <code>separator</code>, <code>spinner</code>, <code>table</code>. The production app renders the React primitives; this board restates their geometry with the same tokens. <code>skeleton</code> and <code>progress</code> are not installed.</p>
     <div class="components">
       <div class="component-stack">
         <div class="visual-shell">
@@ -503,6 +529,29 @@
           <p class="field-description">Used for the Clerk sign-in on this device.</p>
         </div>
         <p class="component-label">Field · Label · Input · description</p>
+
+        <div class="button-row">
+          <button class="btn btn--default" type="button" disabled>
+            <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+            Saving…
+          </button>
+        </div>
+        <p class="component-label">Button + Spinner + disabled · data-icon="inline-start"</p>
+
+        <div class="button-row">
+          <span class="badge badge--default">Default</span>
+          <span class="badge badge--secondary">Secondary</span>
+          <span class="badge badge--outline">Outline</span>
+          <span class="badge badge--destructive">Destructive</span>
+        </div>
+        <p class="component-label">Badge · h-5 · px-2 · --radius-4xl · text-xs/500</p>
+
+        <button class="select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" style="width: 14rem">
+          +57 · Colombia
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <p class="component-label">Select trigger · h-8 · chevron size-4 en --muted-foreground</p>
+
         <div class="separator" role="separator"></div>
         <p class="component-label">Separator · h-px · --border</p>
       </div>
@@ -548,8 +597,31 @@
           <p class="field-description">Used for the Clerk sign-in on this device.</p>
         </div>
         <p class="component-label">Field · Label · Input · description — dark</p>
+
+        <div class="button-row">
+          <button class="btn btn--default" type="button" disabled>
+            <svg class="spinner" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>
+            Saving…
+          </button>
+        </div>
+        <p class="component-label">Button + Spinner + disabled — dark</p>
+
+        <div class="button-row">
+          <span class="badge badge--default">Default</span>
+          <span class="badge badge--secondary">Secondary</span>
+          <span class="badge badge--outline">Outline</span>
+          <span class="badge badge--destructive">Destructive</span>
+        </div>
+        <p class="component-label">Badge · h-5 · px-2 · --radius-4xl · text-xs/500 — dark</p>
+
+        <button class="select-trigger" type="button" aria-haspopup="listbox" aria-expanded="false" style="width: 14rem">
+          +57 · Colombia
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        <p class="component-label">Select trigger — dark</p>
+
         <div class="separator" role="separator"></div>
-        <p class="component-label">Separator — dark</p>
+        <p class="component-label">Separator · h-px · --border — dark</p>
       </div>
     </div>
   </section>

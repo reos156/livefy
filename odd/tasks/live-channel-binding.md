@@ -108,3 +108,8 @@ Issues: #48 (H1, porciones A y B) y #49 (H2, bloqueada por aprobación de app en
   sistema de diseño: ningún valor de token había derivado contra `styles.css`, pero el inventario de
   primitivas y las reglas de movimiento y carga estaban viejas y el stack de componentes en oscuro
   era ilegible; ambos corregidos en `design/system.md` y `design/system.html`.
+- **L14 — Rebanadas en la rama:** `2d4403d` es el código de T1 (445 líneas, 225 de ellas el test
+  reescrito: separar la prueba de lo que prueba daría una rebanada falsa). `d7fbae8` es el diseño de
+  T2 (láminas y sincronización del sistema), grande en líneas porque son tableros HTML que se revisan
+  en el canvas, no línea por línea. Metí el diseño en el commit del código por error y lo separé antes
+  de publicar nada.
