@@ -95,9 +95,14 @@ function renderWizard(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
   return onSubmit
 }
 
+// The channel is mandatory since the wizard refuses to advance without it, so a complete
+// first step declares one: a shop saved here always carries it.
+const STEP_ONE_CHANNEL = 'livefy_tienda_uno'
+
 function fillStoreStep() {
   fireEvent.change(screen.getByLabelText('Nombre de la tienda'), { target: { value: 'Tienda Uno' } })
   fireEvent.change(screen.getByLabelText('Descripción'), { target: { value: 'Ropa urbana' } })
+  fireEvent.change(screen.getByLabelText('Canal de TikTok de la tienda'), { target: { value: STEP_ONE_CHANNEL } })
   fireEvent.click(screen.getByRole('button', { name: 'Ropa' }))
 }
 
@@ -160,6 +165,7 @@ describe('shop wizard — step 1 · Tu tienda', () => {
 describe('shop wizard — canal de TikTok de la tienda', () => {
   const CHANNEL = 'Canal de TikTok de la tienda'
   const INVALID = 'Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.'
+  const REQUIRED = 'Ingresá el canal de TikTok de la tienda.'
 
   it('shows a declared channel as a value row with «Cambiar», never as a field', () => {
     renderWizard({ initial: shop })
@@ -212,18 +218,52 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     expect(onSubmit.mock.calls[0][0].tiktokBotHandle).toBe('balespi.import1')
   })
 
-  it('clears the channel when the owner empties the open field', () => {
+  it('no longer lets the owner clear the channel: emptying it is refused and changing it means replacing it', () => {
     const onSubmit = renderWizard({ initial: shop })
 
     fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
-    fireEvent.change(screen.getByLabelText(CHANNEL), { target: { value: '' } })
+    const input = screen.getByLabelText(CHANNEL) as HTMLInputElement
+    fireEvent.change(input, { target: { value: '' } })
+    next()
+
+    // The channel is mandatory, so emptying the field of a shop that had one is refused
+    // with the reason instead of being stored as "this shop has no channel".
+    expect(verdict(input, REQUIRED)).toBeTruthy()
+    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // Changing the channel means replacing it: the replacement is what travels.
+    fireEvent.change(input, { target: { value: '@otra_cuenta' } })
     next()
     next()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
 
-    // An empty channel is a legal state, not a missing value: the panel paints it.
     expect(onSubmit).toHaveBeenCalledTimes(1)
-    expect(onSubmit.mock.calls[0][0].tiktokBotHandle).toBe('')
+    expect(onSubmit.mock.calls[0][0].tiktokBotHandle).toBe('otra_cuenta')
+  })
+
+  it('refuses to advance past step 1 while a shop without a channel still has none', () => {
+    const onSubmit = renderWizard({ initial: { ...shop, tiktokBotHandle: null } })
+
+    next()
+
+    const input = screen.getByLabelText(CHANNEL) as HTMLInputElement
+    // The block is visible twice over: next to the field it accuses and in the footer
+    // hint, which derives from the same rule.
+    expect(verdict(input, REQUIRED)).toBeTruthy()
+    expect(hintText(REQUIRED)).toBeTruthy()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    expect(input.closest('[data-slot="field"]')?.getAttribute('data-invalid')).toBe('true')
+    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+
+    // Declaring it is what opens the step, and the message goes away with the value it
+    // described.
+    fireEvent.change(input, { target: { value: 'livefy_tienda_uno' } })
+    expect(screen.queryByText(REQUIRED)).toBeNull()
+    expect(input.getAttribute('aria-invalid')).toBeNull()
+    next()
+    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
   })
 
   it('refuses an invalid channel with the reason and never advances', () => {
@@ -426,7 +466,7 @@ describe('shop wizard — step 3 · Contacto', () => {
       paymentMethodSlugs: ['llave-bre-b'],
       paymentData: [{ slug: 'llave-bre-b', value: 'valentina.lopez' }],
       whatsapp: { dialCode: '+54', number: '1140000001' },
-      tiktokBotHandle: '',
+      tiktokBotHandle: STEP_ONE_CHANNEL,
     })
     expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'breBKey')).toBe(false)
   })
@@ -456,7 +496,7 @@ describe('shop wizard — step 3 · Contacto', () => {
         { slug: 'llave-bre-b', value: 'valentina.lopez' },
       ],
       whatsapp: { dialCode: '+57', number: '3001234567' },
-      tiktokBotHandle: '',
+      tiktokBotHandle: STEP_ONE_CHANNEL,
     })
     expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'breBKey')).toBe(false)
   })
@@ -494,9 +534,13 @@ describe('shop wizard — step 3 · Contacto', () => {
     // `tiktokBotHandle` is the owner's declared channel now, so the screen carries a field
     // for it; the platform no longer fills it in, which is why the old placeholder cannot
     // come back.
-    expect(screen.getByLabelText('Canal de TikTok de la tienda')).toBeTruthy()
+    const channel = screen.getByLabelText('Canal de TikTok de la tienda')
+    expect(channel).toBeTruthy()
     expect(screen.queryByText(/bot tiktok/i)).toBeNull()
     expect(screen.queryByText(/pendiente de asignación/i)).toBeNull()
+
+    // The channel is mandatory, so the step only opens once it is declared.
+    fireEvent.change(channel, { target: { value: 'livefy_tienda_uno' } })
 
     // `whatsappBotNumber` stays platform-owned and is not part of anything the operator
     // configures, so it never appears on any step.
@@ -544,10 +588,10 @@ describe('shop wizard — pending submission', () => {
   })
 
   it('surfaces the submission failure the caller reports', () => {
-    renderWizard({ initial: shop, error: 'No pudimos guardar la tienda. Probá de nuevo.' })
+    renderWizard({ initial: shop, error: 'No pudimos guardar la tienda. No se perdió nada de lo que cargaste: probá de nuevo.' })
 
     const alert = screen.getByRole('alert')
-    expect(within(alert).getByText('No pudimos guardar la tienda. Probá de nuevo.')).toBeTruthy()
+    expect(within(alert).getByText('No pudimos guardar la tienda. No se perdió nada de lo que cargaste: probá de nuevo.')).toBeTruthy()
   })
 })
 

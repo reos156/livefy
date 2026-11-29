@@ -30,6 +30,9 @@ const COLOMBIA_DIAL_CODE = '+57'
 // one letter or digit. Mirrored here only to spare a round trip.
 const TIKTOK_HANDLE = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
 const TIKTOK_HANDLE_MESSAGE = 'Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.'
+// The channel is mandatory: without one the live panel cannot open anything, so a shop
+// saved through the wizard always carries it.
+const TIKTOK_HANDLE_REQUIRED = 'Ingresá el canal de TikTok de la tienda.'
 const CHANNEL_LABEL = 'Canal de TikTok de la tienda'
 const CHANNEL_HINT = 'La cuenta que transmite el live de esta tienda.'
 // The empty state says why the field matters, because a shop without a channel cannot open
@@ -137,10 +140,13 @@ function validateStore(form: Form): Errors {
   if (form.categorySlugs.length === 0) errors.categorySlugs = 'Elegí al menos una categoría.'
   else if (form.categorySlugs.length > MAX_CATEGORIES) errors.categorySlugs = 'Quitá alguna: la lista es demasiado larga.'
 
-  // The channel is optional: a shop without one exists, it just cannot open its live. What
-  // it cannot do is store a handle the live surface would refuse.
+  // The channel is mandatory (T2): a shop without one exists in practice — a legacy shop
+  // that never declared it — but it cannot be saved again until it declares one, because
+  // the live panel has nothing to open otherwise. Replacing a declared channel still
+  // works; emptying it does not, so the wizard never sends an empty one.
   const handle = declaredHandle(form.tiktokHandle)
-  if (handle.length > 0 && !TIKTOK_HANDLE.test(handle)) errors.tiktokHandle = TIKTOK_HANDLE_MESSAGE
+  if (handle.length === 0) errors.tiktokHandle = TIKTOK_HANDLE_REQUIRED
+  else if (!TIKTOK_HANDLE.test(handle)) errors.tiktokHandle = TIKTOK_HANDLE_MESSAGE
   return errors
 }
 
@@ -196,7 +202,8 @@ function toInput(form: Form, paymentMethods: CatalogPaymentMethod[]): WizardInpu
       value: (form.paymentData[method.slug] ?? '').trim(),
     })),
     whatsapp: { dialCode: form.dialCode, number: form.whatsappNumber.replace(WHATSAPP_SEPARATORS, '') },
-    // Empty when the shop has no channel: that is a legal declaration, not a missing value.
+    // A shop cannot be saved without a channel, so the wizard never sends an empty one:
+    // the mutation still accepts it from other callers, that is the backend's contract.
     tiktokBotHandle: declaredHandle(form.tiktokHandle),
   }
 }

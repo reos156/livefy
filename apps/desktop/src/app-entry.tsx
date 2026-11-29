@@ -62,13 +62,20 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  function submit(input: WizardInput) {
+  // Every outcome reaches the operator: a save that fails for a reason this screen does
+  // not recognise still paints the generic sentence, and `try` covers a failure thrown
+  // before the promise exists as well as a rejected one.
+  async function submit(input: WizardInput) {
     setPending(true)
     setError(null)
-    void completeWizard(input)
-      .then(() => onSaved?.())
-      .catch(cause => setError(shopErrorMessage(cause)))
-      .finally(() => setPending(false))
+    try {
+      await completeWizard(input)
+      onSaved?.()
+    } catch (cause) {
+      setError(shopErrorMessage(cause))
+    } finally {
+      setPending(false)
+    }
   }
 
   return <ShopWizard

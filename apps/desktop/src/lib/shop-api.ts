@@ -22,8 +22,9 @@ export type WizardInput = {
   paymentMethodSlugs: string[]
   paymentData: { slug: string; value: string }[]
   whatsapp: { dialCode: string; number: string }
-  // The channel the owner declares (S2, S5): a handle without the arroba, or an empty
-  // string for a shop that has no channel yet.
+  // The channel the owner declares (S2, S5): a handle without the arroba. The wizard cannot
+  // save a shop without one, so it never sends an empty value, but the mutation still
+  // accepts it from other callers as "clear the stored channel".
   tiktokBotHandle: string
 }
 
@@ -139,5 +140,8 @@ export function shopErrorMessage(cause: unknown): string {
   const payload = (cause as { data?: ShopValidationPayload })?.data
   const code = payload?.code
   const known = code && Object.hasOwn(copy, code) ? copy[code as ShopValidationCode] : undefined
-  return known ?? 'No pudimos guardar la tienda. Probá de nuevo.'
+  // Anything the backend did not name — a server error, a code this build does not know, a
+  // failure with no payload at all — still answers with a sentence. A rejected save that
+  // says nothing leaves the operator pressing the button and guessing.
+  return known ?? 'No pudimos guardar la tienda. No se perdió nada de lo que cargaste: probá de nuevo.'
 }

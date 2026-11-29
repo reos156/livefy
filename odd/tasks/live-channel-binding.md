@@ -134,3 +134,20 @@ Issues: #48 (H1, porciones A y B) y #49 (H2, bloqueada por aprobación de app en
   typecheck exit 0 en una copia de trabajo aparte. Avisos no bloqueantes aceptados: un `@` solo
   normaliza a vacío y limpia el canal; un handle viejo que no cumpla la regla nueva bloquea el guardado
   hasta reemplazarse (el error sí se muestra).
+- **L18 — Incidente del paso 3 (2026-11-29): era el deployment, no el código.** El humano reportó que
+  guardar en el paso 3 «no hacía nada». El error real, en devtools: `ArgumentValidationError: Object
+  contains extra field 'tiktokBotHandle' that is not in the validator`. El deployment de desarrollo
+  (`polite-parrot-887`) seguía corriendo el `shops:completeWizard` anterior a T2, sin ese argumento;
+  se confirmó leyendo el validador desplegado, no adivinando. Se desplegaron las funciones al
+  deployment de desarrollo (`bunx convex dev --once`, «Convex functions ready!», exit 0). Producción
+  no se tocó. Lección: un cambio de argumentos en una mutación necesita desplegar las funciones; el
+  espejo de Windows copia archivos, no despliega nada.
+- **L19 — Dos correcciones que el incidente dejó a la vista (2026-11-29).** (1) El canal pasa a ser
+  obligatorio en el paso 1, por decisión del humano: la tienda no avanza sin un handle válido, así que
+  el wizard nunca manda uno vacío y una tienda guardada siempre tiene canal; vaciar deja de ser
+  posible y cambiar es reemplazar. (2) Un guardado que falla por una razón no reconocida ahora pinta
+  una frase propia —«No pudimos guardar la tienda. No se perdió nada de lo que cargaste: probá de
+  nuevo.»— y `submit` pasó a `async` con `try/catch/finally`, que cubre también un fallo lanzado antes
+  de que exista la promesa. Honestidad sobre el alcance: no se logró reproducir la invisibilidad
+  original; lo que se probó es que un rechazo desconocido queda visible y que los códigos conocidos
+  conservan su frase.
