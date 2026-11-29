@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -31,6 +32,9 @@ const CHANNEL_REASON_ID = 'live-channel-reason'
 // is what hides the guest instead of releasing it.
 const LIVE_VIEWER_ID = 'live-viewer'
 const LIVE_COMMENTS_ID = 'live-comments-title'
+// The rows above the surface are the only content that needs an inset of its own: the frame
+// they sit above has to reach the region's edges so the live covers it whole.
+const STATUS_ROW = 'px-3 py-1.5 text-xs text-muted-foreground'
 
 function channelProblem(raw: string): string | null {
   const value = raw.trim()
@@ -164,11 +168,12 @@ export function LiveColumn({ live, liveConnection }: {
         className="flex min-h-0 grow basis-[70%] flex-col gap-2"
       >
         {/* The reason the button is inert is visible text and the button points at it, so the
-            explanation is not carried by an attribute alone. */}
+            explanation is not carried by an attribute alone. These rows carry their own inset:
+            the frame below stays flush with the region, because the guest covers it whole. */}
         {live.available
-          ? live.problem && <p id={CHANNEL_REASON_ID} className="text-xs text-muted-foreground">{live.problem}</p>
-          : <p id="first-live-note" className="text-xs text-muted-foreground">La conexión de lives llega en la próxima etapa.</p>}
-        {status.state === 'failed' && <Alert variant="destructive" role="alert">
+          ? live.problem && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{live.problem}</p>
+          : <p id="first-live-note" className={STATUS_ROW}>La conexión de lives llega en la próxima etapa.</p>}
+        {status.state === 'failed' && <Alert variant="destructive" role="alert" className="mx-3">
           <AlertDescription>{`TikTok no cargó: ${status.reason}. Revisá la conexión y reintentá.`}</AlertDescription>
           <AlertAction>
             <Button variant="outline" size="xs" onClick={() => { if (live.requested) void live.restart(live.requested) }}>Reintentar</Button>
@@ -176,7 +181,7 @@ export function LiveColumn({ live, liveConnection }: {
         </Alert>}
         {/* One status element: the spinner is decoration next to the sentence, not a second
             announcement of the same load. */}
-        {status.state === 'loading' && <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground">
+        {status.state === 'loading' && <p role="status" className={cn('flex items-center gap-2', STATUS_ROW)}>
           <Spinner aria-hidden="true" role="presentation" /> Cargando TikTok…
         </p>}
         {/* The guest paints over this rectangle, so the empty state belongs to `idle` alone:

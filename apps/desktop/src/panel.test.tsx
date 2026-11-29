@@ -1085,4 +1085,14 @@ describe('panel — the live fills its viewer region', () => {
     expect(frame.parentElement).toBe(viewer)
     expect(frame.className.split(/\s+/)).toContain('flex-1')
   })
+
+  // The message above the surface is the counterweight of that: the frame has no inset, so the
+  // rows above it carry their own or the sentence lands against the card's border.
+  it('insets the message above the surface', () => {
+    renderWithSurface()
+
+    const message = screen.getByText('Escribí el handle del canal para abrir el live.')
+    const inset = message.className.split(/\s+/).filter(name => /^p[xytrbl]?-/.test(name))
+    expect(inset).toEqual(['px-3', 'py-1.5'])
+  })
 })
