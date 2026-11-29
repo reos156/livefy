@@ -188,7 +188,7 @@ para escritorio/web ni modificar autenticación por motivos de estilo.
 | Aspecto | Contrato existente |
 | --- | --- |
 | Tema | [styles.css](src/styles.css): tokens semánticos de fondo/texto, card, primary, muted, destructive, border/input y ring, además de radios y sombras. Usar estos roles, no colores aislados por pantalla. |
-| Claro/oscuro | `:root` define claro; la clase `.dark` y la variante `dark` activan oscuro. No hay selector persistente ni seguimiento automático del sistema. |
+| Claro/oscuro | `:root` define claro; la clase `.dark` y la variante `dark` activan oscuro. El documento abre en **oscuro** (`class="dark"` en [index.html](index.html)) y el interruptor de la barra superior cambia a claro mientras la ventana vive. No hay selector persistente ni seguimiento automático del sistema. |
 | Tipografía | Geist Variable se importa como recurso local y se aplica en `html`. Asta Sans y JetBrains Mono están declaradas en los tokens del tema, pero no se cargan sus assets; una declaración no prueba uso efectivo de esas fuentes. No añadir solicitudes remotas. |
 | Estructura | [visual-shell.tsx](src/components/visual-shell.tsx): landmark `main`, marca decorativa `L` con `aria-hidden`, título `h1` dentro de CardTitle y contenido en CardContent/`.visual-content`. Conservar jerarquía de encabezados y semántica al componer una pantalla. |
 | Primitivas | Reutilizar los componentes oficiales shadcn Base UI / base-nova instalados en [ui](src/components/ui): Card, Button, Field/Input/Label, Alert y Separator; no recrear controles o paneles paralelos. |

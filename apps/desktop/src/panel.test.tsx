@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DashboardStats } from './lib/shop-api'
@@ -206,6 +207,15 @@ describe('panel — dashboard chrome', () => {
     fireEvent.click(flipped)
 
     expect(document.documentElement.classList.contains('dark')).toBe(false)
+  })
+
+  // The shipped document boots in dark; the toggle above proves switching to light works from
+  // there. jsdom renders without the class, so the default itself is pinned on the entry file.
+  it('opens the app in the dark theme', () => {
+    // The renderer tests run under jsdom, whose `import.meta.url` is not a file URL, so the
+    // entry document is read from the package root vitest runs in.
+    const html = readFileSync('index.html', 'utf8')
+    expect(html).toMatch(/<html[^>]*class="dark"/)
   })
 
   it('opens the account menu with exactly the three entries', async () => {
@@ -1095,6 +1105,21 @@ describe('panel — the live state in the top bar', () => {
     expect(badge.className).toContain('text-sm')
   })
 
+  // While a live is open the channel is a fact, not a field: the input is gone and the handle
+  // that opened it is read like the rest of the bar. It comes back when the live closes.
+  it('shows the open channel as a value instead of an editable field', async () => {
+    const bridge = await openedLive()
+    act(() => bridge.emit({ mounted: true, state: 'ready' }))
+
+    expect(screen.queryByLabelText('Canal de TikTok')).toBeNull()
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
+
+    fireEvent.click(liveAction())
+    await act(async () => {})
+
+    expect(channelInput().value).toBe('mundokawaii')
+  })
+
   it('keeps one action for the live instead of an open button and a close button', async () => {
     const bridge = await openedLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
@@ -1118,6 +1143,16 @@ describe('panel — the live fills its viewer region', () => {
     const frame = viewer.querySelector('.min-h-40') as HTMLElement
     expect(frame.parentElement).toBe(viewer)
     expect(frame.className.split(/\s+/)).toContain('flex-1')
+  })
+
+  // The empty surface names what connecting brings, not how the sandbox is built: the operator
+  // does not read about Node, and the events are the reason to connect at all.
+  it('names the events that connecting the live brings', () => {
+    renderWithSurface()
+
+    const note = screen.getByText(/Ningún live conectado/)
+    expect(note.parentElement?.textContent).toContain('comentarios, regalos y espectadores')
+    expect(note.parentElement?.textContent).not.toContain('sin Node')
   })
 
   // The message above the surface is the counterweight of that: the frame has no inset, so the

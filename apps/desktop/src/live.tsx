@@ -100,23 +100,34 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
   // The explanation only exists while there is one to give, so the field and the button
   // never point at an element that was not rendered.
   const reasonId = live.problem ? CHANNEL_REASON_ID : undefined
+  // While a live is open the channel is a fact, not something to type: the field is replaced by
+  // the handle that actually opened it, read at the same weight as the rest of the bar. Editing
+  // it would do nothing anyway, because the surface is already mounted.
+  const openedChannel = live.requested ?? live.handle
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
-    <Label htmlFor="live-channel" className="sr-only">Canal de TikTok</Label>
-    <div className="flex items-center gap-1.5">
-      {/* The arroba is a fixed part of the address, never something the operator types. */}
-      <span aria-hidden="true" className="text-muted-foreground">@</span>
-      <Input
-        id="live-channel"
-        className="w-32 min-w-0 text-sm font-medium"
-        value={live.channel}
-        onChange={event => live.setChannel(event.target.value)}
-        placeholder="handle"
-        autoComplete="off"
-        spellCheck={false}
-        aria-describedby={reasonId}
-        aria-invalid={live.problem && live.handle ? true : undefined}
-      />
-    </div>
+    {live.status.mounted
+      ? <p className="flex min-w-0 items-center gap-1.5">
+        <span aria-hidden="true" className="text-muted-foreground">@</span>
+        <span className="truncate font-medium text-foreground">{openedChannel}</span>
+      </p>
+      : <>
+        <Label htmlFor="live-channel" className="sr-only">Canal de TikTok</Label>
+        <div className="flex items-center gap-1.5">
+          {/* The arroba is a fixed part of the address, never something the operator types. */}
+          <span aria-hidden="true" className="text-muted-foreground">@</span>
+          <Input
+            id="live-channel"
+            className="w-32 min-w-0 text-sm font-medium"
+            value={live.channel}
+            onChange={event => live.setChannel(event.target.value)}
+            placeholder="handle"
+            autoComplete="off"
+            spellCheck={false}
+            aria-describedby={reasonId}
+            aria-invalid={live.problem && live.handle ? true : undefined}
+          />
+        </div>
+      </>}
     <Button
       onClick={() => { void live.toggle() }}
       // Open needs a usable handle; closing never needs one.
@@ -212,7 +223,7 @@ export function LiveColumn({ live, liveConnection }: {
         >
           {status.state === 'idle' && <div>
             <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
-            <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada, sin Node y con sandbox.</p>
+            <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
           </div>}
         </div>
       </div>
