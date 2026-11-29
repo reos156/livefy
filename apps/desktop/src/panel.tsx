@@ -566,8 +566,10 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
             below keeps the surface it opens. */}
         <LiveChannelBar live={live} />
         <span className="flex-1" />
-        <Badge variant="outline" className="h-6 gap-1.5 px-2.5 text-sm">
-          <span aria-hidden="true" className={cn('size-1.5 rounded-full', liveDot)} />
+        {/* Frameless on purpose: the state is a label, not a control, so it sits in the bar like
+            the shop name instead of reading as one more button. */}
+        <Badge variant="ghost" className="h-6 gap-1.5 px-1 text-sm hover:bg-transparent hover:text-foreground">
+          <span aria-hidden="true" className={cn('size-2 rounded-full', liveDot)} />
           {liveState}
         </Badge>
         {/* Named for what it does: it closes the live session in the app, which is the surface

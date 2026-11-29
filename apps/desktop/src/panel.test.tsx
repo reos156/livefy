@@ -1078,6 +1078,17 @@ describe('panel — the live state in the top bar', () => {
     expect(field.className.split(/\s+/)).toContain('font-medium')
   })
 
+  // The state is a label, not a control: no frame, so it sits in the bar like the shop name
+  // instead of reading as one more button.
+  it('states the live without a frame around it', () => {
+    renderWithSurface()
+
+    const badge = within(screen.getByRole('banner')).getByText(/^(Desconectado|Conectando|Conectado|Error)$/)
+    expect(badge.className).not.toContain('border-border')
+    expect(badge.className).not.toContain('bg-secondary')
+    expect(badge.className).toContain('text-sm')
+  })
+
   it('keeps a single close control: the end action, not a second icon in the channel bar', async () => {
     const bridge = await openedLive()
     act(() => bridge.emit({ mounted: true, state: 'ready' }))
