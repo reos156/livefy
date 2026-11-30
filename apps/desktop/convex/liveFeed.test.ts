@@ -270,3 +270,16 @@ describe('liveFeed.feed — two shops, two readings', () => {
     expect(theirs.comments.map(comment => comment.text)).toEqual(['suyo'])
   })
 })
+describe('feed — the shop cannot be named by a caller (S6)', () => {
+  // The query declares `args: {}`, so the shop comes from the identity and nothing else. This test
+  // is what fails if someone later adds an optional id "just in case": the validator would accept
+  // it, and cross-shop isolation would silently become the caller's choice. No shop is seeded
+  // because the validator refuses before the handler ever looks for one.
+  it('rejects an argument that tries to name a shop', async () => {
+    const t = convexTest(schema, modules)
+
+    await expect(
+      t.query(feed as unknown as Parameters<typeof t.query>[0], { shopId: 'anything' } as never),
+    ).rejects.toThrow(/shopId/)
+  })
+})

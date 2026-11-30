@@ -478,8 +478,13 @@ function LiveComments() {
           {total === 0 ? 'No se guardó ningún comentario.' : `Se guardaron los ${total} comentarios. Ya no entran nuevos.`}
         </RailNote>
       ) : state === 'stopped' ? (
-        <RailNote icon={<RadioIcon className="size-4" />} title="La lectura está detenida">
-          Nadie falló: alguien la detuvo. Los comentarios leídos quedan guardados.
+        <RailNote
+          icon={<RadioIcon className="size-4" />}
+          title={live?.endReason === 'STOPPED' ? 'La lectura está detenida' : 'La lectura se detuvo'}
+        >
+          {live?.endReason === 'STOPPED'
+            ? 'Nadie falló: alguien la detuvo. Los comentarios leídos quedan guardados.'
+            : 'La conexión se cerró y no volvió. Los comentarios leídos quedan guardados.'}
         </RailNote>
       ) : (
         <div className="mt-2.5 flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 border border-dashed border-border p-4 text-center">
