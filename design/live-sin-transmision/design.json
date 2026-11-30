@@ -19,7 +19,7 @@
     {
       "file": "03-alert-warning.html",
       "title": "Alert con variante warning propia",
-      "tradeoff": "La única que se lee como advertencia sin depender del texto, con la acción dentro del aviso. Extiende el primitivo y el sistema de tokens: requiere --warning en los dos temas, una variante en alert.tsx y revisar contraste en claro.",
+      "tradeoff": "La única que se lee como advertencia sin depender del texto. Es el único contenido del visor y no ofrece acción propia: el botón de encendido ya reintenta. Extiende el primitivo y el sistema de tokens: requiere --warning en los dos temas, una variante en alert.tsx y revisar contraste en claro.",
       "width": 900,
       "height": 760
     }
