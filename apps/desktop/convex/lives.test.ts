@@ -353,6 +353,59 @@ describe('lives.startReading — the reading follows the shop’s own live', () 
     expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: true })
   })
 
+  // The bug this guard had: it compared only the status, so a transmission of a previous live that
+  // was still marked `connected` answered «already reading» for every future one. The rail then
+  // showed an old channel's comments while the viewer played another. A different room is a
+  // different live, whatever the status says.
+  it('replaces a stale transmission of another room instead of calling it already reading', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const staleId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7700000000000000000',
+        channelHandle: 'otro.canal',
+        status: 'connected' as const,
+        startedAt: 1_000,
+      }),
+    )
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: true })
+    expect(calls.length).toBeGreaterThan(0)
+
+    const lives = await t.run(async ctx => ctx.db.query('lives').collect())
+    const stale = lives.find(row => row._id === staleId)
+    // The old one is closed with its own reason: it is not a failure and not a stop.
+    expect(stale?.status).toBe('ended')
+    expect(stale?.endReason).toBe('SUPERSEDED')
+    // And the new live has its own transmission, in the room the vendor named.
+    const fresh = lives.find(row => row._id !== staleId)
+    expect(fresh?.roomId).toBe(ROOM)
+    expect(fresh?.channelHandle).toBe('balespi.import1')
+  })
+
+  it('closes a stale transmission when the channel is off the air, so the rail can say there is no live', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const staleId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7700000000000000000',
+        channelHandle: 'otro.canal',
+        status: 'reconnecting' as const,
+        startedAt: 1_000,
+      }),
+    )
+    serve({ body: answer('offline', 'balespi.import1') })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: false, reason: 'offline' })
+
+    const lives = await t.run(async ctx => ctx.db.query('lives').collect())
+    expect(lives).toHaveLength(1)
+    expect(lives[0]._id).toBe(staleId)
+    expect(lives[0].status).toBe('ended')
+    expect(lives[0].endReason).toBe('SUPERSEDED')
+  })
+
   // Two panel mounts would otherwise schedule two chains of windows reading the same live, which is
   // two sockets and every event stored twice.
   it('answers already-reading for a transmission still being read, and opens nothing', async () => {
@@ -373,9 +426,10 @@ describe('lives.startReading — the reading follows the shop’s own live', () 
       started: false,
       reason: 'already-reading',
     })
-    // The refusal is decided before any network call, and the transmission that exists is untouched:
-    // not reopened, not restarted, not duplicated.
-    expect(calls).toHaveLength(0)
+    // The vendor is asked once, and that is the point: whether this transmission is *this* live can
+    // only be answered by the room the vendor reports now. What the answer must not do is write:
+    // nothing is reopened, restarted or duplicated.
+    expect(calls).toHaveLength(1)
     const lives = await t.run(async ctx => ctx.db.query('lives').collect())
     expect(lives).toHaveLength(1)
     expect(lives[0]._id).toBe(liveId)

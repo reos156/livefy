@@ -56,8 +56,14 @@ const runSessionRef = makeFunctionReference<
 const newestTransmissionRef = makeFunctionReference<
   'query',
   { shopId: Id<'shops'> },
-  { liveId: Id<'lives'>; status: LiveConnectionState } | null
+  { liveId: Id<'lives'>; status: LiveConnectionState; roomId: string } | null
 >('lives:newestTransmission')
+
+// Closing a transmission that belongs to a live nobody is watching any more. It is not a failure
+// and not a stop by the operator, so it is neither of the two existing endings.
+const supersedeRef = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
+  'liveIngestWrites:supersedeReading',
+)
 
 // The closed answer the panel receives. `unknown` carries why we could not ask, so the screen can
 // say that without blaming the shop and open the viewer as it always did.
@@ -159,7 +165,7 @@ export const newestTransmission = internalQuery({
   args: { shopId: v.id('shops') },
   // The status travels with the id because "a reading is already running" is a question about that
   // status, and the caller is an action that cannot read the row itself.
-  returns: v.union(v.null(), v.object({ liveId: v.id('lives'), status: liveConnection })),
+  returns: v.union(v.null(), v.object({ liveId: v.id('lives'), status: liveConnection, roomId: v.string() })),
   handler: async (ctx, asked) => {
     // The same read `restartReading` makes, so both actions answer about the same row.
     const live = await ctx.db
@@ -167,7 +173,7 @@ export const newestTransmission = internalQuery({
       .withIndex('by_shop_started', q => q.eq('shopId', asked.shopId))
       .order('desc')
       .first()
-    return live === null ? null : { liveId: live._id, status: live.status }
+    return live === null ? null : { liveId: live._id, status: live.status, roomId: live.roomId }
   },
 })
 
@@ -195,28 +201,33 @@ export const startReading = action({
     // Narrowed once, so nothing below can read the channel from anywhere but the shop's row.
     const channelHandle = shop.handle
 
-    // Asked before the vendor and before anything is written: a reading already in flight is what a
-    // second mount of the panel must not duplicate.
-    //
-    // "In flight" is exactly `connected` or `reconnecting`. `isReading`'s wider answer — anything
-    // but `disconnected` — would be wrong here: a finished, refused or never-live transmission it
-    // still calls readable, so after the first live ended this guard would answer «already reading»
-    // for every future live and the shop would never be read again.
-    const newest = await ctx.runQuery(newestTransmissionRef, { shopId: shop.shopId })
-    if (newest !== null && (newest.status === 'connected' || newest.status === 'reconnecting')) {
-      return { started: false, reason: 'already-reading' }
-    }
-
     // The key is read here, used once and never returned, logged or persisted.
     const room = await resolveLiveRoom({
       key: process.env.TIKTOOLS_API_KEY,
       handle: channelHandle,
       fetchImpl: liveTransport,
     })
-    // Not on air, or an answer this build cannot read: nothing to read, and no transmission to
-    // leave behind. Both are refusals the caller paints, never errors it has to handle.
-    if (room.state === 'offline') return { started: false, reason: 'offline' }
+
+    // Whatever is still marked as being read belongs to some earlier live, and the shop's channel
+    // has nothing on the air now: close it, so its window chain stops asking a room that no longer
+    // broadcasts and the rail can say there is no live instead of showing the old one.
+    const newest = await ctx.runQuery(newestTransmissionRef, { shopId: shop.shopId })
+    const inFlight = newest !== null && (newest.status === 'connected' || newest.status === 'reconnecting')
+
+    if (room.state === 'offline') {
+      if (inFlight) await ctx.runMutation(supersedeRef, { liveId: newest.liveId, at: Date.now() })
+      return { started: false, reason: 'offline' }
+    }
+    // An answer this build cannot read: nothing to start, and nothing to close either, because
+    // "could not ask" says nothing about the live that may still be running.
     if (room.state !== 'live') return { started: false, reason: 'unknown' }
+
+    // Only the same room can already be reading. Status alone was not enough and that was the bug:
+    // a transmission of a *previous* live, stuck in `connected`, answered «already reading» for
+    // every future one, so the rail showed an old channel's comments forever.
+    if (inFlight && newest.roomId === room.roomId) return { started: false, reason: 'already-reading' }
+    // A different room is a different live: close the one that is stale and read the new one.
+    if (inFlight) await ctx.runMutation(supersedeRef, { liveId: newest.liveId, at: Date.now() })
 
     // The birth of the transmission is `openTransmission`, which is also what reopens one: doing it
     // any other way here would be a second definition of "a transmission is being read".

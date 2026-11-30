@@ -236,6 +236,28 @@ export const isReading = internalQuery({
 })
 
 /**
+ * Closes a transmission that belongs to a live nobody is watching any more — the shop changed
+ * channel, or the same channel started a new live. It is neither a failure nor a stop, so it writes
+ * its own reason: `SUPERSEDED`. Closing it is what stops its window chain, because `isReading`
+ * answers no from then on.
+ */
+export const supersedeReading = internalMutation({
+  args: { liveId: v.id('lives'), at: v.number() },
+  returns: v.null(),
+  handler: async (ctx, superseded) => {
+    const live = await ctx.db.get(superseded.liveId)
+    if (live === null) return null
+
+    await ctx.db.patch(superseded.liveId, {
+      status: 'ended',
+      endedAt: superseded.at,
+      endReason: 'SUPERSEDED',
+    })
+    return null
+  },
+})
+
+/**
  * Why a read could not happen, recorded as a failure on the transmission and nothing else (S5):
  * "no se pudo leer" is a row here, while "no hay comentarios" is a healthy transmission with an
  * empty comment list. It is separate from `ingestBatch` because it carries no data at all.
