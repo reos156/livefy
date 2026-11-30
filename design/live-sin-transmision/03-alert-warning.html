@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="es" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Live sin transmisión 03 — Alert con variante warning</title>
+<style>
+  /* Tokens de .dark en apps/desktop/src/styles.css (design/system.md, «Colors — dark»).
+     Ojo: --warning no existe en el sistema; acá se usa --chart-4 sólo para mostrar la idea. */
+  :root, .dark {
+    --background: oklch(0.2679 0.0036 106.6427);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --card-foreground: oklch(0.9818 0.0054 95.0986);
+    --muted: oklch(0.2213 0.0038 106.7070);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --destructive: oklch(0.6368 0.2078 25.3313);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --chart-4: oklch(0.6962 0.1306 112.3662);
+    --radius: 1rem;
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--background); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; }
+  body { margin: 0; padding: 1.5rem; background: var(--background); color: var(--foreground); font-size: 0.75rem; line-height: 1.5; }
+  h1, h2, p, dl { margin: 0; }
+
+  .board-head { display: flex; flex-direction: column; gap: 0.25rem; margin-bottom: 1rem; max-width: 46rem; }
+  .board-head h1 { font-size: 1rem; font-weight: 600; }
+  .board-head p { color: var(--muted-foreground); }
+  .board-head .note { font-size: 0.6875rem; }
+
+  .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); border-radius: var(--radius-lg) var(--radius-lg) 0 0; }
+  .bar .shop { font-size: 0.8125rem; font-weight: 500; }
+  .bar .sep { width: 1px; align-self: stretch; background: var(--border); }
+  .bar .handle { display: flex; align-items: center; gap: 0.125rem; min-width: 0; }
+  .bar .handle span:last-child { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bar .test { margin-left: auto; color: var(--muted-foreground); font-size: 0.6875rem; }
+  .power { display: grid; place-items: center; width: 2rem; height: 2rem; border-radius: var(--radius-lg); border: 1px solid var(--border); background: transparent; color: var(--foreground); }
+  .power:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+
+  .panel { width: 27rem; background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
+  .region { display: flex; flex-direction: column; }
+  .row { padding: 0.375rem 0.75rem; font-size: 0.6875rem; color: var(--muted-foreground); border-bottom: 1px solid var(--border); }
+  .label-row { display: flex; align-items: center; justify-content: space-between; }
+  .viewer { min-height: 15rem; margin: 0.75rem; display: grid; place-items: center; padding: 1rem; text-align: center; border: 1px dashed var(--border); background: var(--muted); }
+  .comments { border-top: 1px solid var(--border); padding: 0.5rem 0.75rem; color: var(--muted-foreground); }
+
+  /* Variante warning sobre el Alert: misma geometría del primitivo, tinte y borde ámbar, ícono
+     en el mismo tono. En tema claro el par necesita un token propio para cumplir contraste. */
+  .alert { display: grid; gap: 0.5rem; width: 100%; padding: 0.5rem 0.625rem; border: 1px solid color-mix(in oklab, var(--chart-4) 45%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--chart-4) 12%, var(--card)); color: var(--card-foreground); text-align: left; }
+  .alert-head { display: flex; align-items: center; gap: 0.5rem; }
+  .alert-head .title { font-size: 0.75rem; font-weight: 600; }
+  .alert p { font-size: 0.6875rem; color: var(--muted-foreground); }
+  .alert .icon { flex: none; color: color-mix(in oklab, var(--chart-4) 85%, var(--foreground)); }
+  .alert .actions { display: flex; gap: 0.5rem; }
+  .ghost { display: inline-flex; align-items: center; height: 1.75rem; padding: 0 0.5rem; border: 1px solid color-mix(in oklab, var(--chart-4) 40%, var(--border)); border-radius: var(--radius-md); background: transparent; color: var(--foreground); font: inherit; font-size: 0.6875rem; }
+  .ghost:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+
+  .empty { display: flex; flex-direction: column; align-items: center; gap: 0.375rem; }
+  .empty h2 { font-size: 0.8125rem; font-weight: 600; }
+  .empty p { font-size: 0.6875rem; color: var(--muted-foreground); }
+
+  .token-gap { margin-top: 1rem; max-width: 46rem; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); display: grid; gap: 0.25rem; }
+  .token-gap strong { font-weight: 600; }
+  .token-gap p { color: var(--muted-foreground); }
+  .tradeoff { margin-top: 1rem; max-width: 46rem; display: grid; gap: 0.25rem; }
+  .tradeoff dt { font-weight: 500; }
+  .tradeoff dd { margin: 0 0 0.5rem; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+  <div class="board-head">
+    <h1>03 · Alert con variante <code>warning</code> propia</h1>
+    <p>La caja de alerta se tinta en ámbar y trae ícono, título y una acción. Es la única que se lee como advertencia sin depender del texto.</p>
+  </div>
+
+  <div class="panel">
+    <div class="bar">
+      <span class="shop">Paraíso Kawaii</span>
+      <span class="sep" aria-hidden="true"></span>
+      <span class="handle"><span aria-hidden="true">@</span><span>paraiso.kawaiistore2</span></span>
+      <span class="test">Modo de pruebas: canal sin verificar</span>
+      <button class="power" type="button" aria-label="Abrir el live">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
+      </button>
+    </div>
+    <div class="region">
+      <div class="label-row row"><span>LIVE DE TIKTOK</span><span aria-hidden="true">⌄</span></div>
+      <div class="viewer">
+        <div style="display:grid; gap:0.75rem; width:100%;">
+          <div class="alert" role="status">
+            <div class="alert-head">
+              <span class="icon" aria-hidden="true">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+              </span>
+              <span class="title">La cuenta no está transmitiendo</span>
+            </div>
+            <p>El visor se abre solo cuando TikTok muestre la cuenta en vivo.</p>
+            <div class="actions">
+              <button class="ghost" type="button">Comprobar otra vez</button>
+            </div>
+          </div>
+          <div class="empty">
+            <h2>Ningún live conectado</h2>
+            <p>Al conectar, el live se abre en una superficie aislada.</p>
+          </div>
+        </div>
+      </div>
+      <div class="comments">COMENTARIOS · Sin comentarios todavía</div>
+    </div>
+  </div>
+
+  <div class="token-gap">
+    <strong>El costo que hay que decidir antes</strong>
+    <p>No existe <code>--warning</code> en <code>styles.css</code>. Esta lámina usa <code>--chart-4</code> para mostrar la idea, y el propio sistema dice que los tokens de chart no son portadores de estado. Para hacerlo bien hay que agregar un token semántico <code>--warning</code> (y su par en <code>.dark</code>) y una variante <code>warning</code> en el primitivo <code>alert</code>: es un cambio al sistema de diseño, chico pero real, y hay que aprobarlo.</p>
+  </div>
+
+  <dl class="tradeoff">
+    <dt>Gana</dt>
+    <dd>Es la única que se lee como advertencia de un vistazo, sin depender de leer el texto, y la acción queda dentro del aviso.</dd>
+    <dt>Pierde</dt>
+    <dd>Extiende el primitivo y el sistema de tokens por un solo estado; y si mañana aparece otro aviso ámbar, hay que decidir cuándo se usa.</dd>
+    <dt>Costo</dt>
+    <dd>Un token nuevo en dos temas, una variante en <code>alert.tsx</code>, y la revisión de contraste en claro.</dd>
+  </dl>
+</body>
+</html>

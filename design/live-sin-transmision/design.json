@@ -1,0 +1,27 @@
+{
+  "title": "Panel del operador — la cuenta no está transmitiendo",
+  "brief": "El visor del live no se abre cuando la cuenta de la tienda no está transmitiendo, y hoy la única señal es una frase de texto dentro del visor vacío: el operador que no sabe que cambió no se entera. Hacen falta direcciones para presentar ese estado con peso visual propio en la columna del live, sabiendo que el primitivo Alert instalado sólo tiene las variantes default y destructive y que styles.css no tiene token --warning.",
+  "artboards": [
+    {
+      "file": "01-estado-vacio-con-causa.html",
+      "title": "El estado vacío dice la causa",
+      "tradeoff": "Sin primitiva ni tokens nuevos: el visor vacío gana ícono, título y una acción para volver a comprobar. No se lee como advertencia, que es exactamente lo que este estado es; quien mira sólo la barra superior no ve la causa.",
+      "width": 900,
+      "height": 700
+    },
+    {
+      "file": "02-alert-informativo.html",
+      "title": "El aviso es un Alert dentro del visor",
+      "tradeoff": "Usa el Alert instalado tal cual, en su variante default, con ícono y contenido propios. La superficie neutra no distingue la advertencia de un aviso cualquiera: el peso depende del ícono y del texto.",
+      "width": 900,
+      "height": 700
+    },
+    {
+      "file": "03-alert-warning.html",
+      "title": "Alert con variante warning propia",
+      "tradeoff": "La única que se lee como advertencia sin depender del texto, con la acción dentro del aviso. Extiende el primitivo y el sistema de tokens: requiere --warning en los dos temas, una variante en alert.tsx y revisar contraste en claro.",
+      "width": 900,
+      "height": 760
+    }
+  ]
+}

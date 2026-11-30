@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "chosen": "03-alert-warning.html",
+  "handoffs": {
+    "03-alert-warning.html": {
+      "status": "sent",
+      "queued": true,
+      "sentAt": "2026-11-30T01:21:52.879Z",
+      "startedAt": null,
+      "implementedAt": null
+    }
+  }
+}
