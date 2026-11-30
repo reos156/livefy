@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "03-canal-es-una-cuenta.html",
+  "handoffs": {
+    "03-canal-es-una-cuenta.html": {
+      "status": "in_progress",
+      "queued": true,
+      "sentAt": "2026-11-29T18:15:36.706Z",
+      "startedAt": "2026-11-29T18:21:32.177Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/live-channel-binding.md",
+      "note": "Dirección 03 elegida. Implementando la conexión y verificación en el paso 1 del wizard con las primitivas existentes; el backend de verificación ya está en la rama."
+    }
+  }
+}
