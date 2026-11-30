@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cn } from 'cn'
-import { ChevronsDownIcon, ChevronsUpIcon, CircleSlashIcon, PowerIcon } from 'lucide-react'
+import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon, TriangleAlertIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -308,7 +308,9 @@ export function LiveColumn({ live, liveConnection }: {
             >
               {/* Only the icon, the border and the tint carry the warning: the title stays in the
                   foreground and the description in muted, which is what keeps the box readable. */}
-              <CircleSlashIcon aria-hidden="true" className="text-warning" />
+              {/* The warning triangle, not a prohibitory circle: the state is «nothing is on air»,
+                  not «this is forbidden», and the shape has to say so before the words do. */}
+              <TriangleAlertIcon aria-hidden="true" className="text-warning" />
               <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
               <AlertDescription>{live.notice}</AlertDescription>
             </Alert>
