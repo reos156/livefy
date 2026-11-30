@@ -23,6 +23,19 @@ import type { TiktokTransport } from './lib/tiktokQr'
 // `lib/tiktokQr.ts` produces.
 export const RECHECK_INTERVAL_MS = 24 * 60 * 60 * 1000
 
+/**
+ * How long a check stays fresh. The default keeps the rotation to one a day; a deployment can
+ * shorten it, and `0` means every open reads — that is how a development environment proves the
+ * detection without waiting a day. Anything unusable falls back to the default, because a typo
+ * must not turn into a rotation storm.
+ */
+function recheckIntervalMs(configured: string | undefined): number {
+  if (configured === undefined || configured.trim() === '') return RECHECK_INTERVAL_MS
+  const hours = Number(configured)
+  if (!Number.isFinite(hours) || hours < 0) return RECHECK_INTERVAL_MS
+  return hours * 60 * 60 * 1000
+}
+
 // Cross-function calls use explicit references instead of `internal.recheck.*` because
 // `_generated/api.d.ts` only gains this module on a codegen/deploy run, and this change must not
 // deploy. The names below are the deployed paths, so codegen later produces the same values.
@@ -233,8 +246,10 @@ export const recheck = action({
     if (shop.sealed === null || shop.openId === null || shop.verifiedAt === null) return { checked: false }
 
     const now = Date.now()
-    // The 24-hour gate: an open is not a reason to rotate the chain again.
-    if (shop.checkedAt !== null && now - shop.checkedAt < RECHECK_INTERVAL_MS) return { checked: false }
+    // The gate: an open is not a reason to rotate the chain again. Its length is the deployment's
+    // decision, and zero means it is not a gate at all.
+    const interval = recheckIntervalMs(process.env.TIKTOK_RECHECK_HOURS)
+    if (shop.checkedAt !== null && now - shop.checkedAt < interval) return { checked: false }
 
     // The deployment's credentials, read here and never returned or logged. Missing them is a gap
     // of this environment, not a fact about the shop, so nothing is written and a later open tries
