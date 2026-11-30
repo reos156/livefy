@@ -37,11 +37,11 @@ S8 — Non-objectives, verbatim.
 
 ## Tasks
 
-- T1 — Real `gift`, `member` and `like` fixtures taken from the operator's stored reading and sanitized by the same tool as the capture. `S4` — worker — commit: pending
-- T2 — `convex/lib/liveTimeline.ts`: the typed projection, one case per type, and `null` for anything unmodelled. `S2, S5` — worker — commit: pending
-- T3 — `liveFeed:feed` returns one timeline ordered by time, keeping its identity scoping. `S1, S6` — worker — commit: pending
-- T4 — The rail draws each kind: comment as today, gift with its name and count, join with its phrase, likes grouped. `S1, S2, S3` — inline — commit: pending
-- T5 — Tests of the rail per kind, the like burst and the unknown type. `S3, S5, S7` — inline — commit: pending
+- T1 — Real `gift`, `member` and `like` fixtures taken from the operator's stored reading and sanitized by the same tool as the capture. `S4` — worker — commit: dd428d7
+- T2 — `convex/lib/liveTimeline.ts`: the typed projection, one case per type, and `null` for anything unmodelled. `S2, S5` — worker — commit: dd428d7
+- T3 — `liveFeed:feed` returns one timeline ordered by time, keeping its identity scoping. `S1, S6` — worker — commit: dd428d7
+- T4 — The rail draws each kind: comment as today, gift with its name and count, join with its phrase, likes grouped. `S1, S2, S3` — inline — commit: 83ae7ec
+- T5 — Tests of the rail per kind, the like burst and the unknown type. `S3, S5, S7` — inline — commit: 83ae7ec
 - T6 — Checks, deploy to dev, Windows mirror sync, and the human's acceptance. `S7` — pending — commit: pending
 
 ## Log
@@ -50,4 +50,6 @@ S8 — Non-objectives, verbatim.
 - L2 — The answer to that question, corrected once: it is scope (issue #58 excludes it), and the data is already stored, so only projection and rendering were missing. I first said gift fixtures did not exist, which read as "gifts are not received"; the user challenged it and was right — the capture simply had no gifts, while the operator's own stored reading does.
 - L3 — User decision on the route, verbatim: «Issue nuevo, sin artboards (decido yo y apruebas)». The artboard-first premise is excepted for this scope, recorded in the issue itself so the exception is explicit rather than tacit.
 - L4 — Issue #59 opened with that exception written into it: the agent decides the design and the human approves the result in the app, not the options.
-- L5 — Gift shape confirmed from the operator's own stored reading rather than assumed: `giftName`, `diamondCount`, `repeatCount`, `giftId`, `giftPictureUrl`, `giftType`, `groupId`, `transactionId`, `repeatEnd` inside the payload. That is what the fixtures and the projection are built against.
+- L5 — Gift shape confirmed from the operator's own stored reading rather than assumed: `giftName`, `diamondCount`, `repeatCount`, `giftId`, `giftPictureUrl`, `giftType`, `groupId`, `transactionId`, `repeatEnd` inside the payload. That is what the fixtures and the projection are built against.- L6 — The worker stopped on a failing check that was not its own: `tsc -p convex/tsconfig.json` reported that `newestTransmissionRef` declared `Id<'lives'> | null` while the query returns `{ liveId, status }`. That was my defect from the retry guard in #58 — the runtime is untyped, so no test had seen it. Fixed as `5c5d559`.
+- L7 — Fixtures: 15 real frames (gift 4, member 6, like 5) from the operator's own stored reading. The sanitizer gained `senderUserId`/`receiverUserId`/`anchorUserId`, which gift frames use to name people and which the anchored key pattern did not see; gift, group and transaction ids stay because they identify a gift, not a person. The raw extract was deleted after sanitizing.
+- L8 — Rendering decisions, taken under the exception the human recorded: the comment keeps its current shape, the gift names what was sent and how many, the join is quieter than a comment, and a run of likes collapses into one row so a burst cannot bury a comment. Everything unmodelled is dropped on the server, before it could become a row.
