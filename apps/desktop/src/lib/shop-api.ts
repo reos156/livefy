@@ -259,11 +259,11 @@ export type ReconnectSurface = 'panel' | 'store'
 const reconnectCopy: Record<ReconnectSurface, { title: string; body: string }> = {
   panel: {
     title: 'Hay que reconectar TikTok',
-    body: 'TikTok ya no acepta el acceso de la cuenta del canal. El panel sigue abriendo el último live verificado: reconectá la cuenta en la configuración de la tienda.',
+    body: 'TikTok ya no acepta el acceso a la cuenta del canal, así que el panel no abre el live. Reconectala en la configuración de la tienda para volver a abrirlo.',
   },
   store: {
     title: 'TikTok ya no acepta el acceso de la cuenta',
-    body: 'El canal verificado sigue siendo este y su fecha no se pierde, pero Livefy ya no puede leer la cuenta. Reconectala para que el panel siga abriendo el live con el respaldo de TikTok.',
+    body: 'El canal verificado sigue siendo este y su fecha no se pierde, pero Livefy ya no puede leer la cuenta, así que el panel no abre el live. Reconectala para volver a abrirlo con el respaldo de TikTok.',
   },
 }
 

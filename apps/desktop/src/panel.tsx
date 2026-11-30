@@ -547,7 +547,7 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const narrow = useNarrowWorkspace()
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
-  const live = useLiveControl(shop?.tiktokBotHandle ?? null, shop?.tiktokVerifiedAt ?? null, gate?.allowUnverifiedChannel === true, checkStatus)
+  const live = useLiveControl(shop?.tiktokBotHandle ?? null, shop?.tiktokVerifiedAt ?? null, gate?.allowUnverifiedChannel === true, shop?.tiktokReconnectRequired === true, checkStatus)
   // The guest is positioned from the rectangle the live column reports, and `ResizeObserver`
   // only sees size changes: collapsing or expanding the sidebar moves the column by the
   // sidebar's width without changing the column's own width, so the toggle has to re-report
@@ -598,9 +598,9 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
             live of one shop out of another shop's panel. The column below keeps the surface it
             opens. */}
         <LiveChannelBar live={live} />
-        {/* T10: TikTok stopped accepting the verified account. It is a notice and not a gate — the
-            channel is still the last one proven, so the button next to it keeps opening the live —
-            and it sits with the channel it is about, in the row that names it. */}
+        {/* T10: TikTok stopped accepting the verified account, so the power control next to this
+            notice is closed (the human's call after seeing the flag live: a channel the panel can no
+            longer vouch for is not a live it should open). The notice says who fixes it and where. */}
         {shop?.tiktokReconnectRequired === true && <p
           data-slot="channel-reconnect"
           className="min-w-0 text-xs text-pretty text-destructive"

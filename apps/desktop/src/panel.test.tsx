@@ -1566,21 +1566,22 @@ describe('panel — the re-read of the connection on open', () => {
 
   // The flag is a notice, never a gate: the channel is still the last one proven, so the panel
   // keeps opening it and only adds what the owner has to do.
-  it('keeps opening the live for a shop flagged for reconnection, and says why to reconnect', async () => {
+  it('refuses to open the live for a shop flagged for reconnection, and says why', async () => {
+    // Decided by the human after seeing the flag live: an access TikTok no longer accepts means the
+    // channel is not something the panel can vouch for, so the power control closes instead of
+    // opening a live nobody verified.
     state.shopReconnectRequired = true
     const bridge = renderWithSurface()
 
-    const notice = screen.getByText('Hay que reconectar TikTok')
-    expect(notice).toBeTruthy()
-    // It rides the top bar next to the channel it is about, together with the sentence that says
-    // the panel keeps working.
-    const banner = screen.getByRole('banner')
-    expect(within(banner).getByText(/El panel sigue abriendo el último live verificado/)).toBeTruthy()
-    // The live still opens: a flag about the access does not unmake the proof.
-    expect(openLiveButton().disabled).toBe(false)
-    fireEvent.click(openLiveButton())
-    await act(async () => {})
+    expect(screen.getByText('Hay que reconectar TikTok')).toBeTruthy()
+    expect(screen.getByText(/no abre el live/)).toBeTruthy()
 
-    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    const button = openLiveButton()
+    expect(button.disabled).toBe(true)
+    expect(describedText(button)).toContain('no acepta el acceso a la cuenta del canal')
+
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(bridge.api.mount).not.toHaveBeenCalled()
   })
 })

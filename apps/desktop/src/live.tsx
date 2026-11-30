@@ -34,6 +34,9 @@ const CHANNEL_MISSING = 'Esta tienda no tiene un canal de TikTok, así que el li
 const CHANNEL_UNVERIFIED = 'El canal de TikTok de la tienda no está verificado. Verificalo en la configuración de la tienda para abrir el live.'
 // Said out loud while the workshop key is on, so a capture test never reads as a verified shop.
 const TEST_MODE = 'Modo de pruebas: canal sin verificar'
+// TikTok stopped accepting our access to the account, so the channel is no longer something the
+// panel can vouch for. Opening anyway would show a live nobody verified.
+const CHANNEL_RECONNECT = 'TikTok ya no acepta el acceso a la cuenta del canal. Reconectala en la configuración de la tienda para abrir el live.'
 const CHANNEL_INVALID = 'El canal de la tienda no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres.'
 // The rectangle the guest paints over. The retract control points at it, and retracting it
 // is what hides the guest instead of releasing it.
@@ -50,9 +53,17 @@ function channelHandle(stored: string | null): string {
   return (stored ?? '').trim().replace(/^@/, '')
 }
 
-function channelProblem(handle: string, verifiedAt: number | null, allowUnverified: boolean): string | null {
+function channelProblem(
+  handle: string,
+  verifiedAt: number | null,
+  allowUnverified: boolean,
+  reconnectRequired: boolean,
+): string | null {
   if (!handle) return CHANNEL_MISSING
   if (!CHANNEL_PATTERN.test(handle)) return CHANNEL_INVALID
+  // A dead access is not a capture-test convenience: it means the link is gone, and the workshop
+  // key does not lift it.
+  if (reconnectRequired) return CHANNEL_RECONNECT
   // A verified channel is the only one this panel may open: the proof is what keeps the operator
   // from pointing the surface at another shop's live. The deployment key lifts that rule for the
   // capture tests, and nothing else does.
@@ -72,6 +83,7 @@ export function useLiveControl(
   channel: string | null,
   verifiedAt: number | null,
   allowUnverified: boolean,
+  reconnectRequired: boolean,
   checkStatus: (args: Record<string, never>) => Promise<LiveStatusView>,
 ) {
   const live = useLiveSurface()
@@ -88,7 +100,7 @@ export function useLiveControl(
   // broadcasting or before anything was asked. Both the refusal and the "could not check" note
   // ride the same reason row the power control points at.
   const [notice, setNotice] = useState<string | null>(null)
-  const problem = channelProblem(handle, verifiedAt, allowUnverified)
+  const problem = channelProblem(handle, verifiedAt, allowUnverified, reconnectRequired)
   // The bar paints the account only while it is proven: an unverified handle is not this shop's
   // channel, so showing it would name an account the panel refuses to open.
   const verified = verifiedAt !== null
