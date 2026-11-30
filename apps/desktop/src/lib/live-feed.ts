@@ -129,6 +129,9 @@ export const liveFeedFunctions = {
   startReading: makeFunctionReference<'action', Record<string, never>, { started: boolean; reason?: string }>(
     'lives:startReading',
   ),
+  // The other half of the power control: closing the live surface closes the capture with it, so the
+  // rail never shows a live the operator stopped watching.
+  stopReading: makeFunctionReference<'mutation', Record<string, never>, { stopped: boolean }>('lives:stopReading'),
 }
 
 /**

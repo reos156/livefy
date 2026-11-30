@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon, CircleCheckIcon, MessageSquareIcon, PowerIcon, RadioIcon, TriangleAlertIcon } from 'lucide-react'
-import { useMutation, useQuery } from 'convex/react'
+import { useAction, useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
@@ -90,6 +90,11 @@ export function useLiveControl(
 ) {
   const live = useLiveSurface()
   const { status } = live
+  // The capture follows the power control: opening the live starts the reading of the shop's own
+  // channel, and closing it stops the reading. Anything else would leave the rail collecting
+  // comments for a viewer nobody has open.
+  const startReading = useAction(liveFeedFunctions.startReading)
+  const stopReading = useMutation(liveFeedFunctions.stopReading)
   // S1: the channel arrives from the shop record. There is no setter, because no path in
   // this screen may name a different live than the one the shop declares (S6: the operator's
   // own TikTok account never takes part either).
@@ -113,8 +118,8 @@ export function useLiveControl(
   // open is a channel main will accept.
   const canOpen = live.available && !problem && !status.mounted && !opening
 
-  async function open() {
-    if (!canOpen) return
+  async function open(): Promise<boolean> {
+    if (!canOpen) return false
     setOpening(true)
     try {
       const answer = await checkBroadcast()
@@ -124,9 +129,10 @@ export function useLiveControl(
       // A confident `offline` is the only answer that keeps the viewer closed. Everything else —
       // including every `unknown` reason — mounts exactly as it did before this check existed,
       // so an outage or an expired key never leaves the operator without the live.
-      if (answer.state === 'offline') return
+      if (answer.state === 'offline') return false
       await live.mount(handle)
       setRequested(handle)
+      return true
     } finally {
       setOpening(false)
     }
@@ -153,9 +159,15 @@ export function useLiveControl(
   async function toggle() {
     if (status.mounted) {
       await live.unmount()
+      // Behind the closed surface, like every other maintenance call on this screen: the power
+      // control answers at once and the reading stops in the background.
+      void stopReading({}).catch(() => undefined)
       return
     }
-    await open()
+    const opened = await open()
+    // Only a viewer that actually mounted starts a reading: a check that kept the surface closed
+    // leaves nothing to read.
+    if (opened) void startReading({}).catch(() => undefined)
   }
 
   return { ...live, handle, requested, opening, problem, notice, canOpen, open, toggle, verified, named, testMode: allowUnverified && !verified }

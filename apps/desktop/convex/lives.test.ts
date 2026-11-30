@@ -21,6 +21,7 @@ const checkStatus = makeFunctionReference<'action', Record<string, never>, Statu
 // T2 (issue #58): the rail's failure state carries a «Reintentar» button, and this is the mutation
 // behind it. It takes no arguments either: the transmission to retry is the authenticated shop's.
 const restartReading = makeFunctionReference<'mutation', Record<string, never>, null>('lives:restartReading')
+const stopReading = makeFunctionReference<'mutation', Record<string, never>, { stopped: boolean }>('lives:stopReading')
 
 // The amendment to issue #58: the reading starts from the live the panel opens, never from a handle
 // typed outside the app. This action takes no arguments either — the shop, its channel and the room
@@ -479,5 +480,43 @@ describe('lives.startReading — the reading follows the shop’s own live', () 
     expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: false, reason: 'unknown' })
     expect(calls).toHaveLength(0)
     expect(await t.run(async ctx => ctx.db.query('lives').collect())).toHaveLength(0)
+  })
+})
+
+describe('lives.stopReading — the power control closes the capture', () => {
+  it('refuses an anonymous caller', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    await expect(t.mutation(stopReading, {})).rejects.toThrow(/Unauthorized|not authenticated/i)
+  })
+
+  it('answers that there was nothing to stop for a shop that never read', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: false })
+  })
+
+  it('closes the newest transmission, which is what ends its window chain', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7665123456789012345',
+        channelHandle: 'balespi.import1',
+        status: 'connected' as const,
+        startedAt: 1_000,
+        stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
+      }),
+    )
+
+    expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: true })
+
+    const after = await t.run(async ctx => ctx.db.get(liveId))
+    expect(after?.status).toBe('disconnected')
+    expect(after?.endReason).toBe('STOPPED')
+    // A stop is not a failure: nobody failed, somebody closed the viewer.
+    expect(after).not.toHaveProperty('failure')
+    // And what was read stays read.
+    expect(after?.stats?.comments).toBe(3)
   })
 })

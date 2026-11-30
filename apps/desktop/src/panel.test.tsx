@@ -36,6 +36,8 @@ const state = vi.hoisted(() => ({
   restarts: 0,
   // R3.3 amendment: how many times the panel asked to start the shop's reading on open.
   startReads: 0,
+  // Issue #59: how many times the power control asked to stop it.
+  stopReads: 0,
 }))
 
 // A local wall-clock time, built from its own components so the rail's `HH:mm` reads the same in any
@@ -93,7 +95,12 @@ vi.mock('convex/react', () => {
     // R3.3: the rail's only write. It records the call instead of scheduling anything, because a
     // test proves the button asks, not that a deployment ran it.
     useMutation: (ref: object) => async () => {
-      if (referenced(ref) === 'lives:restartReading') state.restarts += 1
+      const name = referenced(ref)
+      if (name === 'lives:restartReading') state.restarts += 1
+      if (name === 'lives:stopReading') {
+        state.stopReads += 1
+        return { stopped: true }
+      }
       return null
     },
     // T9: the panel asks the server whether the account is broadcasting before it mounts the
@@ -1430,6 +1437,26 @@ describe('panel — the live card regions', () => {
     expect(within(log).getByText('llega a Córdoba?')).toBeTruthy()
     expect(within(log).getAllByRole('listitem')).toHaveLength(2)
     expect(within(log).getByText(/dieron me gusta/)).toBeTruthy()
+  })
+
+  // Issue #59: closing the live surface closes the capture with it. A reading that survives the
+  // power button collects comments for a viewer nobody has open.
+  it('stops the reading when the power control closes the live', async () => {
+    state.startReads = 0
+    state.stopReads = 0
+    renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    const startedWhenOpened = state.startReads
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cerrar el live' }))
+    await act(async () => {})
+
+    expect(state.stopReads).toBe(1)
+    // Opening the viewer is what starts a reading; closing it never starts another one.
+    expect(state.startReads).toBe(startedWhenOpened)
   })
 
   // R3.3 amendment: the rail must show the live the viewer opens, so the panel — not a command

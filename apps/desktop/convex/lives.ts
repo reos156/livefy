@@ -65,6 +65,11 @@ const supersedeRef = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at
   'liveIngestWrites:supersedeReading',
 )
 
+// The closing half of the same idea: the operator's stop, written by the writer that owns it.
+const stopReadingRef = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
+  'liveIngestWrites:stopReading',
+)
+
 // The closed answer the panel receives. `unknown` carries why we could not ask, so the screen can
 // say that without blaming the shop and open the viewer as it always did.
 const statusView = v.union(
@@ -242,5 +247,38 @@ export const startReading = action({
     // already on its way instead of waiting for a second trigger.
     await ctx.scheduler.runAfter(0, runSessionRef, { shopId: shop.shopId, liveId, channelHandle })
     return { started: true }
+  },
+})
+
+/**
+ * Stops reading the transmission this shop is reading (issue #59). The operator closes the live
+ * surface and the capture has to close with it: the rail's job is what the operator is watching, and
+ * nobody is watching a closed viewer.
+ *
+ * Takes no arguments, like every other public function here: the shop comes from the identity and the
+ * transmission from that shop's own rows.
+ */
+export const stopReading = mutation({
+  args: {},
+  returns: v.object({ stopped: v.boolean() }),
+  handler: async ctx => {
+    const ownerId = await requireUser(ctx)
+    const shop = await ctx.db
+      .query('shops')
+      .withIndex('by_owner', q => q.eq('ownerId', ownerId))
+      .first()
+    if (shop === null) throw new ConvexError({ code: 'shop-not-found' })
+
+    const live = await ctx.db
+      .query('lives')
+      .withIndex('by_shop_started', q => q.eq('shopId', shop._id))
+      .order('desc')
+      .first()
+    // Nothing was being read: a shop that never had a transmission has nothing to stop, and that is
+    // an answer, not a refusal — the button worked, there was simply nothing under it.
+    if (live === null) return { stopped: false }
+
+    await ctx.runMutation(stopReadingRef, { liveId: live._id, at: Date.now() })
+    return { stopped: true }
   },
 })
