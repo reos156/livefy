@@ -10,11 +10,6 @@ const alertVariants = cva(
         default: "bg-card text-card-foreground",
         destructive:
           "bg-card text-destructive *:data-[slot=alert-description]:text-destructive/90 *:[svg]:text-current",
-        // A state that needs attention but is not an error: a live that is not on air, a check
-        // that could not run. The tint and the border come from `--warning`, whose contrast
-        // against the card was measured in both themes.
-        warning:
-          "bg-warning/10 text-warning border-warning/40 *:data-[slot=alert-description]:text-warning/90 *:[svg]:text-current",
       },
     },
     defaultVariants: {

@@ -302,10 +302,13 @@ export function LiveColumn({ live, liveConnection }: {
               surface with its icon and title, no empty state repeated under it and no action of its
               own, because the power control already is the retry. */}
           {status.state === 'idle' && (live.notice
-            ? <Alert variant="warning" role="status" className="mx-3 text-left">
+            ? <Alert
+              role="status"
+              className="mx-3 border-warning/40 bg-warning/10 text-left text-warning"
+            >
               <CircleSlashIcon aria-hidden="true" />
               <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
-              <AlertDescription>{live.notice}</AlertDescription>
+              <AlertDescription className="text-warning/90">{live.notice}</AlertDescription>
             </Alert>
             : <div>
               <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
