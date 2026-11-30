@@ -83,6 +83,9 @@ const recordFailureRef = makeFunctionReference<
   null
 >('liveIngestWrites:recordFailure')
 const runSessionRef = makeFunctionReference<'action', RunSessionArgs, null>('liveProducer:runSession')
+// Asked before every continuation: a window that was already scheduled must not outlive the stop
+// that ended the reading, or switching the reading off would be impossible.
+const isReadingRef = makeFunctionReference<'query', { liveId: Id<'lives'> }, boolean>('liveIngestWrites:isReading')
 
 // The vendor socket, as far as this file uses it: three methods and no more. The global provides
 // them; a fake in the tests provides them too, which is what keeps the suite offline.
@@ -178,6 +181,18 @@ async function recordFailure(
     await ctx.runMutation(recordFailureRef, { liveId, status, code, meaning, at })
   } catch {
     // Nothing to escalate to: the caller is an action about to return.
+  }
+}
+
+/**
+ * Whether the transmission is still meant to be read. A rejected query is read as "no": the
+ * alternative is scheduling a continuation off an unknown state, which is how a stop gets lost.
+ */
+async function stillReading(ctx: ActionCtx, liveId: Id<'lives'>): Promise<boolean> {
+  try {
+    return await ctx.runQuery(isReadingRef, { liveId })
+  } catch {
+    return false
   }
 }
 
@@ -320,6 +335,9 @@ async function runWindow(ctx: ActionCtx, args: RunSessionArgs, key: string, Sock
         ingestor.stopped()
         closeSocket()
         if (!(await flush('reconnecting'))) return
+        // Nobody failed, but somebody may have stopped: the next window is scheduled only while
+        // the transmission still says it is being read.
+        if (!(await stillReading(ctx, args.liveId))) return
         await ctx.scheduler.runAfter(0, runSessionRef, nextArgs)
         return
       }
@@ -329,7 +347,9 @@ async function runWindow(ctx: ActionCtx, args: RunSessionArgs, key: string, Sock
         // A drop nobody explained: the transmission stays visibly retrying and the next attempt
         // waits the backoff the pure module chose, which is also what bounds the loop (S6).
         if (!(await flush('reconnecting'))) return
-        if (outcome.delayMs !== null) await ctx.scheduler.runAfter(outcome.delayMs, runSessionRef, nextArgs)
+        if (outcome.delayMs !== null && (await stillReading(ctx, args.liveId))) {
+          await ctx.scheduler.runAfter(outcome.delayMs, runSessionRef, nextArgs)
+        }
         return
       }
 

@@ -1,7 +1,7 @@
 import { ConvexError, v } from 'convex/values'
-import { internalMutation } from './_generated/server'
+import { internalMutation, internalQuery } from './_generated/server'
 import { counterFor, type LiveCounters } from './lib/liveIngest'
-import { liveConnection } from './lib/liveConnection'
+import { liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
@@ -199,8 +199,15 @@ export const ingestBatch = internalMutation({
     // is kept — `batch.viewers` only fills in when no frame spoke, which is the compatibility path
     // the argument is kept for.
     const viewers = viewersFrom(batch.events) ?? batch.viewers
+    // A reading the operator stopped stays stopped. A window that was already scheduled can still
+    // arrive with frames and would otherwise patch `connected` over a deliberate `disconnected`,
+    // which made `stopReading` a decoration: the chain of windows revived itself within one window
+    // and no one could end a reading. The stop wins until `openTransmission` reopens the
+    // transmission on purpose, because a person's decision outranks a frame that arrived late.
+    const nextStatus: LiveConnectionState = live.status === 'disconnected' ? 'disconnected' : batch.status
+
     await ctx.db.patch(batch.liveId, {
-      status: batch.status,
+      status: nextStatus,
       stats: addCounters(live.stats, added),
       ...(batch.lastEventAt === undefined ? {} : { lastEventAt: batch.lastEventAt }),
       ...(viewers === undefined ? {} : { viewers }),
@@ -210,6 +217,21 @@ export const ingestBatch = internalMutation({
     })
 
     return { insertedComments, duplicateComments, insertedEvents: batch.events.length, nextSequence: sequence }
+  },
+})
+
+/**
+ * Whether this transmission is still meant to be read. The producer asks before it schedules the
+ * next window or the next retry: without this question a scheduled continuation outlives the stop
+ * that was supposed to end it, and the reading becomes impossible to switch off.
+ */
+export const isReading = internalQuery({
+  args: { liveId: v.id('lives') },
+  returns: v.boolean(),
+  handler: async (ctx, asked) => {
+    const live = await ctx.db.get(asked.liveId)
+    // A transmission that no longer exists has nothing left to read.
+    return live !== null && live.status !== 'disconnected'
   },
 })
 

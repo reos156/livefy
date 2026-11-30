@@ -79,6 +79,7 @@ const openTransmission = makeFunctionReference<
 const stopReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
   'liveIngestWrites:stopReading',
 )
+const isReading = makeFunctionReference<'query', { liveId: Id<'lives'> }, boolean>('liveIngestWrites:isReading')
 
 const shopRow = {
   ownerId: 'https://fixture.clerk.accounts.dev|user_first',
@@ -598,5 +599,43 @@ describe('recordFailure — the read that could not happen', () => {
     expect(after?.lastEventAt).toBe(before?.lastEventAt)
     expect(after?.endedAt).toBe(before?.endedAt)
     expect(await commentsOf(t, liveId)).toHaveLength(1)
+  })
+})
+describe('isReading — the question every continuation asks', () => {
+  it('says yes while the transmission is being read and no once it was stopped', async () => {
+    const { t, liveId } = await seeded()
+
+    expect(await t.query(isReading, { liveId })).toBe(true)
+
+    await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+
+    // A scheduled window asks this before rescheduling itself; "no" is what ends the chain.
+    expect(await t.query(isReading, { liveId })).toBe(false)
+  })
+
+  it('says no for a transmission that no longer exists', async () => {
+    const { t, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.delete(liveId))
+
+    expect(await t.query(isReading, { liveId })).toBe(false)
+  })
+})
+
+describe('a stopped reading stays stopped', () => {
+  it('records the late frame but never turns a deliberate stop back into a connection', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+
+    // A window that was already in flight arrives with a frame after the operator stopped. The
+    // comment was said, so it is stored; the transmission is not reopened by it.
+    const result = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { status: 'connected', comments: [commentOf('uuid-late', 'llego tarde')] }),
+    )
+
+    expect(result.insertedComments).toBe(1)
+    const after = await liveOf(t, liveId)
+    expect(after?.status).toBe('disconnected')
+    expect(after?.endReason).toBe('STOPPED')
   })
 })
