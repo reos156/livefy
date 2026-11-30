@@ -255,6 +255,34 @@ describe('recheck — at most once every 24 hours', () => {
     expect(row?.tiktokCheckedAt).toBe(before?.tiktokCheckedAt)
   })
 
+  // The interval is a deployment knob: the default is the 24-hour gate, and `0` is what lets a
+  // development environment prove the detection without waiting a day.
+  it('honours the deployment interval, and zero means every open reads', async () => {
+    process.env.TIKTOK_RECHECK_HOURS = '0'
+    try {
+      const { t, shopId } = await seededShop({ checkedAgo: HOUR })
+      serve(endpoint => (endpoint === 'token' ? rotated() : account()))
+
+      expect(await t.withIdentity(first).action(recheck, {})).toEqual({ checked: true })
+      const row = await rowOf(t, shopId)
+      expect(row?.tiktokCheckedAt).toBeGreaterThan(Date.now() - HOUR)
+    } finally {
+      delete process.env.TIKTOK_RECHECK_HOURS
+    }
+  })
+
+  it('falls back to the 24-hour gate when the interval is missing or unusable', async () => {
+    for (const value of [undefined, '', 'abc', '-1']) {
+      if (value === undefined) delete process.env.TIKTOK_RECHECK_HOURS
+      else process.env.TIKTOK_RECHECK_HOURS = value
+      const { t } = await seededShop({ checkedAgo: HOUR })
+      const calls = serve(() => rotated())
+      expect(await t.withIdentity(first).action(recheck, {})).toEqual({ checked: false })
+      expect(calls).toHaveLength(0)
+    }
+    delete process.env.TIKTOK_RECHECK_HOURS
+  })
+
   it('runs the read when the last one is older than 24 hours', async () => {
     const { t, shopId } = await seededShop({ checkedAgo: 25 * HOUR })
     const before = await rowOf(t, shopId)

@@ -13,7 +13,7 @@ Captured from the repository on 2026-11-20 and re-synced on 2026-11-29 against `
 | `odd/tasks/mvp-theme-issue-14.md` | Records the theme origin: tweakcn "Claude green" registry theme, and the decision that Geist Variable is the locally loaded font. |
 | `.pi/skills/shadcn/SKILL.md`, `.pi/skills/shadcn/rules/composition.md` | The project premise that every surface is built from official shadcn/ui items, and the loading rules: `Skeleton` for placeholders, no custom `animate-pulse` divs, `Button` + `Spinner` + `disabled` for pending actions, and `Progress` for measured progress. |
 
-Verified counts with a script over `apps/desktop/src/styles.css`: **53 light tokens** in `:root`, **52 dark tokens** in `.dark` (only `--tracking-normal` is absent from `.dark`), and **66 entries** in the `@theme inline` bridge. Every value below is copied verbatim from that file; nothing is invented, converted, or rounded.
+Verified counts with a script over `apps/desktop/src/styles.css`: **54 light tokens** in `:root`, **53 dark tokens** in `.dark` (only `--tracking-normal` is absent from `.dark`), and the `@theme inline` bridge gained `--color-warning`. `--warning` and its dark value were added on 2026-11-29 for the live viewer's warning alert; the previous capture was 53 and 52. Every value below is copied verbatim from that file; nothing is invented, converted, or rounded.
 
 Re-verified on 2026-11-29: the counts and every token value below are unchanged since the 2026-11-20 capture (`git diff 4500c47..HEAD -- apps/desktop/src/styles.css` touches only deleted component rules). What the 2026-11-29 sync did change is the installed-primitive set (`badge`, `dropdown-menu`, `select`, `spinner`, `table` were added) and the removal of the `.brand-loader` / `.brand-dots` rules.
 
@@ -53,6 +53,7 @@ Re-verified on 2026-11-29: the counts and every token value below are unchanged 
 | `--sidebar-border` | `oklch(0.9269 0.0160 110.5685)` | Sidebar border. |
 | `--sidebar-ring` | `oklch(0.9347 0.1825 120.5229)` | Sidebar focus ring. |
 | `--destructive-foreground` | `oklch(1.0000 0 0)` | Text on destructive fill. |
+| `--warning` | `oklch(0.5500 0.1400 70.0000)` | Warning state, added 2026-11-29 for the live viewer: alert title, border and tint. Measured 4.98:1 on `--card`. |
 
 ## Colors — dark (`.dark`)
 
@@ -92,6 +93,7 @@ Dark activates through the `.dark` class on an ancestor. There is no persisted s
 | `--sidebar-border` | `oklch(0.9401 0 0)` | Sidebar border. |
 | `--sidebar-ring` | `oklch(0.7731 0 0)` | Sidebar focus ring. |
 | `--destructive-foreground` | `oklch(1.0000 0 0)` | Text on destructive fill. |
+| `--warning` | `oklch(0.7800 0.1400 75.0000)` | Warning state, added 2026-11-29 for the live viewer: alert title, border and tint. Measured 6.85:1 on `--card`. |
 
 ## Typography
 
@@ -156,7 +158,7 @@ No shared-shell rule in `styles.css` currently applies a shadow token; the card 
 
 The bridge maps utility names onto the semantic tokens; it adds no new colors.
 
-- `--color-*` → `var(--*)` for `background`, `foreground`, `card`, `card-foreground`, `popover`, `popover-foreground`, `primary`, `primary-foreground`, `secondary`, `secondary-foreground`, `muted`, `muted-foreground`, `accent`, `accent-foreground`, `destructive`, `destructive-foreground`, `border`, `input`, `ring`, `chart-1…5`, `sidebar`, `sidebar-foreground`, `sidebar-primary`, `sidebar-primary-foreground`, `sidebar-accent`, `sidebar-accent-foreground`, `sidebar-border`, `sidebar-ring`, `shadow-color`.
+- `--color-*` → `var(--*)` for `background`, `foreground`, `card`, `card-foreground`, `popover`, `popover-foreground`, `primary`, `primary-foreground`, `secondary`, `secondary-foreground`, `muted`, `muted-foreground`, `accent`, `accent-foreground`, `destructive`, `destructive-foreground`, `warning`, `border`, `input`, `ring`, `chart-1…5`, `sidebar`, `sidebar-foreground`, `sidebar-primary`, `sidebar-primary-foreground`, `sidebar-accent`, `sidebar-accent-foreground`, `sidebar-border`, `sidebar-ring`, `shadow-color`.
 - `--font-heading` → `var(--font-sans)`; `--font-sans`, `--font-serif`, `--font-mono` and `--radius` are restated with literal values.
 - Radius utilities as listed under "Radius"; `--tracking-tighter/tight/wide/wider/widest` computed from `--tracking-normal`; the `--shadow-*`, `--spacing` and `--letter-spacing` names are passed through to their `:root` tokens.
 
@@ -169,7 +171,7 @@ The bridge maps utility names onto the semantic tokens; it adds no new colors.
 | Card header / title / content | Header: `grid auto-rows-min items-start gap-1 px-(--card-spacing)`, composed in the shell as `flex flex-row items-center gap-3.5`. Title: `font-heading text-base leading-snug font-medium`, wrapping an `h1`. Content: `px-(--card-spacing)` inside `.visual-content` (column, `gap: 1.25rem`). | `apps/desktop/src/components/ui/card.tsx` |
 | Brand mark | `.visual-mark`: `display:grid; place-items:center; width:2.75rem; height:2.75rem; border-radius: calc(var(--radius) * 0.6)` (= 0.6rem); `background: var(--primary)`; `color: var(--primary-foreground)`; `font-size: 1.25rem`; `font-weight: 700`; `aria-hidden="true"`; the glyph is the letter `L`. Never re-shape or re-size it. | `apps/desktop/src/styles.css`, `apps/desktop/src/components/visual-shell.tsx` |
 | Provider surface | `.provider-surface`: column, `gap: 1.25rem`, `max-width: 30rem`, `overflow-wrap: anywhere`, `font-family: 'Geist Variable', …`. Used when a provider owns its own card; same mark + `h1` header. | `apps/desktop/src/styles.css` |
-| Status and errors | Statuses inside the shell use `Alert` with `role="status"` (polite); errors use the destructive Alert with `role="alert"`. Alert: `grid gap-0.5 rounded-lg border px-2.5 py-2 text-sm bg-card text-card-foreground`; description `text-sm text-muted-foreground`; destructive variant puts description text in `text-destructive/90`. | `apps/desktop/src/components/ui/alert.tsx` |
+| Status and errors | Statuses inside the shell use `Alert` with `role="status"` (polite); errors use the destructive Alert with `role="alert"`. A state that needs attention but is not an error — a live that is not on air, a check that could not run — is the same `Alert` tinted **at the call site** with `border-warning/40 bg-warning/10 text-warning` and its description at `text-warning/90`. The primitive is not extended: `alert.tsx` stays byte-identical to the registry so a later `shadcn add alert` does not lose a local variant. Promote it to a variant only when a second surface needs it. Alert: `grid gap-0.5 rounded-lg border px-2.5 py-2 text-sm bg-card text-card-foreground`; description `text-sm text-muted-foreground`; destructive variant puts description text in `text-destructive/90`. | `apps/desktop/src/components/ui/alert.tsx` |
 | Button | `inline-flex items-center justify-center rounded-lg text-sm font-medium` + default size `h-8 px-2.5 gap-1.5`; `size: sm` `h-7`, `lg` `h-9`, `icon` `size-8`. Variants: `default` (`bg-primary text-primary-foreground hover:bg-primary/80`), `outline`, `secondary`, `ghost`, `destructive`, `link`. Focus is primitive-owned: `focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50`; disabled is `pointer-events-none opacity-50`. | `apps/desktop/src/components/ui/button.tsx` |
 | Input | `h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-base md:text-sm`, `dark:bg-input/30`, `focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50`, `aria-invalid:border-destructive`. | `apps/desktop/src/components/ui/input.tsx` |
 | Field / Label | Field group `flex flex-col gap-2`; label `text-sm leading-none font-medium`; description `text-sm leading-normal text-muted-foreground`; error `text-sm text-destructive` with `role="alert"`. | `apps/desktop/src/components/ui/field.tsx`, `apps/desktop/src/components/ui/label.tsx` |

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { cn } from 'cn'
-import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon } from 'lucide-react'
-import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
+import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon, TriangleAlertIcon } from 'lucide-react'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useLiveSurface } from './lib/live-surface'
@@ -34,6 +34,9 @@ const CHANNEL_MISSING = 'Esta tienda no tiene un canal de TikTok, así que el li
 const CHANNEL_UNVERIFIED = 'El canal de TikTok de la tienda no está verificado. Verificalo en la configuración de la tienda para abrir el live.'
 // Said out loud while the workshop key is on, so a capture test never reads as a verified shop.
 const TEST_MODE = 'Modo de pruebas: canal sin verificar'
+// TikTok stopped accepting our access to the account, so the channel is no longer something the
+// panel can vouch for. Opening anyway would show a live nobody verified.
+const CHANNEL_RECONNECT = 'TikTok ya no acepta el acceso a la cuenta del canal. Reconectala en la configuración de la tienda para abrir el live.'
 const CHANNEL_INVALID = 'El canal de la tienda no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres.'
 // The rectangle the guest paints over. The retract control points at it, and retracting it
 // is what hides the guest instead of releasing it.
@@ -50,9 +53,17 @@ function channelHandle(stored: string | null): string {
   return (stored ?? '').trim().replace(/^@/, '')
 }
 
-function channelProblem(handle: string, verifiedAt: number | null, allowUnverified: boolean): string | null {
+function channelProblem(
+  handle: string,
+  verifiedAt: number | null,
+  allowUnverified: boolean,
+  reconnectRequired: boolean,
+): string | null {
   if (!handle) return CHANNEL_MISSING
   if (!CHANNEL_PATTERN.test(handle)) return CHANNEL_INVALID
+  // A dead access is not a capture-test convenience: it means the link is gone, and the workshop
+  // key does not lift it.
+  if (reconnectRequired) return CHANNEL_RECONNECT
   // A verified channel is the only one this panel may open: the proof is what keeps the operator
   // from pointing the surface at another shop's live. The deployment key lifts that rule for the
   // capture tests, and nothing else does.
@@ -72,6 +83,7 @@ export function useLiveControl(
   channel: string | null,
   verifiedAt: number | null,
   allowUnverified: boolean,
+  reconnectRequired: boolean,
   checkStatus: (args: Record<string, never>) => Promise<LiveStatusView>,
 ) {
   const live = useLiveSurface()
@@ -88,7 +100,7 @@ export function useLiveControl(
   // broadcasting or before anything was asked. Both the refusal and the "could not check" note
   // ride the same reason row the power control points at.
   const [notice, setNotice] = useState<string | null>(null)
-  const problem = channelProblem(handle, verifiedAt, allowUnverified)
+  const problem = channelProblem(handle, verifiedAt, allowUnverified, reconnectRequired)
   // The bar paints the account only while it is proven: an unverified handle is not this shop's
   // channel, so showing it would name an account the panel refuses to open.
   const verified = verifiedAt !== null
@@ -203,12 +215,12 @@ export function LiveColumn({ live, liveConnection }: {
   liveConnection: LiveConnection | null
 }) {
   const { status, report, setVisible } = live
-  // The reason row carries the blocking problem, or what the last check said. It exists while
-  // there is something to say and the bar points at it only then.
-  const reason = live.problem ?? live.notice
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
+  // The informational answer lives in the empty viewer while the viewer is empty. Once it mounts
+  // there is no empty state to hold it, so it moves to the strip rather than disappearing.
+  const idleNotice = status.state === 'idle' ? null : live.notice
   // A retracted surface is hidden, not resized: main refuses a rectangle with no visible
   // area, so a 0×0 measurement would leave the guest painting over the comments at its last
   // rectangle. Expanding re-measures first and then shows the guest, so it reappears where
@@ -257,8 +269,11 @@ export function LiveColumn({ live, liveConnection }: {
         {/* The reason the button is inert is visible text and the button points at it, so the
             explanation is not carried by an attribute alone. These rows carry their own inset:
             the frame below stays flush with the region, because the guest covers it whole. */}
+        {/* The strip carries only what blocks the control, because the button points at it. The
+            informational answer — «the account is not broadcasting» — belongs to the empty viewer
+            instead: it explains what the operator is looking at, in the place they are looking. */}
         {live.available
-          ? reason && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{reason}</p>
+          ? (live.problem ?? idleNotice) && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{live.problem ?? idleNotice}</p>
           : <p id="first-live-note" className={STATUS_ROW}>La conexión de lives llega en la próxima etapa.</p>}
         {status.state === 'failed' && <Alert variant="destructive" role="alert" className="mx-3">
           <AlertDescription>{`TikTok no cargó: ${status.reason}. Revisá la conexión y reintentá.`}</AlertDescription>
@@ -282,10 +297,27 @@ export function LiveColumn({ live, liveConnection }: {
           aria-busy={status.state === 'loading' || undefined}
           className="grid min-h-40 flex-1 place-items-center overflow-hidden border border-dashed border-border bg-muted p-4 text-center"
         >
-          {status.state === 'idle' && <div>
-            <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
-            <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
-          </div>}
+          {/* Two shapes for the same idle viewer. Without an answer from the check it says what
+              connecting does; with one, the answer is the whole content — artboard 03: a warning
+              surface with its icon and title, no empty state repeated under it and no action of its
+              own, because the power control already is the retry. */}
+          {status.state === 'idle' && (live.notice
+            ? <Alert
+              role="status"
+              className="w-full items-start gap-y-1 border-warning/40 bg-warning/10 px-4 py-3"
+            >
+              {/* Only the icon, the border and the tint carry the warning: the title stays in the
+                  foreground and the description in muted, which is what keeps the box readable. */}
+              {/* The warning triangle, not a prohibitory circle: the state is «nothing is on air»,
+                  not «this is forbidden», and the shape has to say so before the words do. */}
+              <TriangleAlertIcon aria-hidden="true" className="text-warning" />
+              <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
+              <AlertDescription>{live.notice}</AlertDescription>
+            </Alert>
+            : <div>
+              <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
+              <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
+            </div>)}
         </div>
       </div>
       {/* No reader exists yet (the TikTools key answers 401), so the region states that

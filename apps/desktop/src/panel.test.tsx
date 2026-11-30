@@ -490,10 +490,33 @@ describe('panel — the viewer only opens for a channel that is broadcasting', (
 
     expect(state.checks).toBe(1)
     expect(bridge.api.mount).not.toHaveBeenCalled()
-    expect(reason()).toContain('no está transmitiendo')
+    // The answer belongs to the empty viewer, in the place the operator is looking, and it is not
+    // repeated in the strip above: the control is not blocked, so there is no reason to point at.
+    expect(screen.getByText(/La cuenta no está transmitiendo ahora mismo/)).toBeTruthy()
+    // And it is not repeated in the strip: the control is not blocked, so there is nothing to point at.
+    expect(reason() ?? '').not.toContain('no está transmitiendo')
     // Nothing to fix and nothing lost: the control stays ready for when the account is on air.
     expect(openLiveButton().disabled).toBe(false)
     expect(screen.queryByText('Cargando TikTok…')).toBeNull()
+  })
+
+  it('presents the answer as a warning surface, with nothing repeated around it', async () => {
+    // Artboard 03, with both canvas comments applied: the alert is the whole content of the viewer,
+    // and it offers no action because the power control already is the retry.
+    state.check = { state: 'offline' }
+    renderWithSurface()
+
+    await open()
+
+    const alert = document.querySelector('[data-slot="alert"]') as HTMLElement | null
+    expect(alert).not.toBeNull()
+    expect(alert?.getAttribute('role')).toBe('status')
+    expect(within(alert as HTMLElement).getByText('La cuenta no está transmitiendo')).toBeTruthy()
+    expect(within(alert as HTMLElement).getByText(/no está transmitiendo ahora mismo/)).toBeTruthy()
+    // Nothing repeated below it, and no second action inside it.
+    expect(screen.queryByText('Ningún live conectado')).toBeNull()
+    expect(within(alert as HTMLElement).queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Comprobar/i })).toBeNull()
   })
 
   it('mounts the viewer for a channel that is broadcasting', async () => {
@@ -1566,21 +1589,22 @@ describe('panel — the re-read of the connection on open', () => {
 
   // The flag is a notice, never a gate: the channel is still the last one proven, so the panel
   // keeps opening it and only adds what the owner has to do.
-  it('keeps opening the live for a shop flagged for reconnection, and says why to reconnect', async () => {
+  it('refuses to open the live for a shop flagged for reconnection, and says why', async () => {
+    // Decided by the human after seeing the flag live: an access TikTok no longer accepts means the
+    // channel is not something the panel can vouch for, so the power control closes instead of
+    // opening a live nobody verified.
     state.shopReconnectRequired = true
     const bridge = renderWithSurface()
 
-    const notice = screen.getByText('Hay que reconectar TikTok')
-    expect(notice).toBeTruthy()
-    // It rides the top bar next to the channel it is about, together with the sentence that says
-    // the panel keeps working.
-    const banner = screen.getByRole('banner')
-    expect(within(banner).getByText(/El panel sigue abriendo el último live verificado/)).toBeTruthy()
-    // The live still opens: a flag about the access does not unmake the proof.
-    expect(openLiveButton().disabled).toBe(false)
-    fireEvent.click(openLiveButton())
-    await act(async () => {})
+    expect(screen.getByText('Hay que reconectar TikTok')).toBeTruthy()
+    expect(screen.getByText(/no abre el live/)).toBeTruthy()
 
-    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    const button = openLiveButton()
+    expect(button.disabled).toBe(true)
+    expect(describedText(button)).toContain('no acepta el acceso a la cuenta del canal')
+
+    fireEvent.click(button)
+    await act(async () => {})
+    expect(bridge.api.mount).not.toHaveBeenCalled()
   })
 })
