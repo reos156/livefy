@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy Policy — Livefy</title>
+    <meta
+      name="description"
+      content="Which TikTok data Livefy reads and why, what else it stores, who processes it, and how to disconnect the account or ask for deletion."
+    />
+    <link rel="stylesheet" href="../../styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <a class="skip-link" href="#main">Skip to content</a>
+
+      <header class="site-header">
+        <a class="site-name" href="../../">Livefy</a>
+        <nav class="site-nav" aria-label="Documents">
+          <ul>
+            <li><a href="../../">Home</a></li>
+            <li><a href="../terms/">Terms of Service</a></li>
+          </ul>
+        </nav>
+      </header>
+
+      <main id="main">
+        <h1>Privacy Policy</h1>
+        <p class="doc-meta">Last updated: 29 November 2026</p>
+
+        <p>
+          This policy explains what personal data Livefy collects, why it collects it, who else processes it, and what
+          you can ask us to do with it.
+        </p>
+
+        <h2>1. Who is responsible</h2>
+
+        <p>
+          Livefy is responsible for the personal data described in this policy. You can reach us about it at
+          <a href="mailto:hola@livefy.co">hola@livefy.co</a>.
+        </p>
+
+        <h2>2. What we read from TikTok, and why</h2>
+
+        <p>
+          When a shop owner connects the TikTok account that broadcasts the shop's live, the connection happens through
+          TikTok's own authorization screen. With the permission granted there, Livefy reads three values about that
+          account, and nothing else:
+        </p>
+
+        <dl>
+          <dt><code>open_id</code></dt>
+          <dd>
+            The stable identifier TikTok gives the account. We store it to recognise the account that was verified, and
+            to keep recognising it if the handle changes later.
+          </dd>
+
+          <dt><code>username</code></dt>
+          <dd>
+            The account's handle. We read it to check that the account connected is the account the shop declared as its
+            channel: if the two do not match, the connection is rejected instead of stored.
+          </dd>
+
+          <dt><code>display_name</code></dt>
+          <dd>
+            The name TikTok shows for the account. It appears next to the handle in the shop's configuration, so the
+            account is readable as an identity and not as a bare string.
+          </dd>
+        </dl>
+
+        <p>
+          We ask TikTok for those three values and for no others. We do not read your videos, your messages, your
+          followers, your live audience or your TikTok analytics.
+        </p>
+
+        <h2>3. Your TikTok password never reaches us</h2>
+
+        <p>
+          The account is authorised with OAuth: you sign in on TikTok's own page, and TikTok hands Livefy a token, not
+          your password. Livefy never sees, asks for or stores your TikTok password.
+        </p>
+
+        <h2>4. The access token</h2>
+
+        <p>
+          To keep the account linked, TikTok issues an access token and a refresh token. They are stored server-side by
+          our identity provider and read only by our server functions, at the moment they need to ask TikTok something.
+          They are never sent to the browser and never sent to the desktop application.
+        </p>
+
+        <p>
+          The desktop application receives only the result of the check: the handle and the displayed name of the
+          account, when that check succeeded.
+        </p>
+
+        <h2>5. Other data the service stores</h2>
+
+        <p>Alongside the TikTok account, Livefy stores the shop configuration the owner enters:</p>
+        <ul>
+          <li>the shop's name and description, and its categories;</li>
+          <li>the payment methods the shop accepts, with the value for each one that the owner enters so buyers can pay through it;</li>
+          <li>the shop's contact number.</li>
+        </ul>
+
+        <p>
+          Sign-in to Livefy is handled by our identity provider. We use the identifier of the signed-in account to decide
+          which shop it may open; it is not used to build profiles or to contact anyone.
+        </p>
+
+        <h2>6. Who processes data on our behalf</h2>
+
+        <p>We use three providers, each for one job:</p>
+        <ul>
+          <li>Clerk — sign-in to Livefy, and the storage of the TikTok access and refresh tokens;</li>
+          <li>Convex — the database and the server functions that hold and read the shop data;</li>
+          <li>Cloudflare — the hosting of this website.</li>
+        </ul>
+
+        <p>
+          They process the data only to provide those services to us. We do not sell personal data, and we do not use it
+          for advertising.
+        </p>
+
+        <h2>7. How long we keep it</h2>
+
+        <p>
+          We keep the shop data while the shop uses Livefy. The TikTok values are kept while the account stays connected
+          to the shop.
+        </p>
+
+        <p>
+          Withdrawing the connection in TikTok stops our access to the account immediately: the stored tokens no longer
+          work and we can no longer read the account. Data already stored stays with the shop until the shop or its
+          owner asks us to delete it, and we delete it when they do, unless the law requires us to keep something for
+          longer.
+        </p>
+
+        <h2>8. Your choices</h2>
+
+        <h3>Disconnect the TikTok account</h3>
+
+        <p>
+          In TikTok, open Settings and privacy, then the section for connected apps or app permissions, and remove
+          Livefy. TikTok controls that screen, so the exact wording can change. After that, Livefy cannot read the
+          account any more.
+        </p>
+
+        <h3>Ask for access or deletion</h3>
+
+        <p>
+          Write to <a href="mailto:hola@livefy.co">hola@livefy.co</a> from the address tied to your shop, or from any
+          address if you can tell us which shop it is, and tell us whether you want a copy of the data we hold or its
+          deletion. We answer those requests by email.
+        </p>
+
+        <h2>9. Changes to this policy</h2>
+
+        <p>
+          When this policy changes, the new version is published on this page with a new date at the top. When a change
+          is material, we also announce it in the application or by email to the shop owner.
+        </p>
+
+        <h2>10. Contact</h2>
+
+        <p>
+          Anything in this policy, or a request about your data:
+          <a href="mailto:hola@livefy.co">hola@livefy.co</a>.
+        </p>
+
+        <div class="doc-links">
+          <h2>Other documents</h2>
+          <ul>
+            <li><a href="../terms/">Terms of Service</a> — who may use Livefy, and how the agreement works.</li>
+            <li><a href="../../">Livefy home</a> — what the service is and who it is for.</li>
+          </ul>
+        </div>
+      </main>
+
+      <footer class="site-footer">
+        <p class="footer-name">Livefy <span class="footer-year">2026</span></p>
+        <ul>
+          <li><a href="../../">Home</a></li>
+          <li><a href="../terms/">Terms of Service</a></li>
+          <li><a href="../privacy/">Privacy Policy</a></li>
+        </ul>
+      </footer>
+    </div>
+  </body>
+</html>
