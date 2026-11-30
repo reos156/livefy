@@ -19,6 +19,7 @@ import type * as lib_liveUser from "../lib/liveUser.js";
 import type * as lib_requireUser from "../lib/requireUser.js";
 import type * as lib_tiktokQr from "../lib/tiktokQr.js";
 import type * as lib_tiktools from "../lib/tiktools.js";
+import type * as liveFeed from "../liveFeed.js";
 import type * as liveIngestWrites from "../liveIngestWrites.js";
 import type * as liveProducer from "../liveProducer.js";
 import type * as lives from "../lives.js";
@@ -46,6 +47,7 @@ declare const fullApi: ApiFromModules<{
   "lib/requireUser": typeof lib_requireUser;
   "lib/tiktokQr": typeof lib_tiktokQr;
   "lib/tiktools": typeof lib_tiktools;
+  liveFeed: typeof liveFeed;
   liveIngestWrites: typeof liveIngestWrites;
   liveProducer: typeof liveProducer;
   lives: typeof lives;
