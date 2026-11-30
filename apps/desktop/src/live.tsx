@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { cn } from 'cn'
-import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon } from 'lucide-react'
-import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
+import { ChevronsDownIcon, ChevronsUpIcon, CircleSlashIcon, PowerIcon } from 'lucide-react'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useLiveSurface } from './lib/live-surface'
@@ -297,10 +297,20 @@ export function LiveColumn({ live, liveConnection }: {
           aria-busy={status.state === 'loading' || undefined}
           className="grid min-h-40 flex-1 place-items-center overflow-hidden border border-dashed border-border bg-muted p-4 text-center"
         >
-          {status.state === 'idle' && <div>
-            <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
-            <p className="text-xs text-muted-foreground">{live.notice ?? 'Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.'}</p>
-          </div>}
+          {/* Two shapes for the same idle viewer. Without an answer from the check it says what
+              connecting does; with one, the answer is the whole content — artboard 03: a warning
+              surface with its icon and title, no empty state repeated under it and no action of its
+              own, because the power control already is the retry. */}
+          {status.state === 'idle' && (live.notice
+            ? <Alert variant="warning" role="status" className="mx-3 text-left">
+              <CircleSlashIcon aria-hidden="true" />
+              <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
+              <AlertDescription>{live.notice}</AlertDescription>
+            </Alert>
+            : <div>
+              <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
+              <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
+            </div>)}
         </div>
       </div>
       {/* No reader exists yet (the TikTools key answers 401), so the region states that

@@ -500,6 +500,25 @@ describe('panel — the viewer only opens for a channel that is broadcasting', (
     expect(screen.queryByText('Cargando TikTok…')).toBeNull()
   })
 
+  it('presents the answer as a warning surface, with nothing repeated around it', async () => {
+    // Artboard 03, with both canvas comments applied: the alert is the whole content of the viewer,
+    // and it offers no action because the power control already is the retry.
+    state.check = { state: 'offline' }
+    renderWithSurface()
+
+    await open()
+
+    const alert = document.querySelector('[data-slot="alert"]') as HTMLElement | null
+    expect(alert).not.toBeNull()
+    expect(alert?.getAttribute('role')).toBe('status')
+    expect(within(alert as HTMLElement).getByText('La cuenta no está transmitiendo')).toBeTruthy()
+    expect(within(alert as HTMLElement).getByText(/no está transmitiendo ahora mismo/)).toBeTruthy()
+    // Nothing repeated below it, and no second action inside it.
+    expect(screen.queryByText('Ningún live conectado')).toBeNull()
+    expect(within(alert as HTMLElement).queryByRole('button')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Comprobar/i })).toBeNull()
+  })
+
   it('mounts the viewer for a channel that is broadcasting', async () => {
     state.check = { state: 'live' }
     const bridge = renderWithSurface()
