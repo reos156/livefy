@@ -18,6 +18,7 @@ import type * as lib_tiktokQr from "../lib/tiktokQr.js";
 import type * as lib_tiktools from "../lib/tiktools.js";
 import type * as lives from "../lives.js";
 import type * as migrations from "../migrations.js";
+import type * as recheck from "../recheck.js";
 import type * as session from "../session.js";
 import type * as shops from "../shops.js";
 import type * as tiktok from "../tiktok.js";
@@ -39,6 +40,7 @@ declare const fullApi: ApiFromModules<{
   "lib/tiktools": typeof lib_tiktools;
   lives: typeof lives;
   migrations: typeof migrations;
+  recheck: typeof recheck;
   session: typeof session;
   shops: typeof shops;
   tiktok: typeof tiktok;
