@@ -1,36 +1,44 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { describe, expect, it } from 'vitest'
+import {
+  CLOSE_MEANINGS,
+  MAX_ATTEMPTS,
+  normalizeUser,
+  normalizeFrame as normalizeFrameOf,
+  classifyClose,
+  backoffDelay,
+  createIngestor as createIngestorOf,
+} from './liveIngest'
 
 // The reading is proven against the real capture, frame by frame: every expectation below is a
 // statement about what the vendor actually sent, never about a shape this test invented. The
 // module is pure — no socket, no timer, no key, no database — so the whole reading is verifiable
 // with nothing but this file and the versioned fixture (S10), and no network was used to write it.
+//
+// The two wrappers below add no behaviour: they hand back the value the module returned, widened to
+// `any`, because every assertion here branches on `kind` before reading a member and the suite was
+// written against the untyped module whose behaviour these tests already froze. Rewriting those
+// reads as narrowings would edit the assertions the proven suite carries.
 
-const {
-  CLOSE_MEANINGS,
-  MAX_ATTEMPTS,
-  normalizeUser,
-  normalizeFrame,
-  classifyClose,
-  backoffDelay,
-  createIngestor,
-} = createRequire(import.meta.url)('./live-ingest.cjs')
+const normalizeFrame = (raw: unknown, options?: { receivedAt?: number | string | null }): any =>
+  normalizeFrameOf(raw, options)
+const createIngestor = (options?: { now?: () => any; maxAttempts?: number; random?: () => number }): any =>
+  createIngestorOf(options)
 
-const fixture = JSON.parse(readFileSync(new URL('../fixtures/tiktools/session.json', import.meta.url), 'utf8'))
+const fixture = JSON.parse(readFileSync(new URL('../../fixtures/tiktools/session.json', import.meta.url), 'utf8'))
 
-const framesOf = type => fixture.frames.filter(frame => frame.event === type)
-const normalizeAll = () =>
-  fixture.frames.map(frame => ({ frame, value: normalizeFrame(frame.payload, { receivedAt: frame.receivedAt }) }))
-const comments = () =>
+const framesOf = (type: string) => fixture.frames.filter((frame: { event: string }) => frame.event === type)
+const normalizeAll = (): { frame: any; value: any }[] =>
+  fixture.frames.map((frame: any) => ({ frame, value: normalizeFrame(frame.payload, { receivedAt: frame.receivedAt }) }))
+const comments = (): { frame: any; comment: any }[] =>
   normalizeAll()
     .filter(entry => entry.value.kind === 'comment')
     .map(entry => ({ frame: entry.frame, comment: entry.value.comment }))
 
 // A copy of a real envelope with one field changed, so a case the capture happens not to carry
 // (a masked identity, a gift, a follow) is still exercised on the vendor's own shape.
-function derived(payload, mutate) {
+function derived(payload: any, mutate: (copy: any) => void) {
   const copy = JSON.parse(JSON.stringify(payload))
   mutate(copy)
   return copy
@@ -55,7 +63,7 @@ describe('every chat frame becomes a comment', () => {
 
   it('keeps the emoji-only, emote-run and combining-character comments byte for byte', () => {
     const chats = comments()
-    const matching = pattern => chats.filter(({ comment }) => pattern.test(comment.text))
+    const matching = (pattern: RegExp) => chats.filter(({ comment }) => pattern.test(comment.text))
 
     const emojiOnly = matching(/^\p{Extended_Pictographic}\uFE0F?$/u)
     const emoteRuns = matching(/^(\[[a-z]+\])+$/)
@@ -76,7 +84,7 @@ describe('every chat frame becomes a comment', () => {
   it('carries the language when the vendor states one, and no key when it does not', () => {
     const chats = comments()
     const observed = new Set(chats.map(({ comment }) => comment.language))
-    const sent = new Set(framesOf('chat').map(frame => frame.payload.data.language))
+    const sent = new Set(framesOf('chat').map((frame: any) => frame.payload.data.language))
 
     expect(observed).toEqual(sent)
     expect([...observed].sort()).toHaveLength(3)
@@ -94,7 +102,7 @@ describe('the person behind a comment', () => {
   it('maps the fixture identity without renaming or losing a field', () => {
     for (const { frame, comment } of comments()) {
       const user = frame.payload.data.user
-      const expected = {
+      const expected: any = {
         userId: String(user.id),
         handle: String(user.uniqueId),
         nickname: String(user.nickname ?? ''),
@@ -123,7 +131,7 @@ describe('the person behind a comment', () => {
   })
 
   it('reads an enigma-masked identity as anonymous and a plain one as not', () => {
-    const chat = framesOf('chat').find(frame => frame.payload.data.user.enigmaInfo !== undefined).payload
+    const chat = framesOf('chat').find((frame: any) => frame.payload.data.user.enigmaInfo !== undefined).payload
     expect(chat.data.user.enigmaInfo.isEnigmaMaskOn).toBe(false)
 
     const plain = normalizeFrame(chat, { receivedAt: null })
@@ -164,15 +172,15 @@ describe('the person behind a comment', () => {
     expect(silent).toBeGreaterThan(0)
 
     // `payGrade` is the other name the vendor uses for the same number.
-    expect(normalizeUser({ id: '1', uniqueId: 'h', payGrade: 7 }).level).toBe(7)
-    expect(normalizeUser({ id: '1', uniqueId: 'h', level: 3, payGrade: 7 }).level).toBe(3)
+    expect(normalizeUser({ id: '1', uniqueId: 'h', payGrade: 7 })?.level).toBe(7)
+    expect(normalizeUser({ id: '1', uniqueId: 'h', level: 3, payGrade: 7 })?.level).toBe(3)
     expect(normalizeUser({ id: '1', uniqueId: 'h', payGrade: 'high' })).not.toHaveProperty('level')
   })
 
   it('omits the optional fields instead of writing undefined into them', () => {
     const bare = normalizeUser({ id: '1', uniqueId: 'handle' })
     expect(bare).toEqual({ userId: '1', handle: 'handle', nickname: '', isAnonymous: false })
-    for (const key of ['avatarUrl', 'secUid', 'level']) expect(key in bare).toBe(false)
+    for (const key of ['avatarUrl', 'secUid', 'level']) expect(key in (bare as object)).toBe(false)
 
     // A user without a usable id or handle is not a person this module can name.
     expect(normalizeUser({ id: '', uniqueId: 'h' })).toBeNull()
@@ -201,13 +209,13 @@ describe('what is not a comment', () => {
 
   it('records the person-less event types with no user key at all', () => {
     const personless = fixture.frames.filter(
-      frame =>
+      (frame: any) =>
         frame.event !== 'chat' &&
         frame.event !== 'roomInfo' &&
         frame.event !== 'ping' &&
         !(frame.payload.data && frame.payload.data.user),
     )
-    expect([...new Set(personless.map(frame => frame.event))].sort()).toEqual([
+    expect([...new Set(personless.map((frame: any) => frame.event))].sort()).toEqual([
       'aiSummary',
       'gameServerFeature',
       'hotRoom',
@@ -225,7 +233,7 @@ describe('what is not a comment', () => {
 
   it('names the person on the events that carry one', () => {
     const withUser = fixture.frames.filter(
-      frame => frame.event !== 'chat' && frame.event !== 'roomInfo' && frame.payload.data?.user,
+      (frame: any) => frame.event !== 'chat' && frame.event !== 'roomInfo' && frame.payload.data?.user,
     )
     expect(withUser.length).toBeGreaterThan(0)
     for (const frame of withUser) {
@@ -238,8 +246,8 @@ describe('what is not a comment', () => {
 
 describe('every other type is recorded with its own type', () => {
   it('counts each kept type and treats roomInfo as the handshake', () => {
-    const byType = {}
-    const kinds = { handshake: 0, comment: 0, event: 0, ignored: 0 }
+    const byType: Record<string, number> = {}
+    const kinds: Record<string, number> = { handshake: 0, comment: 0, event: 0, ignored: 0 }
     for (const { value } of normalizeAll()) {
       kinds[value.kind] += 1
       if (value.kind === 'event') byType[value.event.type] = (byType[value.event.type] ?? 0) + 1
@@ -419,9 +427,9 @@ describe('backoff with a cap (S6)', () => {
     const outcomes = [0, 1, 2, 3, 4].map(() => ingestor.closed(4006))
 
     // Five closes inside the budget, each with its own delay: 1s, 2s, 4s, 8s, 16s.
-    expect(outcomes.map(outcome => outcome.attempts)).toEqual([1, 2, 3, 4, 5])
-    expect(outcomes.map(outcome => outcome.delayMs)).toEqual([1000, 2000, 4000, 8000, 16000])
-    expect(outcomes.every(outcome => outcome.status === 'reconnecting' && outcome.retry)).toBe(true)
+    expect(outcomes.map((outcome: any) => outcome.attempts)).toEqual([1, 2, 3, 4, 5])
+    expect(outcomes.map((outcome: any) => outcome.delayMs)).toEqual([1000, 2000, 4000, 8000, 16000])
+    expect(outcomes.every((outcome: any) => outcome.status === 'reconnecting' && outcome.retry)).toBe(true)
     expect(ingestor.state().status).toBe('reconnecting')
 
     // The close after the budget is the one that ends it, and it says why.
@@ -466,7 +474,7 @@ describe('it never throws', () => {
 
   it('returns a value or an ignored for any input at all', () => {
     for (const input of inputs) {
-      let value
+      let value: any
       expect(() => {
         value = normalizeFrame(input)
       }).not.toThrow()
@@ -546,7 +554,7 @@ describe('the session it reports', () => {
     const ingestor = createIngestor()
     for (const frame of fixture.frames) ingestor.receive(frame.payload, { receivedAt: frame.receivedAt })
 
-    expect(framesOf('social').every(frame => frame.payload.data.action === 'share')).toBe(true)
+    expect(framesOf('social').every((frame: any) => frame.payload.data.action === 'share')).toBe(true)
     expect(ingestor.stats()).toEqual({
       comments: fixture.keptCounts.chat,
       gifts: fixture.keptCounts.gift ?? 0,

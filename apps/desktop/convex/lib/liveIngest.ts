@@ -1,7 +1,11 @@
-// Pure half of T4 (issue #45, R3.1): what the vendor socket sends, turned into Livefy data. It
+// Pure half of T4b (issue #45, R3.1): what the vendor socket sends, turned into Livefy data. It
 // opens no socket, schedules no timer, reads no file and talks to no database, so every answer it
 // can give is covered by a deterministic test over the versioned fixture — no network, no key
 // (S10). The caller schedules reconnects; this module only decides how long to wait.
+//
+// It lives in `convex/` and not under `electron/` because the producer is a Convex action, and
+// Convex bundles only what is inside this directory: a CommonJS file elsewhere is not importable
+// from `liveProducer.ts`, so the proven logic moved here unchanged in behaviour.
 //
 // The four readings S5 keeps apart live here and nowhere else:
 //   `offline`        the channel has no live running (4404)              -> nothing to read
@@ -9,11 +13,13 @@
 //   `suspended-risk` TikTok refuses us (auth, permission, too many)      -> we could not read
 //   `reconnecting`   a drop nobody explained; it is retried, with a cap  -> we are still trying
 // "There are no comments" is none of them: it is a `connected` session whose counter is zero.
-'use strict'
+
+import type { LiveConnectionState } from './liveConnection'
+import type { LiveUser } from './liveUser'
 
 // The vendor's own close codes, read from https://tik.tools/docs on 2026-11-30. A code this table
 // does not name is still a code: it is retried under `UNKNOWN_<code>` rather than guessed at.
-const CLOSE_MEANINGS = Object.freeze({
+export const CLOSE_MEANINGS: Readonly<Record<number, string>> = Object.freeze({
   1000: 'NORMAL',
   1005: 'NO_STATUS',
   1006: 'ABNORMAL',
@@ -42,44 +48,170 @@ const SUSPENDED_CODES = new Set([4401, 4403, 4429])
 // Attempts, not delays: a close while `attempts` is still within this budget is retried after its
 // backoff, and the close that arrives once the budget is spent is the one that ends the session.
 // That is why the loop is guaranteed to end: `backoffDelay` refuses to answer beyond it.
-const MAX_ATTEMPTS = 5
+export const MAX_ATTEMPTS = 5
 const BASE_DELAY = 1000
 const MAX_DELAY = 30000
 const DELAY_FACTOR = 2
 const JITTER = 0.2
 
-// Counters the session keeps, and the event type each one belongs to. `social` is counted only
-// when its action is a share; a follow or a comment is not a share of the live.
-const COUNTERS = Object.freeze({ comments: 0, gifts: 0, likes: 0, members: 0, shares: 0 })
-const COUNTER_FOR_TYPE = Object.freeze({ gift: 'gifts', like: 'likes', member: 'members' })
+/**
+ * A time the vendor or the caller supplied. The wire states epoch milliseconds; the fixtures and
+ * the tests also carry ISO strings, and a frame that states none falls back to the receive time.
+ * Coercing here would hide which of the two a row holds, so the caller converts at its boundary.
+ */
+export type FrameTime = number | string | null
 
-function isObject(value) {
+export type NormalizedComment = {
+  messageUuid: string
+  tiktokMsgId?: string
+  user: LiveUser
+  text: string
+  language?: string
+  sentAt: FrameTime
+  receivedAt: FrameTime
+}
+
+export type NormalizedEvent = {
+  type: string
+  user?: LiveUser
+  tiktokMsgId?: string
+  eventAt: FrameTime
+  payload: unknown
+}
+
+export type NormalizedHandshake = {
+  kind: 'handshake'
+  roomId: string | null
+  channelHandle: string | null
+  connectedAt: string | null
+}
+
+export type NormalizedIgnored = { kind: 'ignored'; type: string | null; reason: string }
+export type NormalizedCommentFrame = { kind: 'comment'; comment: NormalizedComment }
+export type NormalizedEventFrame = { kind: 'event'; event: NormalizedEvent }
+
+/** Everything one frame can become. The `kind` is what a caller branches on, never a guess. */
+export type NormalizedFrame =
+  | NormalizedHandshake
+  | NormalizedIgnored
+  | NormalizedCommentFrame
+  | NormalizedEventFrame
+
+/** The counters a session keeps, and the five numbers `lives.stats` stores. */
+export type LiveCounters = {
+  comments: number
+  gifts: number
+  likes: number
+  members: number
+  shares: number
+}
+
+export type EventCounter = Exclude<keyof LiveCounters, 'comments'>
+
+export const EMPTY_COUNTERS: LiveCounters = Object.freeze({
+  comments: 0,
+  gifts: 0,
+  likes: 0,
+  members: 0,
+  shares: 0,
+})
+
+// The event type each counter belongs to. `social` is counted only when its action is a share; a
+// follow or a comment is not a share of the live.
+const COUNTER_FOR_TYPE: Readonly<Record<string, EventCounter>> = Object.freeze({
+  gift: 'gifts',
+  like: 'likes',
+  member: 'members',
+})
+
+/** A failure the session recorded, as the panel and the stored transmission read it. */
+export type IngestFailure = {
+  reason: string
+  code: number
+  at: FrameTime
+  attempts: number
+  message?: string
+}
+
+export type IngestorState = {
+  status: LiveConnectionState
+  roomId?: string
+  startedAt?: FrameTime
+  endedAt?: FrameTime
+  endReason?: string
+  lastEventAt?: FrameTime
+  failure?: IngestFailure
+  attempts: number
+}
+
+/** What a close of one code means, before any session state is taken into account. */
+export type CloseMeaning = {
+  status: LiveConnectionState
+  retry: boolean
+  reason: string
+}
+
+/** What the caller should do about a close, and how long to wait when it should try again. */
+export type CloseOutcome = {
+  status: LiveConnectionState
+  reason: string
+  retry: boolean
+  attempts: number
+  delayMs: number | null
+}
+
+export type BackoffOptions = {
+  base?: number
+  cap?: number
+  factor?: number
+  random?: () => number
+}
+
+export type IngestorOptions = {
+  now?: () => FrameTime
+  maxAttempts?: number
+  random?: () => number
+}
+
+export type ReceiveOptions = { receivedAt?: FrameTime }
+
+export type Ingestor = {
+  receive: (raw: unknown, options?: ReceiveOptions) => NormalizedFrame | null
+  closed: (code: number, message?: string) => CloseOutcome
+  stopped: () => IngestorState
+  state: () => IngestorState
+  stats: () => LiveCounters
+}
+
+type LooseRecord = Record<string, unknown>
+
+function isObject(value: unknown): value is LooseRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 // A string the vendor actually said something with. An empty or blank one is never a value:
 // an empty handle is not a handle and an empty message id is not an identity.
-function spoken(value) {
+function spoken(value: unknown): string | null {
   return typeof value === 'string' && value.trim() !== '' ? value : null
 }
 
 // The ids arrive as strings today and as numbers in other builds of the vendor's client, so both
 // count as usable; `String()` is what the contract exposes.
-function usableId(value) {
+function usableId(value: unknown): boolean {
   if (typeof value === 'string') return value.trim() !== ''
   return typeof value === 'number' && Number.isFinite(value)
 }
 
-function finiteNumber(value) {
+function finiteNumber(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
-function timeOf(data, receivedAt) {
+function timeOf(data: LooseRecord, receivedAt: FrameTime): FrameTime {
   // `??` and not `||`: a zero timestamp is a timestamp, unlikely as it is.
-  return data.createTime ?? data.timestamp ?? receivedAt
+  return (data.createTime as FrameTime | undefined) ?? (data.timestamp as FrameTime | undefined) ?? receivedAt
 }
 
-function ignored(type, reason) {
+function ignored(type: string | null, reason: string): NormalizedIgnored {
   return { kind: 'ignored', type, reason }
 }
 
@@ -88,14 +220,15 @@ function ignored(type, reason) {
  * handle is not a person this module can name, and a frame that carries one is not a comment.
  * Optional fields are omitted, never present as `undefined`: the object is stored as it is.
  */
-function normalizeUser(user) {
+export function normalizeUser(user: unknown): LiveUser | null {
   if (!isObject(user)) return null
   if (!usableId(user.id) || !usableId(user.uniqueId)) return null
 
-  const value = {
+  const value: LiveUser = {
     userId: String(user.id),
     handle: String(user.uniqueId),
     nickname: String(user.nickname ?? ''),
+    isAnonymous: user.isAnonymous === true || enigmaMask(user) === true,
   }
 
   // `avatarUrl` is the name the socket uses and `profilePictureUrl` the name the docs use; the
@@ -106,10 +239,6 @@ function normalizeUser(user) {
   const secUid = spoken(user.secUid)
   if (secUid !== null) value.secUid = secUid
 
-  // A masked viewer is anonymous by the vendor's rule, which is a flag on the user or a flag on
-  // the enigma blob; either one is enough.
-  value.isAnonymous = user.isAnonymous === true || user.enigmaInfo?.isEnigmaMaskOn === true
-
   // `payGrade` is the vendor's other name for the same number.
   const level = finiteNumber(user.level) ?? finiteNumber(user.payGrade)
   if (level !== null) value.level = level
@@ -117,7 +246,14 @@ function normalizeUser(user) {
   return value
 }
 
-function handshake(frame) {
+// A masked viewer is anonymous by the vendor's rule, and the flag arrives on the user or on
+// `enigmaInfo`; either one is enough.
+function enigmaMask(user: LooseRecord): unknown {
+  const enigma = user.enigmaInfo
+  return isObject(enigma) ? enigma.isEnigmaMaskOn : undefined
+}
+
+function handshake(frame: LooseRecord): NormalizedHandshake {
   return {
     kind: 'handshake',
     roomId: spoken(frame.roomId) ?? (frame.roomId == null ? null : String(frame.roomId)),
@@ -126,10 +262,11 @@ function handshake(frame) {
   }
 }
 
-function comment(data, receivedAt) {
+function comment(data: LooseRecord, receivedAt: FrameTime): NormalizedFrame {
   // The client's own uuid is the identity to store; the wire id is the fallback for a build that
   // omits it, and a chat with neither cannot be deduplicated later, so it is not a comment.
-  const messageUuid = spoken(data.messageUuid) ?? (data.msgId == null ? null : spoken(String(data.msgId)))
+  const wireId = data.msgId == null ? null : spoken(String(data.msgId))
+  const messageUuid = spoken(data.messageUuid) ?? wireId
   if (messageUuid === null) return ignored('chat', 'no-message-id')
 
   // An empty comment is still a comment: the vendor sent it. The text has to be a string, and a
@@ -138,27 +275,21 @@ function comment(data, receivedAt) {
   const user = normalizeUser(data.user)
   if (user === null) return ignored('chat', 'unparsed')
 
-  const message = { messageUuid }
+  const message: NormalizedComment = { messageUuid, user, text: data.comment, sentAt: timeOf(data, receivedAt), receivedAt }
+  // The wire id is kept as it arrived: it is what the vendor recognises when a delivery has to be
+  // traced back, and it is absent only when the frame carried none.
   if (data.msgId != null) message.tiktokMsgId = String(data.msgId)
-  message.user = user
-  message.text = data.comment
   const language = spoken(data.language)
   if (language !== null) message.language = language
-  message.sentAt = timeOf(data, receivedAt)
-  message.receivedAt = receivedAt
 
   return { kind: 'comment', comment: message }
 }
 
-function event(frame, data, type, receivedAt) {
-  const value = { type }
+function event(frame: LooseRecord, data: LooseRecord, type: string, receivedAt: FrameTime): NormalizedEventFrame {
+  const value: NormalizedEvent = { type, eventAt: timeOf(data, receivedAt), payload: frame }
   const user = normalizeUser(data.user)
   if (user !== null) value.user = user
   if (data.msgId != null) value.tiktokMsgId = String(data.msgId)
-  value.eventAt = timeOf(data, receivedAt)
-  // The envelope is kept as it arrived, not sanitized or reshaped: it is the evidence a later
-  // slice reads when a type grows a meaning this build does not have yet.
-  value.payload = frame
   return { kind: 'event', event: value }
 }
 
@@ -166,8 +297,8 @@ function event(frame, data, type, receivedAt) {
  * Reads one frame off the wire. `raw` is a JSON string or an already-parsed object, and no input
  * of any shape makes this throw: every refusal is an `ignored` value with the reason.
  */
-function normalizeFrame(raw, { receivedAt = null } = {}) {
-  let frame = raw
+export function normalizeFrame(raw: unknown, { receivedAt = null }: ReceiveOptions = {}): NormalizedFrame {
+  let frame: unknown = raw
   if (typeof raw === 'string') {
     try {
       frame = JSON.parse(raw)
@@ -189,11 +320,26 @@ function normalizeFrame(raw, { receivedAt = null } = {}) {
   return event(frame, frame.data, type, receivedAt)
 }
 
+/** The counter an event belongs to, under the definition the ingestor and the writer share. */
+export function counterFor(event: { type: string; payload?: unknown }): EventCounter | null {
+  const direct = COUNTER_FOR_TYPE[event.type]
+  if (direct !== undefined) return direct
+  // A share is a `social` event whose action chose it; a follow under the same type is not one.
+  if (event.type === 'social' && payloadAction(event.payload) === 'share') return 'shares'
+  return null
+}
+
+function payloadAction(payload: unknown): unknown {
+  if (!isObject(payload) || !isObject(payload.data)) return undefined
+  return payload.data.action
+}
+
 /**
  * What a close means. It never answers `connected`: an open socket is not a close reading, and
  * conflating the two is how "no comments" used to look like a failure.
  */
-function classifyClose(code) {
+export function classifyClose(code: unknown): CloseMeaning {
+  const reason = typeof code === 'number' ? CLOSE_MEANINGS[code] : undefined
   if (typeof code !== 'number' || !Number.isFinite(code)) {
     return { status: 'reconnecting', retry: true, reason: `UNKNOWN_${String(code)}` }
   }
@@ -210,12 +356,15 @@ function classifyClose(code) {
       break
   }
   if (SUSPENDED_CODES.has(code)) {
-    return { status: 'suspended-risk', retry: false, reason: CLOSE_MEANINGS[code] }
+    return { status: 'suspended-risk', retry: false, reason: reason ?? `UNKNOWN_${code}` }
   }
-  // 4502 (a vendor-side sweep) is named in the table but is not in either list above: it is a
+  if (RETRY_CODES.has(code)) {
+    return { status: 'reconnecting', retry: true, reason: reason ?? `UNKNOWN_${code}` }
+  }
+  // 4502 (a vendor-side sweep) is named in the table but is in neither list above: it is a
   // restart on their side, so it is retried under its own name instead of as an unknown code.
-  if (RETRY_CODES.has(code) || CLOSE_MEANINGS[code] !== undefined) {
-    return { status: 'reconnecting', retry: true, reason: CLOSE_MEANINGS[code] }
+  if (reason !== undefined) {
+    return { status: 'reconnecting', retry: true, reason }
   }
   return { status: 'reconnecting', retry: true, reason: `UNKNOWN_${code}` }
 }
@@ -225,7 +374,10 @@ function classifyClose(code) {
  * that is the cap, and it is what keeps a permanent failure from becoming an endless loop. The
  * default `random` sits exactly in the middle of the jitter, so tests read the nominal values.
  */
-function backoffDelay(attempt, { base = BASE_DELAY, cap = MAX_DELAY, factor = DELAY_FACTOR, random = () => 0.5 } = {}) {
+export function backoffDelay(
+  attempt: number,
+  { base = BASE_DELAY, cap = MAX_DELAY, factor = DELAY_FACTOR, random = () => 0.5 }: BackoffOptions = {},
+): number | null {
   if (!Number.isInteger(attempt) || attempt < 1 || attempt > MAX_ATTEMPTS) return null
 
   const nominal = Math.min(base * factor ** (attempt - 1), cap)
@@ -239,41 +391,34 @@ function backoffDelay(attempt, { base = BASE_DELAY, cap = MAX_DELAY, factor = DE
  * path writes; everything outside — the clock, the jitter, the cap — is injected so the session
  * is reproducible in a test and never reaches for a timer of its own.
  */
-function createIngestor({ now = Date.now, maxAttempts = MAX_ATTEMPTS, random = () => 0.5 } = {}) {
-  const counts = { ...COUNTERS }
+export function createIngestor({ now = Date.now, maxAttempts = MAX_ATTEMPTS, random = () => 0.5 }: IngestorOptions = {}): Ingestor {
+  const counts: LiveCounters = { ...EMPTY_COUNTERS }
 
   // An ingestor that has not read a handshake yet has no live: `offline` is the reading that says
   // "there is nothing to watch", and it is the only one that is true before the socket says more.
-  let status = 'offline'
-  let roomId = null
-  let startedAt = null
-  let endedAt = null
-  let endReason = null
-  let lastEventAt = null
-  let failure = null
+  let status: LiveConnectionState = 'offline'
+  let roomId: string | null = null
+  let startedAt: FrameTime = null
+  let endedAt: FrameTime = null
+  let endReason: string | null = null
+  let lastEventAt: FrameTime = null
+  let failure: IngestFailure | null = null
   let attempts = 0
   // A session that ended — finished, not live, refused, given up on or stopped — stays ended.
   // A later frame cannot reopen it, which is what makes the visible state trustworthy.
   let terminal = false
 
-  function counted(value) {
+  function counted(value: NormalizedFrame): void {
     if (value.kind === 'comment') {
       counts.comments += 1
       return
     }
     if (value.kind !== 'event') return
-    const counter = COUNTER_FOR_TYPE[value.event.type]
-    if (counter !== undefined) {
-      counts[counter] += 1
-      return
-    }
-    // A share is a `social` event whose action chose it; a follow under the same type is not one.
-    if (value.event.type === 'social' && value.event.payload?.data?.action === 'share') {
-      counts.shares += 1
-    }
+    const counter = counterFor(value.event)
+    if (counter !== null) counts[counter] += 1
   }
 
-  function close(at, nextStatus, reason, nextFailure) {
+  function close(at: FrameTime, nextStatus: LiveConnectionState, reason: string, nextFailure?: IngestFailure): void {
     terminal = true
     status = nextStatus
     endedAt = at
@@ -282,7 +427,7 @@ function createIngestor({ now = Date.now, maxAttempts = MAX_ATTEMPTS, random = (
   }
 
   /** Reads one frame. Returns what it became, or `null` when nothing was recorded from it. */
-  function receive(raw, { receivedAt = now() } = {}) {
+  function receive(raw: unknown, { receivedAt = now() }: ReceiveOptions = {}): NormalizedFrame | null {
     const value = normalizeFrame(raw, { receivedAt })
     if (value.kind === 'ignored') return null
 
@@ -306,7 +451,7 @@ function createIngestor({ now = Date.now, maxAttempts = MAX_ATTEMPTS, random = (
   }
 
   /** What a close of `code` means for this session, and whether the caller should try again. */
-  function closed(code, message = '') {
+  function closed(code: number, message = ''): CloseOutcome {
     const reason = classifyClose(code)
     const at = now()
 
@@ -316,12 +461,7 @@ function createIngestor({ now = Date.now, maxAttempts = MAX_ATTEMPTS, random = (
     }
 
     attempts += 1
-    const record = {
-      reason: reason.reason,
-      code,
-      at,
-      attempts,
-    }
+    const record: IngestFailure = { reason: reason.reason, code, at, attempts }
     if (typeof message === 'string' && message !== '') record.message = message
 
     // "Not live" and "the live finished" are answers about the channel, not failures of ours:
@@ -359,37 +499,26 @@ function createIngestor({ now = Date.now, maxAttempts = MAX_ATTEMPTS, random = (
   }
 
   /** The operator stopped the reading. Nobody failed, so no failure is recorded. */
-  function stopped() {
+  function stopped(): IngestorState {
     if (!terminal) close(now(), 'disconnected', CLOSE_MEANINGS[1000])
     return state()
   }
 
   /** What the panel shows. Absent values are omitted rather than set to `undefined`. */
-  function state() {
-    const value = { status }
+  function state(): IngestorState {
+    const value: IngestorState = { status, attempts }
     if (roomId !== null) value.roomId = roomId
     if (startedAt !== null) value.startedAt = startedAt
     if (endedAt !== null) value.endedAt = endedAt
     if (endReason !== null) value.endReason = endReason
     if (lastEventAt !== null) value.lastEventAt = lastEventAt
     if (failure !== null) value.failure = { ...failure }
-    value.attempts = attempts
     return value
   }
 
-  function stats() {
+  function stats(): LiveCounters {
     return { ...counts }
   }
 
   return { receive, closed, stopped, state, stats }
-}
-
-module.exports = {
-  CLOSE_MEANINGS,
-  MAX_ATTEMPTS,
-  normalizeUser,
-  normalizeFrame,
-  classifyClose,
-  backoffDelay,
-  createIngestor,
 }
