@@ -402,6 +402,39 @@ describe('shop wizard — la cuenta de TikTok y su verificación', () => {
     expect(within(account()).getByText('Verificado')).toBeTruthy()
   })
 
+  it('refuses to verify while the declared handle has unsaved changes', async () => {
+    // Found by using the app: the backend compares against the channel the shop stored, never the
+    // form, so verifying before saving answered «no coincide» naming the handle the owner had just
+    // replaced. The action is disabled until the change is saved, and the row says why.
+    renderChannel({}, { initial: { ...shop, tiktokBotHandle: 'livefy_tienda_uno' } })
+
+    fireEvent.click(within(account()).getByRole('button', { name: 'Cambiar' }))
+    const input = screen.getByRole('textbox', { name: CHANNEL })
+    fireEvent.change(input, { target: { value: 'otra.cuenta' } })
+    fireEvent.blur(input)
+
+    const connect = within(account()).getByRole('button', { name: 'Conectar con TikTok' }) as HTMLButtonElement
+    expect(connect.disabled).toBe(true)
+    expect(within(account()).getByText(/Guardá la tienda para verificar esta cuenta/)).toBeTruthy()
+  })
+
+  it('enables the verification again once the field names the stored channel', () => {
+    renderChannel({}, { initial: { ...shop, tiktokBotHandle: 'livefy_tienda_uno' } })
+
+    fireEvent.click(within(account()).getByRole('button', { name: 'Cambiar' }))
+    const input = screen.getByRole('textbox', { name: CHANNEL })
+    fireEvent.change(input, { target: { value: 'OTRA.cuenta' } })
+    fireEvent.blur(input)
+    expect((within(account()).getByRole('button', { name: 'Conectar con TikTok' }) as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.click(within(account()).getByRole('button', { name: 'Cambiar' }))
+    fireEvent.change(screen.getByRole('textbox', { name: CHANNEL }), { target: { value: 'livefy_tienda_uno' } })
+    fireEvent.blur(screen.getByRole('textbox', { name: CHANNEL }))
+
+    expect((within(account()).getByRole('button', { name: 'Conectar con TikTok' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(within(account()).queryByText(/Guardá la tienda para verificar esta cuenta/)).toBeNull()
+  })
+
   it('shows the account as an identity once TikTok confirms it, with its audit line', () => {
     renderChannel({}, {
       initial: { ...shop, tiktokDisplayName: 'Livefy Tienda Uno', tiktokVerifiedAt: NOW },

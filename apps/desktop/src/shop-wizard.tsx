@@ -429,7 +429,11 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // The reconnect notice is the block's action while it is there: keeping the connect button next
   // to it would be two buttons with the same name doing the same thing. Any attempt in flight owns
   // the block instead, because the owner is already answering it.
-  const reconnectVisible = reconnectRequired && channelAttempt.kind === 'idle'
+  // The backend verifies against the channel the shop stored, never the form, so an unsaved change
+  // makes the action answer «no coincide» naming the handle the owner just replaced. The action is
+  // therefore closed until the change is saved, and the row says why.
+  const channelUnsaved = channel.length > 0 && channel.toLowerCase() !== storedHandle.toLowerCase()
+  const reconnectVisible = reconnectRequired && channelAttempt.kind === 'idle' && !channelUnsaved
 
   // Every move reports itself, so an owning caller (the URL) can record it. The internal
   // state keeps the wizard working unchanged for callers that own nothing.
@@ -725,13 +729,17 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
                 type="button"
                 variant={verifiedOn === null || channelAttempt.kind === 'failed' ? 'default' : 'outline'}
                 size="sm"
-                disabled={channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting'}
+                disabled={channelUnsaved || channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting'}
                 data-icon={channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting' ? 'inline-start' : undefined}
                 onClick={() => { void connectChannel() }}
               >
                 {(channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting') && <Spinner data-icon="inline-start" />}
                 {connect}
               </Button>}
+              {channelUnsaved && <p
+                data-slot="shop-channel-unsaved"
+                className="w-full text-xs text-muted-foreground"
+              >{`Guardá la tienda para verificar esta cuenta: la verificación compara contra el canal guardado, que todavía es @${storedHandle || 'ninguno'}.`}</p>}
               <Button
                 type="button"
                 variant="ghost"
