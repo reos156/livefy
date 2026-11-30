@@ -404,3 +404,108 @@ describe('platform-owned bot number', () => {
     expect(shop.tiktokBotHandle).toBe('balespi.import1')
   })
 })
+
+describe('the verification audit on the public view', () => {
+  // S11: the screen needs to know whether the channel was proven, and nothing more. The
+  // `open_id` anchor and the identity that verified it are server-side facts.
+  it('publishes when the channel was verified and keeps the anchor and the verifier out', async () => {
+    const t = await seeded()
+    await t.run(async ctx => {
+      await ctx.db.insert('shops', {
+        ownerId: first.tokenIdentifier,
+        name: 'Tienda Uno',
+        description: 'Ropa urbana',
+        categorySlugs: ['ropa-y-accesorios'],
+        paymentMethodSlugs: ['nequi'],
+        paymentData: [{ slug: 'nequi', value: '3001234567' }],
+        whatsapp: { dialCode: '+57', number: '3001234567' },
+        tiktokBotHandle: 'balespi.import1',
+        tiktokDisplayName: 'Balespi Import',
+        tiktokOpenId: 'open-1',
+        tiktokVerifiedAt: 1700000000000,
+        tiktokVerifiedBy: first.tokenIdentifier,
+        tiktokRefreshTokenSealed: 'v1.aXY=.Y2lwaGVydGV4dA==',
+        wizardCompletedAt: 1,
+        updatedAt: 1,
+      })
+    })
+
+    const shop = await t.withIdentity(first).query(current, {})
+    expect(shop?.tiktokVerifiedAt).toBe(1700000000000)
+    // The name TikTok reports is what makes the account readable as an identity on the screen.
+    expect(shop?.tiktokDisplayName).toBe('Balespi Import')
+    expect(shop).not.toHaveProperty('tiktokOpenId')
+    expect(shop).not.toHaveProperty('tiktokVerifiedBy')
+    // The sealed refresh token is a server-side secret: nothing of it reaches the screen.
+    expect(shop).not.toHaveProperty('tiktokRefreshTokenSealed')
+  })
+
+  it('reports a shop whose channel is declared but not verified as null', async () => {
+    const t = await seeded()
+    const shop = await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+    expect(shop.tiktokVerifiedAt).toBeNull()
+    // Nothing has read that account from TikTok yet, so there is no name to show either.
+    expect(shop.tiktokDisplayName).toBeNull()
+  })
+})
+describe('a verification survives only the channel it proved', () => {
+  // S11: the audit is about one account. Replacing or clearing the declared channel drops it,
+  // because otherwise the screen paints "verificado" for a handle no verification ever read.
+  async function verifiedShop(handle = 'balespi.import1') {
+    const t = await seeded()
+    await t.run(async ctx => {
+      await ctx.db.insert('shops', {
+        ...wizardInput,
+        ownerId: first.tokenIdentifier,
+        tiktokBotHandle: handle,
+        tiktokDisplayName: 'Balespi Import',
+        tiktokOpenId: 'open-1',
+        tiktokVerifiedAt: 1700000000000,
+        tiktokVerifiedBy: first.tokenIdentifier,
+        // The sealed refresh token belongs to that same account, so it travels with the audit.
+        tiktokRefreshTokenSealed: 'v1.aXY=.Y2lwaGVydGV4dA==',
+        wizardCompletedAt: 1,
+        updatedAt: 1,
+      })
+    })
+    return t
+  }
+
+  it('clears the audit when the owner replaces the declared channel', async () => {
+    const t = await verifiedShop()
+    await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'otra.cuenta' })
+
+    const row = await t.run(async ctx => (await ctx.db.query('shops').collect())[0])
+    expect(row.tiktokBotHandle).toBe('otra.cuenta')
+    expect(row.tiktokVerifiedAt).toBeUndefined()
+    expect(row.tiktokOpenId).toBeUndefined()
+    expect(row.tiktokDisplayName).toBeUndefined()
+    expect(row.tiktokVerifiedBy).toBeUndefined()
+    // A token for the previous account must not outlive the channel it was verified for.
+    expect(row.tiktokRefreshTokenSealed).toBeUndefined()
+  })
+
+  it('clears the audit when the channel is cleared', async () => {
+    const t = await verifiedShop()
+    await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: '' })
+
+    const shop = await t.withIdentity(first).query(current, {})
+    expect(shop?.tiktokBotHandle).toBeNull()
+    expect(shop?.tiktokVerifiedAt).toBeNull()
+    expect(shop?.tiktokDisplayName).toBeNull()
+
+    const row = await t.run(async ctx => (await ctx.db.query('shops').collect())[0])
+    expect(row.tiktokRefreshTokenSealed).toBeUndefined()
+  })
+
+  it('keeps the audit when the same account is declared again with other casing', async () => {
+    const t = await verifiedShop('Balespi.Import1')
+    await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+
+    const row = await t.run(async ctx => (await ctx.db.query('shops').collect())[0])
+    expect(row.tiktokVerifiedAt).toBe(1700000000000)
+    expect(row.tiktokOpenId).toBe('open-1')
+    // Same account, so the token it was verified with is still the right one.
+    expect(row.tiktokRefreshTokenSealed).toBe('v1.aXY=.Y2lwaGVydGV4dA==')
+  })
+})

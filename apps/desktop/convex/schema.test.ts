@@ -4,14 +4,20 @@ import schema from './schema'
 
 // The stored shape is the contract the screens and the migration read, so the test
 // asserts the field names a document may carry instead of the values it holds.
-function fieldNames(table: 'shops' | 'paymentMethods') {
+function fieldNames(table: 'shops' | 'paymentMethods' | 'tiktokConnections') {
   const { fields } = schema.tables[table].validator as unknown as { fields: Record<string, unknown> }
   return Object.keys(fields).sort()
 }
 
 describe('Clerk-only application schema', () => {
-  it('declares the shop table, the three catalogue tables and no legacy Convex Auth table', () => {
-    expect(Object.keys(schema.tables)).toEqual(['shops', 'categories', 'paymentMethods', 'dialCodes'])
+  it('declares the shop table, its pending TikTok connection, the three catalogue tables and no legacy Convex Auth table', () => {
+    expect(Object.keys(schema.tables)).toEqual([
+      'shops',
+      'tiktokConnections',
+      'categories',
+      'paymentMethods',
+      'dialCodes',
+    ])
   })
 })
 
@@ -25,6 +31,11 @@ describe('stored shapes the configuration screen depends on', () => {
       'paymentData',
       'paymentMethodSlugs',
       'tiktokBotHandle',
+      'tiktokDisplayName',
+      'tiktokOpenId',
+      'tiktokRefreshTokenSealed',
+      'tiktokVerifiedAt',
+      'tiktokVerifiedBy',
       'updatedAt',
       'whatsapp',
       'whatsappBotNumber',
@@ -42,5 +53,35 @@ describe('stored shapes the configuration screen depends on', () => {
       'order',
       'slug',
     ])
+  })
+})
+
+describe('TikTok ownership verification (H2)', () => {
+  // Existing shops were written before this verification existed, so every new field has to be
+  // optional: a required one would reject every stored document on deploy, and there is no backfill.
+  it('stores the open_id anchor and the verification audit as optional fields', () => {
+    const { fields } = schema.tables.shops.validator as unknown as {
+      fields: Record<string, { isOptional?: string } | undefined>
+    }
+    const optional = (name: string) => fields[name]?.isOptional === 'optional'
+
+    expect(optional('tiktokDisplayName')).toBe(true)
+    expect(optional('tiktokOpenId')).toBe(true)
+    expect(optional('tiktokRefreshTokenSealed')).toBe(true)
+    expect(optional('tiktokVerifiedAt')).toBe(true)
+    expect(optional('tiktokVerifiedBy')).toBe(true)
+  })
+})
+
+describe('the attempt in flight (H2, QR flow)', () => {
+  // One row per shop, replaced by a new attempt and deleted when the attempt ends: the table is
+  // staging, so it holds the QR token, our ticket and the window, and nothing about the owner.
+  it('stores the pending QR keyed by shop and indexed that way', () => {
+    expect(fieldNames('tiktokConnections')).toEqual(['expiresAt', 'shopId', 'startedAt', 'ticket', 'token'])
+    const { indexes } = schema.tables.tiktokConnections as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_shop'])
+    expect(indexes[0].fields).toEqual(['shopId'])
   })
 })

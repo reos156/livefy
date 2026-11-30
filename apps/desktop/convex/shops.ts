@@ -164,6 +164,13 @@ const shopView = v.object({
   paymentData: paymentDataView,
   whatsapp: whatsappView,
   tiktokBotHandle: v.union(v.string(), v.null()),
+  // The name TikTok shows for the verified account; `null` while the channel is only declared,
+  // which is why the screen labels the account with the handle in that state.
+  tiktokDisplayName: v.union(v.string(), v.null()),
+  // When the channel was proven against the owner's TikTok account; `null` means it was declared
+  // but not verified yet. The `open_id` anchor and the identity that verified it stay server-side:
+  // the screen only needs to know whether it happened, and only the owner can do it.
+  tiktokVerifiedAt: v.union(v.number(), v.null()),
   whatsappBotNumber: v.union(v.string(), v.null()),
 })
 
@@ -177,6 +184,8 @@ function toView(shop: Doc<'shops'>) {
     paymentData: shop.paymentData,
     whatsapp: shop.whatsapp,
     tiktokBotHandle: shop.tiktokBotHandle ?? null,
+    tiktokDisplayName: shop.tiktokDisplayName ?? null,
+    tiktokVerifiedAt: shop.tiktokVerifiedAt ?? null,
     whatsappBotNumber: shop.whatsappBotNumber ?? null,
   }
 }
@@ -230,6 +239,23 @@ export const completeWizard = mutation({
       .first()
 
     const now = Date.now()
+    // A proof is about the account it proved, so replacing or clearing the channel drops the
+    // audit with it. Without this the screen paints "verificado" for a handle no verification
+    // ever read, carrying the previous account's name and date. Compared case-insensitively
+    // because TikTok owns the casing of a handle and the stored value came from TikTok. The
+    // sealed refresh token goes with them: it belongs to the account that was verified, and a
+    // later refresh must never reach a different account than the one the shop declares.
+    const channelReplaced = declared !== undefined &&
+      (declared ?? '').toLowerCase() !== (existing?.tiktokBotHandle ?? '').toLowerCase()
+    const clearedAudit = channelReplaced
+      ? {
+          tiktokOpenId: undefined,
+          tiktokDisplayName: undefined,
+          tiktokVerifiedAt: undefined,
+          tiktokVerifiedBy: undefined,
+          tiktokRefreshTokenSealed: undefined,
+        }
+      : {}
     // Ownership invariant: `ownerId` is server-derived and written only when the shop is
     // created, never on an edit. The platform-owned WhatsApp bot number is absent from these
     // arguments too, so no later completion can rewrite it. The channel is not: the owner
@@ -243,6 +269,7 @@ export const completeWizard = mutation({
       paymentData,
       whatsapp,
       ...(declared === undefined ? {} : { tiktokBotHandle: declared ?? undefined }),
+      ...clearedAudit,
       updatedAt: now,
     }
 
