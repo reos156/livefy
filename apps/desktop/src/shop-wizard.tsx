@@ -1,13 +1,26 @@
-import { useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import QRCode from 'qrcode'
 import { cn } from 'cn'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { VisualShell } from './components/visual-shell'
-import type { CatalogCategory, CatalogDialCode, CatalogPaymentMethod, ShopView, WizardInput } from './lib/shop-api'
+import {
+  tiktokConnectionMessage,
+  type CatalogCategory,
+  type CatalogDialCode,
+  type CatalogPaymentMethod,
+  type ChannelCheck,
+  type ChannelFailure,
+  type ChannelStart,
+  type ShopView,
+  type TiktokCode,
+  type WizardInput,
+} from './lib/shop-api'
 
 // Same bounds and rules the mutation enforces; here they only spare a round trip and
 // point at the step that blocks, never replace the server's verdict.
@@ -38,6 +51,88 @@ const CHANNEL_HINT = 'La cuenta que transmite el live de esta tienda.'
 // The empty state says why the field matters, because a shop without a channel cannot open
 // its live; the declared one only has to name the datum.
 const CHANNEL_EMPTY_HINT = 'La cuenta que transmite el live de esta tienda, no tu cuenta personal. Sin declararla, el panel del live no puede abrir nada.'
+// The reason a connected account that is not the declared one changes nothing.
+const CHANNEL_MISMATCH_REASON = 'Conectaste otra cuenta, así que no guardamos nada. Conectá la cuenta correcta o cambiá el canal declarado.'
+// TikTok can only answer the same QR for its own window (measured: 183 seconds, L34), so the
+// screen polls well inside it and keeps polling on the two transient answers.
+const POLL_INTERVAL_MS = 2500
+
+// One attempt at connecting the declared channel, as the block paints it. The stored
+// verification is a different fact and lives on the shop: this is only what the last attempt
+// produced.
+type ChannelAttempt =
+  | { kind: 'idle' }
+  // The QR is being requested from the backend, which is a round trip to TikTok.
+  | { kind: 'starting' }
+  // The QR is on screen and waiting for the owner's phone. `secondsLeft` comes from the
+  // backend's own `expiresAt`, never from a duration assumed here.
+  | { kind: 'waiting'; scanUrl: string; expiresAt: number; secondsLeft: number; scanned: boolean }
+  | { kind: 'failed'; code: TiktokCode; connected?: string; declared?: string; retryable: boolean }
+
+// The audit date in the app's Spanish, without a timezone the operator did not choose: the
+// stored value is a moment, the sentence names the day it happened.
+function verificationDate(ms: number): string {
+  return new Date(ms).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })
+}
+
+// The seconds left in the QR window, counted from the instant the backend measured.
+function secondsUntil(instant: number): number {
+  return Math.max(0, Math.ceil((instant - Date.now()) / 1000))
+}
+
+// Minutes and seconds, so a window of 183 seconds reads as one number that shrinks visibly.
+function remainingTime(seconds: number): string {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`
+}
+
+function failedAttempt(failure: ChannelFailure): ChannelAttempt {
+  return {
+    kind: 'failed',
+    code: failure.code,
+    retryable: failure.retryable,
+    ...(failure.connected === undefined ? {} : { connected: failure.connected }),
+    ...(failure.declared === undefined ? {} : { declared: failure.declared }),
+  }
+}
+
+// The badge says what is true right now, and never claims a verification that did not happen:
+// a proven account that TikTok stopped answering for is a thing to reconnect, not a verified one.
+function channelBadge(attempt: ChannelAttempt, verifiedAt: number | null): { label: string; variant: 'default' | 'outline' | 'destructive' } {
+  if (attempt.kind === 'starting') return { label: 'Autorizando', variant: 'outline' }
+  if (attempt.kind === 'waiting') {
+    return { label: attempt.scanned ? 'Confirmá en TikTok' : 'Esperando escaneo', variant: 'outline' }
+  }
+  if (attempt.kind === 'failed') {
+    if (attempt.code === 'tiktok-handle-mismatch') return { label: 'No coincide', variant: 'destructive' }
+    if (attempt.code === 'tiktok-qr-expired' || attempt.code === 'tiktok-qr-used') {
+      return { label: 'Venció el código', variant: 'outline' }
+    }
+    if (attempt.code === 'tiktok-access-revoked' || attempt.code === 'tiktok-token-invalid') {
+      return { label: 'Hay que reconectar', variant: 'destructive' }
+    }
+  }
+  if (verifiedAt !== null) return { label: 'Verificado', variant: 'default' }
+  return { label: 'Sin verificar', variant: 'outline' }
+}
+
+// What the connect action says in each state. A verified channel keeps the action: TikTok can
+// revoke what it granted, and the screen has to offer the way back without pretending it never
+// happened. Only the states that end a QR ask for a new one.
+function connectLabel(attempt: ChannelAttempt, verifiedAt: number | null): string {
+  if (attempt.kind === 'starting' || attempt.kind === 'waiting') return 'Esperando a TikTok'
+  if (attempt.kind === 'failed') {
+    if (
+      attempt.code === 'tiktok-qr-expired' ||
+      attempt.code === 'tiktok-qr-used' ||
+      attempt.code === 'tiktok-connection-missing'
+    ) return 'Generar otro'
+    if (attempt.retryable || attempt.code === 'tiktok-scope-missing' || attempt.code === 'tiktok-qr-failed') {
+      return 'Reintentar'
+    }
+    return 'Reconectar'
+  }
+  return verifiedAt !== null ? 'Reconectar' : 'Conectar con TikTok'
+}
 
 // The stored value is a handle, and the arroba is decoration: the panel strips one leading
 // `@` and the surrounding spaces before it names the channel, and the live surface refuses
@@ -45,6 +140,32 @@ const CHANNEL_EMPTY_HINT = 'La cuenta que transmite el live de esta tienda, no t
 // one shop cannot be stored in two shapes.
 function declaredHandle(value: string | null | undefined): string {
   return (value ?? '').trim().replace(/^@/, '')
+}
+
+/**
+ * The QR itself. `qrcode` draws it as SVG, so no canvas is involved and the same code serves
+ * the packaged shell and jsdom; the image travels as a data URL, which the CSP already allows
+ * for images. `null` means there is nothing to draw — yet, or any more.
+ */
+function useScanImage(scanUrl: string | null): string | null {
+  const [image, setImage] = useState<string | null>(null)
+  useEffect(() => {
+    // A new QR must never be drawn with the previous one's code: a stale ticket is a code that
+    // belongs to an attempt the backend no longer keeps.
+    setImage(null)
+    if (scanUrl === null) return
+    let live = true
+    void QRCode.toString(scanUrl, { type: 'svg', margin: 1 })
+      .then(svg => {
+        if (!live) return
+        setImage(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`)
+      })
+      // A QR this renderer cannot draw is a screen that cannot connect, so it is painted as no
+      // code at all instead of an empty rectangle: the copy around it already asks to retry.
+      .catch(() => { if (live) setImage(null) })
+    return () => { live = false }
+  }, [scanUrl])
+  return image
 }
 
 // One rule per catalogue datum kind, so a new method reuses the rule its `dataKind` names.
@@ -237,7 +358,7 @@ function StepProgress({ step }: { step: Step }) {
   </div>
 }
 
-export function ShopWizard({ initial, categories, paymentMethods, dialCodes, step: ownedStep, onStepChange, onCancel, pending = false, error, footer, onSubmit }: {
+export function ShopWizard({ initial, categories, paymentMethods, dialCodes, step: ownedStep, onStepChange, onCancel, pending = false, error, footer, onSubmit, startChannelConnection, checkChannelConnection }: {
   initial?: ShopView | null
   categories: CatalogCategory[]
   paymentMethods: CatalogPaymentMethod[]
@@ -251,6 +372,11 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   error?: string | null
   footer?: ReactNode
   onSubmit: (input: WizardInput) => void
+  // The host owns the session and the two backend actions, so this screen renders (and its
+  // tests run) without a live session or a backend. Their answers are already the closed
+  // outcome the block paints; neither throws past the host.
+  startChannelConnection?: () => Promise<ChannelStart>
+  checkChannelConnection?: () => Promise<ChannelCheck>
 }) {
   const [form, setForm] = useState<Form>(() => initialForm(initial))
   const [internalStep, setInternalStep] = useState<Step>(1)
@@ -264,6 +390,31 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   const focusChannel = useRef(false)
   const channel = declaredHandle(form.tiktokHandle)
   const channelOpen = editingChannel || channel.length === 0
+  // What the last attempt at connecting produced, and the verification the shop already carries.
+  // Two facts: an attempt can fail while the stored verification still stands.
+  const [channelAttempt, setChannelAttempt] = useState<ChannelAttempt>({ kind: 'idle' })
+  const [verifiedAt, setVerifiedAt] = useState<number | null>(() => initial?.tiktokVerifiedAt ?? null)
+  // The QR on screen, or nothing: the poll and the countdown both hang off it, so one attempt
+  // owns exactly one timer of each.
+  const waitingScan = channelAttempt.kind === 'waiting' ? channelAttempt.scanUrl : null
+  const scanImage = useScanImage(waitingScan)
+  const checkLatest = useRef(checkChannelConnection)
+  checkLatest.current = checkChannelConnection
+  // The name TikTok confirmed describes the account the shop stored; while the owner is replacing
+  // the handle it describes another account, so it stops being painted. The comparison ignores
+  // casing because the stored handle becomes TikTok's own casing, which is not the one typed.
+  const storedHandle = declaredHandle(initial?.tiktokBotHandle)
+  // The verification describes the account it proved, so it stops painting the moment the field
+  // names another one — before the save, which is where the backend enforces the same rule on
+  // write. Without this the block claimed «Verificado» over a handle no verification ever read.
+  const channelVerified = verifiedAt !== null && channel.toLowerCase() === storedHandle.toLowerCase()
+  const verifiedOn = channelVerified ? verifiedAt : null
+  const confirmedName = channelVerified ? (initial?.tiktokDisplayName ?? '').trim() : ''
+  // A name equal to the handle adds nothing: the block would print the same account twice.
+  const displayName = confirmedName.toLowerCase() === channel.toLowerCase() ? '' : confirmedName
+  const portraitLetter = ((confirmedName || channel).charAt(0) || '?').toUpperCase()
+  const badge = channelBadge(channelAttempt, verifiedOn)
+  const connect = connectLabel(channelAttempt, verifiedOn)
 
   // Every move reports itself, so an owning caller (the URL) can record it. The internal
   // state keeps the wizard working unchanged for callers that own nothing.
@@ -325,16 +476,134 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
     })
   }
 
+  // Leaving the field is finishing the edit (agreed with the human): a valid handle becomes the
+  // account the block shows, unverified, because no verification happened yet. An empty or invalid
+  // one keeps the field open with its message — collapsing would present as declared something the
+  // backend refuses, and a shop cannot be left showing an account it does not have.
+  function commitChannel() {
+    const typed = declaredHandle(form.tiktokHandle)
+    if (typed.length === 0) {
+      setErrors(previous => ({ ...previous, tiktokHandle: TIKTOK_HANDLE_REQUIRED }))
+      return
+    }
+    if (!TIKTOK_HANDLE.test(typed)) {
+      setErrors(previous => ({ ...previous, tiktokHandle: TIKTOK_HANDLE_MESSAGE }))
+      return
+    }
+    setErrors(previous => {
+      const next = { ...previous }
+      delete next.tiktokHandle
+      return next
+    })
+    setEditingChannel(false)
+  }
+
   function advance() {
     const found = validateStep(step, form, paymentMethods, dialCodes)
     applyStepErrors(found)
     if (Object.keys(found).length > 0) return
+    // Leaving the first step with a valid handle ends the declaration: the channel becomes the
+    // value the block shows, and the block is what offers the verification. Found by using the
+    // app: the owner declared the channel, advanced, saved, and the account block only appeared
+    // after reopening the configuration, because the field kept the state it mounted with.
+    if (step === 1 && channel.length > 0) setEditingChannel(false)
     if (step < 3) goTo((step + 1) as Step)
   }
 
   function back() {
     if (step > 1) goTo((step - 1) as Step)
   }
+
+  // Opening the QR is one backend action; while it waits, the poll above is the other. Nothing
+  // here touches the form, so a failed attempt leaves the declared handle exactly as the owner
+  // left it and never saves the shop.
+  async function connectChannel() {
+    if (!startChannelConnection || channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting') return
+    setChannelAttempt({ kind: 'starting' })
+    try {
+      const started = await startChannelConnection()
+      if (!started.ok) {
+        setChannelAttempt(failedAttempt(started))
+        return
+      }
+      setChannelAttempt({
+        kind: 'waiting',
+        scanUrl: started.scanUrl,
+        expiresAt: started.expiresAt,
+        secondsLeft: secondsUntil(started.expiresAt),
+        scanned: false,
+      })
+    } catch {
+      // A host that rejects instead of answering is an outage, never a verification.
+      setChannelAttempt({ kind: 'failed', code: 'tiktok-unavailable', retryable: true })
+    }
+  }
+
+  // The window is TikTok's own. Past it the same QR can only be answered `expired`, so the
+  // screen says so and offers a new one instead of counting below zero.
+  useEffect(() => {
+    if (waitingScan === null) return
+    const timer = setInterval(() => {
+      setChannelAttempt(current => {
+        if (current.kind !== 'waiting') return current
+        const secondsLeft = secondsUntil(current.expiresAt)
+        if (secondsLeft === 0) {
+          return { kind: 'failed', code: 'tiktok-qr-expired', retryable: false }
+        }
+        return { ...current, secondsLeft }
+      })
+    }, 1000)
+    return () => { clearInterval(timer) }
+  }, [waitingScan])
+
+  // The poll lives exactly as long as the QR it polls: a new QR replaces the timer, and every
+  // terminal answer, every restart and the unmount clear it. The two retryable codes keep the
+  // same QR alive, because TikTok is measured to answer `server_error` moments after creating
+  // one while the owner may already be scanning it.
+  useEffect(() => {
+    if (waitingScan === null) return
+    let live = true
+    // One poll in flight at a time. Overlapping polls made a slower answer able to overwrite the
+    // one that had already verified — TikTok answers `utilised` once the code is consumed, so the
+    // second answer could repaint the block as expired right after a real verification.
+    let running = false
+    const timer = setInterval(() => {
+      const check = checkLatest.current
+      if (!check || running) return
+      running = true
+      void (async () => {
+        let answer: ChannelCheck
+        try {
+          answer = await check()
+        } catch {
+          // A host that rejects instead of answering is an outage, and an outage is one of the
+          // answers that keep the scan in progress.
+          answer = { ok: false, code: 'tiktok-unavailable', retryable: true }
+        }
+        if (!live) return
+        if (answer.ok) {
+          if (answer.outcome.state === 'verified') {
+            setVerifiedAt(answer.outcome.verifiedAt)
+            setChannelAttempt({ kind: 'idle' })
+            return
+          }
+          const scanned = answer.outcome.state === 'scanned'
+          setChannelAttempt(current => (
+            current.kind === 'waiting' && current.scanUrl === waitingScan ? { ...current, scanned } : current
+          ))
+          return
+        }
+        if (answer.retryable) return
+        setChannelAttempt(failedAttempt(answer))
+      })().finally(() => {
+        running = false
+      })
+    }, POLL_INTERVAL_MS)
+    return () => {
+      live = false
+      clearInterval(timer)
+    }
+  }, [waitingScan])
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -401,27 +670,121 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
             aria-invalid={errors.tiktokHandle ? true : undefined}
             aria-describedby={errors.tiktokHandle ? 'shop-channel-hint shop-channel-error' : 'shop-channel-hint'}
             onChange={event => update('tiktokHandle', event.target.value)}
+            onBlur={commitChannel}
           />
           <FieldDescription id="shop-channel-hint">{channel ? CHANNEL_HINT : CHANNEL_EMPTY_HINT}</FieldDescription>
           {errors.tiktokHandle && <FieldError id="shop-channel-error">{errors.tiktokHandle}</FieldError>}
         </Field> : <Field aria-labelledby="shop-channel-label">
           <FieldTitle id="shop-channel-label">{CHANNEL_LABEL}</FieldTitle>
-          {/* The value line is a row: the handle reads as data and the actions sit at the
-              end. That row is where the TikTok verification of T3 lands, before «Cambiar»;
-              it is reserved and stays empty until that action exists. */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p data-slot="shop-channel-value" className="min-w-0 font-medium break-words">{`@${channel}`}</p>
-            <div data-slot="shop-channel-actions" className="flex flex-none items-center gap-2">
+          {/* The channel reads as the account it is (artboard 03): the portrait, the handle, the
+              name TikTok reports and the state of its verification, with connecting as the
+              primary action and «Cambiar» as the secondary one. */}
+          <div
+            data-slot="shop-channel-account"
+            data-state={badge.label.toLowerCase().replaceAll(' ', '-')}
+            className="flex flex-wrap items-center gap-3 rounded-lg border bg-popover p-3"
+          >
+            {/* First letter of the name, never an image: there is no portrait to load and a
+                broken one would read as a missing account. */}
+            <span
+              data-slot="shop-channel-portrait"
+              aria-hidden="true"
+              className="grid size-10 flex-none place-items-center rounded-full bg-foreground text-base font-semibold text-background"
+            >{portraitLetter}</span>
+            <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
+              <p data-slot="shop-channel-value" className="min-w-0 font-medium break-words">{`@${channel}`}</p>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                {displayName && <>
+                  <span data-slot="shop-channel-display-name">{displayName}</span>
+                  <span aria-hidden="true">·</span>
+                </>}
+                <Badge data-slot="shop-channel-state" variant={badge.variant}>{badge.label}</Badge>
+              </div>
+              {verifiedOn !== null && <p data-slot="shop-channel-audit" className="text-xs text-muted-foreground">
+                {`Verificado el ${verificationDate(verifiedOn)} · verificó el dueño de la tienda`}
+              </p>}
+            </div>
+            <div data-slot="shop-channel-actions" className="flex flex-none flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant={verifiedOn === null || channelAttempt.kind === 'failed' ? 'default' : 'outline'}
+                size="sm"
+                disabled={channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting'}
+                data-icon={channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting' ? 'inline-start' : undefined}
+                onClick={() => { void connectChannel() }}
+              >
+                {(channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting') && <Spinner data-icon="inline-start" />}
+                {connect}
+              </Button>
               <Button
                 type="button"
                 variant="ghost"
+                size="sm"
                 onClick={() => {
                   focusChannel.current = true
                   setEditingChannel(true)
+                  setChannelAttempt({ kind: 'idle' })
                 }}
               >Cambiar</Button>
             </div>
+            {/* The QR opens inside the account block, not in another surface: the owner scans it
+                with the TikTok app and the window is the backend's own (measured at 183 s). */}
+            {channelAttempt.kind === 'waiting' && <div
+              data-slot="shop-channel-connect"
+              className="flex w-full flex-wrap items-start gap-3 border-t pt-3"
+            >
+              {scanImage && <img
+                data-slot="shop-channel-qr"
+                src={scanImage}
+                alt="Código QR para conectar la cuenta de TikTok de la tienda"
+                width={128}
+                height={128}
+                className="size-32 flex-none rounded-md bg-background p-1"
+              />}
+              <div className="flex min-w-0 flex-1 basis-48 flex-col gap-0.5">
+                <p className="font-medium">
+                  {channelAttempt.scanned
+                    ? 'Escaneaste el código: confirmá en TikTok'
+                    : 'Escaneá este código con la app de TikTok'}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Desde tu perfil de TikTok, escaneá el código y confirmá la autorización.
+                </p>
+                <p data-slot="shop-channel-countdown" className="text-xs text-muted-foreground">
+                  {`Te quedan ${remainingTime(channelAttempt.secondsLeft)} para escanearlo.`}
+                </p>
+              </div>
+            </div>}
           </div>
+          {/* Declaring by hand stays an explicit, secondary path: it opens the field T2 already
+              had, and the shop can advance with an unverified channel. */}
+          <p data-slot="shop-channel-fallback" className="text-xs text-muted-foreground">
+            {'¿La cuenta no es esta? '}
+            <Button
+              type="button"
+              variant="link"
+              size="xs"
+              onClick={() => {
+                focusChannel.current = true
+                setEditingChannel(true)
+                setChannelAttempt({ kind: 'idle' })
+              }}
+            >Escribí el handle y verificalo después</Button>
+          </p>
+          {channelAttempt.kind === 'failed' && (channelAttempt.code === 'tiktok-handle-mismatch'
+            // Both handles, because the conflict is the whole answer: what the shop declares and
+            // what the owner just scanned. Nothing was stored, so the declared one is still the
+            // handle above.
+            ? <Alert variant="destructive">
+              <AlertTitle>{`La tienda declara @${channelAttempt.declared ?? channel}`}</AlertTitle>
+              <AlertDescription>{channelAttempt.connected
+                ? `Conectaste @${channelAttempt.connected}, que no es la cuenta de la tienda. ${CHANNEL_MISMATCH_REASON}`
+                : tiktokConnectionMessage(channelAttempt.code)}</AlertDescription>
+            </Alert>
+            : <Alert variant={channelAttempt.code === 'tiktok-scope-missing' ? 'destructive' : 'default'}>
+              {channelAttempt.code === 'tiktok-scope-missing' && <AlertTitle>TikTok no dio el permiso de perfil</AlertTitle>}
+              <AlertDescription>{tiktokConnectionMessage(channelAttempt.code)}</AlertDescription>
+            </Alert>)}
           <FieldDescription>{CHANNEL_HINT}</FieldDescription>
         </Field>}
         <FieldSet>

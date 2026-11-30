@@ -53,7 +53,17 @@ vi.mock('../../platform/auth', () => ({
 vi.mock('convex/react', () => ({ ConvexReactClient: class {}, useConvexAuth: useLiveAuth,
   // The private entry reads the operator's shop; no shop keeps it on the wizard, which
   // is where this suite looks for the session control.
-  useQuery: () => null, useMutation: () => async () => null }))
+  useQuery: () => null, useMutation: () => async () => null,
+  // The two actions the store form mounts for TikTok's QR connection. This suite has no shop,
+  // so no channel block exists and neither is ever called; each still answers its own contract
+  // so a screen that did call them would not read a QR as a poll.
+  useAction: (ref: object) => {
+    const [symbol] = Object.getOwnPropertySymbols(ref)
+    const name = (ref as Record<symbol, string>)[symbol]
+    return name === 'tiktok:checkConnection'
+      ? async () => ({ state: 'pending' })
+      : async () => ({ scanUrl: 'https://www.tiktok.com/login/qr', expiresAt: 0 })
+  } }))
 vi.mock('convex/react-clerk', () => ({ ConvexProviderWithClerk: ({ children }: { children: React.ReactNode }) => children }))
 import { AuthBoundary } from './auth'
 import { LogoutButton, SessionContent, SessionInfrastructure } from '../../lib/session'
