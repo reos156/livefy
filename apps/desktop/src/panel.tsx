@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useQuery } from 'convex/react'
+import { useAction, useQuery } from 'convex/react'
 import { cn } from 'cn'
 import {
   ChevronsLeftIcon,
@@ -21,7 +21,7 @@ import { Separator } from '@/components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { LogoutButton, useLogout } from './lib/session'
-import { dashboardFunctions, shopFunctions, type LiveConnection } from './lib/shop-api'
+import { configFunctions, dashboardFunctions, liveFunctions, shopFunctions, type LiveConnection } from './lib/shop-api'
 import { WaitingScreen } from './components/waiting-screen'
 import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
 
@@ -518,6 +518,11 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   // same shop record the entry screen already subscribes to, so the channel comes from one
   // source and no operator input can name a different one.
   const shop = useQuery(shopFunctions.current)
+  // Read from the server: the renderer cannot turn the workshop key on by itself.
+  const gate = useQuery(configFunctions.liveGate)
+  // T9: whether the shop's account is broadcasting is a server question — the TikTools key is a
+  // deployment secret — so the control is handed the action and only ever receives its state.
+  const checkStatus = useAction(liveFunctions.checkStatus)
   // Session-only chrome state: the rail, the theme and the column widths are remembered
   // while the panel is mounted, which is all the operator asked for.
   const [collapsed, setCollapsed] = useState(false)
@@ -525,7 +530,7 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const narrow = useNarrowWorkspace()
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
-  const live = useLiveControl(shop?.tiktokBotHandle ?? null)
+  const live = useLiveControl(shop?.tiktokBotHandle ?? null, shop?.tiktokVerifiedAt ?? null, gate?.allowUnverifiedChannel === true, checkStatus)
   // The guest is positioned from the rectangle the live column reports, and `ResizeObserver`
   // only sees size changes: collapsing or expanding the sidebar moves the column by the
   // sidebar's width without changing the column's own width, so the toggle has to re-report

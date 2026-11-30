@@ -1,12 +1,25 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import type { DashboardStats } from './lib/shop-api'
+import type { DashboardStats, LiveStatusView } from './lib/shop-api'
 
 const state = vi.hoisted(() => ({
   stats: undefined as DashboardStats | undefined,
   // What the stored shop records as its TikTok channel; `null` is a shop that has none.
   shopHandle: 'mundokawaii' as string | null,
+  // When the channel was verified, or `null` for a shop that declared it but never proved it.
+  // Default verified, because the panel only opens a live for a proven channel.
+  shopVerifiedAt: 1_700_000_000_000 as number | null,
+  // The deployment key that lifts the verification gate for capture tests. Off unless a case says
+  // otherwise, because production must stay strict by default.
+  allowUnverified: false,
+  // T9: what `lives:checkStatus` answers on the next open. `null` stands for a check that throws,
+  // which is what an unreachable deployment looks like from the renderer.
+  check: { state: 'live' } as LiveStatusView | null,
+  // How many times the check ran, so a test can prove the panel asked before mounting.
+  checks: 0,
+  // Holds the answer open so the opening treatment can be read while the check is in flight.
+  gate: null as Promise<void> | null,
 }))
 vi.mock('convex/react', () => {
   // The renderer subscribes with real function references; the name inside one is the only
@@ -17,9 +30,21 @@ vi.mock('convex/react', () => {
     return (ref as Record<symbol, string>)[symbol]
   }
   return {
-    useQuery: (ref: object) => referenced(ref) === 'shops:current'
-      ? { tiktokBotHandle: state.shopHandle }
-      : state.stats,
+    useQuery: (ref: object) => {
+      const name = referenced(ref)
+      if (name === 'shops:current') return { tiktokBotHandle: state.shopHandle, tiktokVerifiedAt: state.shopVerifiedAt }
+      if (name === 'config:liveGate') return { allowUnverifiedChannel: state.allowUnverified }
+      return state.stats
+    },
+    // T9: the panel asks the server whether the account is broadcasting before it mounts the
+    // viewer, so every open in this file goes through this one answer.
+    useAction: (ref: object) => async () => {
+      if (referenced(ref) !== 'lives:checkStatus') return undefined
+      state.checks += 1
+      if (state.gate) await state.gate
+      if (state.check === null) throw new Error('the check could not answer')
+      return state.check
+    },
   }
 })
 
@@ -37,7 +62,15 @@ const stats: DashboardStats = {
 
 afterEach(() => {
   cleanup()
-  Object.assign(state, { stats: undefined, shopHandle: 'mundokawaii' })
+  Object.assign(state, {
+    stats: undefined,
+    shopHandle: 'mundokawaii',
+    shopVerifiedAt: 1_700_000_000_000,
+    allowUnverified: false,
+    check: { state: 'live' } as LiveStatusView | null,
+    checks: 0,
+    gate: null,
+  })
   document.documentElement.classList.remove('dark')
   delete window.livefyLive
   vi.unstubAllGlobals()
@@ -288,6 +321,55 @@ describe('panel — the channel belongs to the shop', () => {
     expect(within(screen.getByRole('banner')).queryAllByRole('textbox')).toHaveLength(0)
   })
 
+  // H2 (issue #49): declaring the channel is not proving it. Until the owner authorises that
+  // account with TikTok, the panel refuses to open a live it cannot vouch for, and stops naming
+  // the account as if it were the shop's.
+  it('refuses to open the live while the shop channel is not verified', () => {
+    state.shopVerifiedAt = null
+    renderWithSurface({ handle: 'mundokawaii' })
+
+    const button = openLiveButton()
+    expect(button.disabled).toBe(true)
+    expect(describedText(button)).toContain('no está verificado')
+    // The handle is not painted: naming an account the panel refuses to open would present it
+    // as the shop's channel.
+    expect(within(screen.getByRole('banner')).queryByText('mundokawaii')).toBeNull()
+    expect(within(screen.getByRole('banner')).queryByText('@')).toBeNull()
+  })
+
+  it('opens an unverified channel when the deployment key is on, and says it is a test', () => {
+    state.shopVerifiedAt = null
+    state.allowUnverified = true
+    renderWithSurface({ handle: 'mundokawaii' })
+
+    // A capture test needs lives of shops that cannot authorise an account yet.
+    expect(openLiveButton().disabled).toBe(false)
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
+    // And the panel never lets that read as a proven account.
+    expect(screen.getByText('Modo de pruebas: canal sin verificar')).toBeTruthy()
+  })
+
+  it('keeps the key silent for a verified shop', () => {
+    state.allowUnverified = true
+    renderWithSurface({ handle: 'mundokawaii' })
+
+    expect(openLiveButton().disabled).toBe(false)
+    expect(screen.queryByText('Modo de pruebas: canal sin verificar')).toBeNull()
+  })
+
+  it('opens the live again once the channel is verified', () => {
+    state.shopVerifiedAt = null
+    renderWithSurface({ handle: 'mundokawaii' })
+    expect(openLiveButton().disabled).toBe(true)
+
+    state.shopVerifiedAt = 1_700_000_000_000
+    cleanup()
+    renderWithSurface({ handle: 'mundokawaii' })
+
+    expect(openLiveButton().disabled).toBe(false)
+    expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
+  })
+
   it('leaves the live unopenable and states why when the shop has no channel', () => {
     renderWithSurface({ handle: null })
 
@@ -349,6 +431,116 @@ describe('panel — the channel the shop declares', () => {
 
     expect(within(screen.getByRole('banner')).getByText('mundokawaii')).toBeTruthy()
     expect(openLiveButton().disabled).toBe(false)
+  })
+})
+
+// T9 (issue #49): the viewer used to mount TikTok's page whatever the account was doing, so an
+// operator who was not broadcasting landed on «El LIVE finalizó» plus other shops' suggested
+// lives. The panel now asks the server first, and only a confident `offline` keeps it closed:
+// the check improves the screen, it never takes the live away because of its own trouble.
+describe('panel — the viewer only opens for a channel that is broadcasting', () => {
+  // The reason rides the row the power control already points at. One control opens and closes,
+  // so it is found by either label.
+  function liveAction(): HTMLButtonElement {
+    return screen.getByRole('button', { name: /^(Abrir|Cerrar) el live$/ }) as HTMLButtonElement
+  }
+
+  function reason(): string | null {
+    const id = liveAction().getAttribute('aria-describedby')
+    return id ? document.getElementById(id)?.textContent ?? '' : null
+  }
+
+  async function open() {
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+  }
+
+  it('refuses to mount when the account is not broadcasting, and states it as a fact', async () => {
+    state.check = { state: 'offline' }
+    const bridge = renderWithSurface()
+
+    await open()
+
+    expect(state.checks).toBe(1)
+    expect(bridge.api.mount).not.toHaveBeenCalled()
+    expect(reason()).toContain('no está transmitiendo')
+    // Nothing to fix and nothing lost: the control stays ready for when the account is on air.
+    expect(openLiveButton().disabled).toBe(false)
+    expect(screen.queryByText('Cargando TikTok…')).toBeNull()
+  })
+
+  it('mounts the viewer for a channel that is broadcasting', async () => {
+    state.check = { state: 'live' }
+    const bridge = renderWithSurface()
+
+    await open()
+
+    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    // Nothing to explain: the check agreed with what the shop declares.
+    expect(reason()).toBeNull()
+  })
+
+  // A check that could not answer must never leave the operator without the viewer, so the
+  // unknown states open exactly as they always did and say only that we could not check.
+  for (const check of [
+    { state: 'unknown', reason: 'failed' },
+    { state: 'unknown', reason: 'unauthorized' },
+    { state: 'unknown', reason: 'not-configured' },
+  ] as const) {
+    it(`mounts the viewer when the check answers ${check.reason}, and says we could not check`, async () => {
+      state.check = check
+      const bridge = renderWithSurface()
+
+      await open()
+
+      expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+      const said = reason() ?? ''
+      expect(said).toContain('No pudimos comprobar')
+      // It is about the check, not about the shop, and it never reads as "not broadcasting".
+      expect(said).not.toContain('no está transmitiendo')
+    })
+  }
+
+  it('mounts the viewer when the check itself throws', async () => {
+    state.check = null
+    const bridge = renderWithSurface()
+
+    await open()
+
+    expect(state.checks).toBe(1)
+    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    expect(reason()).toContain('No pudimos comprobar')
+  })
+
+  // While the check runs the control keeps the treatment opening always had: the same name, and
+  // inert until the surface exists.
+  it('keeps the opening treatment while the check runs', async () => {
+    let release = () => {}
+    state.gate = new Promise<void>(resolve => { release = resolve })
+    const bridge = renderWithSurface()
+
+    fireEvent.click(openLiveButton())
+
+    expect(openLiveButton().getAttribute('aria-label')).toBe('Abrir el live')
+    expect(openLiveButton().disabled).toBe(true)
+    expect(bridge.api.mount).not.toHaveBeenCalled()
+
+    release()
+    await act(async () => {})
+
+    expect(bridge.api.mount).toHaveBeenCalledOnce()
+    expect(screen.getByRole('button', { name: 'Cerrar el live' })).toBeTruthy()
+  })
+
+  // A shop with no channel never reaches the check: the refusal is decided on the panel.
+  it('does not ask the server about a shop with no channel', async () => {
+    const bridge = renderWithSurface({ handle: null })
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    expect(state.checks).toBe(0)
+    expect(bridge.api.mount).not.toHaveBeenCalled()
   })
 })
 
