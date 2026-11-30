@@ -40,10 +40,10 @@ S9 — Non-objectives, verbatim from the issue.
 
 ## Tasks
 
-- T1 — `convex/liveFeed.ts`: one query, identity-scoped, returning the newest transmission of the shop with its state and its most recent comments in the order the rail renders. `S1, S4, S5, S6` — worker — commit: pending
-- T2 — `convex/lives.ts`: a public mutation that retries the reading of the transmission that failed, reusing the room already known. The rail's failure state needs an action that exists. `S4` — worker — commit: pending
-- T3 — `src/live.tsx`: the rail renders the feed and the four states, with the artboard as the visual spec and the design system tokens. `S2, S3, S4, S7` — inline — commit: pending
-- T4 — Tests: the query scoped and ordered, the retry mutation, and the four rail states. `S8` — worker — commit: pending
+- T1 — `convex/liveFeed.ts`: one query, identity-scoped, returning the newest transmission of the shop with its state and its most recent comments in the order the rail renders. `S1, S4, S5, S6` — worker — commit: 180c957
+- T2 — `convex/lives.ts`: a public mutation that retries the reading of the transmission that failed, reusing the room already known. The rail's failure state needs an action that exists. `S4` — worker — commit: 180c957
+- T3 — `src/live.tsx`: the rail renders the feed and the four states, with the artboard as the visual spec and the design system tokens. `S2, S3, S4, S7` — inline — commit: d058ac6
+- T4 — Tests: the query scoped and ordered, the retry mutation, and the four rail states. `S8` — worker + inline — commit: 180c957, d058ac6
 - T5 — Checks, Windows mirror sync, and the human's acceptance. `S8` — pending — commit: pending
 
 ## Log
@@ -51,3 +51,7 @@ S9 — Non-objectives, verbatim from the issue.
 - L1 — User request, verbatim: «Implement the design artboard design/riel-comentarios/01-estados-en-el-riel.html».
 - L2 — Branch decision: `feat/live-comment-ingest` is unpublished and carries the tables and the reading this scope consumes, so #58 cannot branch from `main` yet. Rather than stack a second branch, the work continues here and the delivery is split into two pull requests, #45 first. Recorded because the repo's rule is one branch per scope.
 - L3 — The artboard carries a «Reintentar» button in the failure state. Shipping a button that does nothing is worse than shipping none, so T2 makes it real for the transmission that already has a room; starting a reading for a shop that never had one stays out of scope and is named as such.
+- L4 — T1/T2 committed as `180c957`: the query takes no arguments at all, which is how S6 is satisfied by construction rather than by a rule someone has to remember. Tests: 8 for the query (including two shops isolated), 5 for the mutation, the 12 existing `checkStatus` cases untouched.
+- L5 — T3 committed as `d058ac6`. Two decisions worth the record: `reconnecting` is not a failure state, because the producer reschedules itself between windows and reading it as a failure would flash «no pudimos leer» every four minutes; and a fifth copy exists for a reading somebody stopped on purpose, since «no pudimos leer» would be a lie there.
+- L6 — The worker flagged `hasMore` as computed before the inbound filter; fixed in review so the flag describes the page the rail will actually show. Latent only today, because no outbound comment can exist yet.
+- L7 — Checks: 908 tests green, `tsc` clean at the root and under `convex/tsconfig.json`. Windows mirror synced so the screen can be exercised; the change touches `package.json`'s typecheck script but adds no dependency, so that side needs no install.
