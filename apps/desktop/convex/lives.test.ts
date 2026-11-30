@@ -1,0 +1,214 @@
+// @vitest-environment node
+/// <reference types="vite/client" />
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { convexTest } from 'convex-test'
+import { makeFunctionReference } from 'convex/server'
+import schema from './schema'
+
+const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
+
+// T9 (issue #49): the panel asks whether the shop's account is broadcasting before it mounts the
+// viewer. The action takes no arguments — the caller, the shop and the channel all come from the
+// authenticated identity and the stored shop (S1, S7) — so the reference is declared here, because
+// `_generated/api.d.ts` only gains `lives` on a codegen/deploy run and this change must not deploy.
+type StatusView =
+  | { state: 'live' }
+  | { state: 'offline' }
+  | { state: 'unknown'; reason: 'not-configured' | 'unauthorized' | 'failed' }
+
+const checkStatus = makeFunctionReference<'action', Record<string, never>, StatusView>('lives:checkStatus')
+
+const ISSUER = 'https://fixture.clerk.accounts.dev'
+const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
+const first = operator('user_first')
+const second = operator('user_second')
+
+const KEY = 'tiktools-key'
+// The deployment's key. It is set per test and restored afterwards, so a case that removes it
+// cannot leak a configured deployment into the next one.
+let savedKey: string | undefined
+beforeEach(() => {
+  savedKey = process.env.TIKTOOLS_API_KEY
+  process.env.TIKTOOLS_API_KEY = KEY
+})
+afterEach(() => {
+  if (savedKey === undefined) delete process.env.TIKTOOLS_API_KEY
+  else process.env.TIKTOOLS_API_KEY = savedKey
+  vi.unstubAllGlobals()
+})
+
+// The network seam: the action reaches TikTools through `globalThis.fetch`, so a stubbed fetch
+// answers every case below without leaving the process.
+type Reply = { status?: number; body?: unknown } | { down: true }
+type Call = { url: string; method: string | undefined; headers: Record<string, string>; body: string }
+
+function serve(reply: Reply): Call[] {
+  const calls: Call[] = []
+  vi.stubGlobal('fetch', async (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }) => {
+    calls.push({ url, method: init?.method, headers: init?.headers ?? {}, body: init?.body ?? '' })
+    if ('down' in reply) throw new Error('transport down')
+    const status = reply.status ?? 200
+    return { ok: status >= 200 && status < 300, status, json: async () => reply.body ?? {} }
+  })
+  return calls
+}
+
+// The vendor's documented answer shape (https://tik.tools/docs, read 2026-11-29).
+const answer = (aliveStatus: string, uniqueId = 'balespi.import1') => ({
+  status_code: 0,
+  data: [{ unique_id: uniqueId, alive_status: aliveStatus }],
+})
+
+const shopRow = (ownerId: string, handle?: string) => ({
+  ownerId,
+  name: 'Tienda Uno',
+  description: 'Ropa urbana',
+  categorySlugs: ['ropa-y-accesorios'],
+  paymentMethodSlugs: ['nequi'],
+  paymentData: [{ slug: 'nequi', value: '3001234567' }],
+  whatsapp: { dialCode: '+57', number: '3001234567' },
+  ...(handle === undefined ? {} : { tiktokBotHandle: handle }),
+  wizardCompletedAt: 1,
+  updatedAt: 1,
+})
+
+async function seeded(row: ReturnType<typeof shopRow>) {
+  const t = convexTest(schema, modules)
+  const shopId = await t.run(async ctx => ctx.db.insert('shops', row))
+  return { t, shopId }
+}
+
+type Test = ReturnType<typeof convexTest>
+
+// The code the screen paints: a refusal is a rejection with a payload, never a silent answer.
+async function rejection(run: () => Promise<unknown>) {
+  try {
+    await run()
+  } catch (error) {
+    return (error as { data?: unknown }).data
+  }
+  throw new Error('the backend accepted a call it had to refuse')
+}
+
+describe('lives.checkStatus — the caller is derived from the token', () => {
+  it('rejects an anonymous caller without asking the vendor', async () => {
+    const t = convexTest(schema, modules)
+    const calls = serve({ body: answer('live') })
+
+    await expect(t.action(checkStatus, {})).rejects.toThrow('Unauthorized')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers shop-not-found for a caller whose own shop does not exist', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: answer('live') })
+
+    expect(await rejection(() => t.withIdentity(first).action(checkStatus, {}))).toEqual({ code: 'shop-not-found' })
+    // The refusal is decided before any network call: nothing was asked of TikTools.
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers shop-channel-missing for a shop that declares no channel, without asking', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier))
+    const calls = serve({ body: answer('live') })
+
+    expect(await rejection(() => t.withIdentity(first).action(checkStatus, {}))).toEqual({
+      code: 'shop-channel-missing',
+    })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('lives.checkStatus — the answer the panel opens the viewer with', () => {
+  it('passes a confident live through', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    serve({ body: answer('live') })
+
+    expect(await t.withIdentity(first).action(checkStatus, {})).toEqual({ state: 'live' })
+  })
+
+  it('passes a confident offline through', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    serve({ body: answer('offline') })
+
+    expect(await t.withIdentity(first).action(checkStatus, {})).toEqual({ state: 'offline' })
+  })
+
+  it('answers unknown/failed for a row the vendor could not check', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    serve({ body: answer('unknown') })
+
+    expect(await t.withIdentity(first).action(checkStatus, {})).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  it('answers unknown/unauthorized when the key is rejected', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    serve({ body: { status_code: -1, error: 'Invalid API key' } })
+
+    expect(await t.withIdentity(first).action(checkStatus, {})).toEqual({ state: 'unknown', reason: 'unauthorized' })
+  })
+
+  it('answers not-configured when the deployment has no key, without a request', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    delete process.env.TIKTOOLS_API_KEY
+    const calls = serve({ body: answer('live') })
+
+    expect(await t.withIdentity(first).action(checkStatus, {})).toEqual({ state: 'unknown', reason: 'not-configured' })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('lives.checkStatus — the channel asked about is the shop’s', () => {
+  it('asks about the handle the shop stores, with the deployment key in the header', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: answer('live') })
+
+    await t.withIdentity(first).action(checkStatus, {})
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe('https://api.tik.tools/webcast/bulk_live_check')
+    expect(calls[0].method).toBe('POST')
+    expect(calls[0].headers['x-api-key']).toBe(KEY)
+    expect(JSON.parse(calls[0].body)).toEqual({ unique_ids: ['balespi.import1'] })
+  })
+
+  // S1/S7: no argument names a handle, so a client has nothing to send and the channel can never
+  // be derived from the operator's session or pointed at another shop.
+  it('accepts no handle from the caller', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: answer('live') })
+
+    // The validator has no such argument: the extra field is rejected before the handler runs.
+    const withHandle = { handle: 'otra.cuenta' } as unknown as Record<string, never>
+    await expect(t.withIdentity(first).action(checkStatus, withHandle)).rejects.toThrow()
+    expect(calls).toHaveLength(0)
+  })
+
+  it('gives every owner its own channel', async () => {
+    const t: Test = convexTest(schema, modules)
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(second.tokenIdentifier, 'otra.cuenta')))
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init?.body ?? '{}'))
+      return { ok: true, status: 200, json: async () => answer('live') }
+    })
+
+    await t.withIdentity(first).action(checkStatus, {})
+    await t.withIdentity(second).action(checkStatus, {})
+
+    expect(bodies).toEqual([{ unique_ids: ['balespi.import1'] }, { unique_ids: ['otra.cuenta'] }])
+  })
+
+  // The key is a deployment secret: the action's answer is the closed state and nothing else, so
+  // it never crosses to the renderer.
+  it('returns the state alone, never the key or the vendor’s raw answer', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    serve({ body: answer('live') })
+
+    const result = await t.withIdentity(first).action(checkStatus, {})
+
+    expect(Object.keys(result)).toEqual(['state'])
+    expect(JSON.stringify(result)).not.toContain(KEY)
+  })
+})

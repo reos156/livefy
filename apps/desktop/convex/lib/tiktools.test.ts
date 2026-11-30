@@ -1,0 +1,191 @@
+// @vitest-environment node
+import { describe, expect, it } from 'vitest'
+import { TIKTOOLS_API, checkLive } from './tiktools'
+import type { TikToolsTransport } from './tiktools'
+
+// Every answer this module gives is decided through the transport it is handed, so no case here
+// reaches the network and each state below is deterministic.
+const KEY = 'tiktools-key'
+const HANDLE = 'mundokawaii.col'
+
+type Reply = { status?: number; body?: unknown; rejects?: boolean; jsonThrows?: boolean }
+type Request = { url: string; init: { method: string; headers: Record<string, string>; body: string } }
+
+function stub(...replies: Reply[]) {
+  const requests: Request[] = []
+  const transport: TikToolsTransport = async (url, init) => {
+    requests.push({ url, init })
+    const reply = replies[requests.length - 1]
+    if (reply === undefined) throw new Error(`unexpected request ${requests.length}: ${url}`)
+    if (reply.rejects === true) throw new Error('transport down')
+    const status = reply.status ?? 200
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => {
+        if (reply.jsonThrows === true) throw new Error('not json')
+        return reply.body ?? {}
+      },
+    }
+  }
+  return { transport, requests }
+}
+
+// The vendor's documented answer shape (https://tik.tools/docs, read 2026-11-29): one row per
+// requested creator, `alive_status` being the field to trust.
+const answer = (...rows: unknown[]) => ({ status_code: 0, data: rows })
+const row = (aliveStatus: unknown, extra: Record<string, unknown> = {}) => ({
+  unique_id: HANDLE,
+  alive_status: aliveStatus,
+  ...extra,
+})
+
+function ask(transport: TikToolsTransport, overrides: { key?: string | undefined; handle?: string } = {}) {
+  return checkLive({ key: KEY, handle: HANDLE, fetchImpl: transport, ...overrides })
+}
+
+describe('tiktools.checkLive — the exact request the vendor documents', () => {
+  it('posts the shop handle as a unique_id, with the key in the header and not in the body', async () => {
+    const { transport, requests } = stub({ body: answer(row('live')) })
+
+    await ask(transport)
+
+    expect(TIKTOOLS_API).toBe('https://api.tik.tools/webcast/bulk_live_check')
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://api.tik.tools/webcast/bulk_live_check')
+    expect(requests[0].init.method).toBe('POST')
+    expect(requests[0].init.headers['x-api-key']).toBe(KEY)
+    expect(requests[0].init.headers['Content-Type']).toBe('application/json')
+    expect(JSON.parse(requests[0].init.body)).toEqual({ unique_ids: [HANDLE] })
+    // The secret never rides in the body or the URL: only the header carries it.
+    expect(requests[0].init.body).not.toContain(KEY)
+    expect(requests[0].url).not.toContain(KEY)
+  })
+
+  // The vendor takes usernames without the arroba, and a stored handle may keep one.
+  it('asks about the bare username, and matches the row whatever casing TikTok answers', async () => {
+    const { transport, requests } = stub({ body: answer(row('live')) })
+
+    const result = await ask(transport, { handle: '  @MundoKawaii.col ' })
+
+    expect(JSON.parse(requests[0].init.body)).toEqual({ unique_ids: ['MundoKawaii.col'] })
+    expect(result).toEqual({ state: 'live' })
+  })
+})
+
+describe('tiktools.checkLive — the three states the vendor publishes', () => {
+  it('answers live for a confident live row', async () => {
+    const { transport } = stub({ body: answer(row('live')) })
+    expect(await ask(transport)).toEqual({ state: 'live' })
+  })
+
+  it('answers offline for a confident offline row', async () => {
+    const { transport } = stub({ body: answer(row('offline')) })
+    expect(await ask(transport)).toEqual({ state: 'offline' })
+  })
+
+  it('treats an unchecked row as failed, never as offline', async () => {
+    // The vendor's own words: `unknown` preserves the previous state. There is no previous state
+    // here, so it cannot be read as "not broadcasting".
+    for (const unchecked of [row('unknown', { reason: 'busy' }), row('unknown', { reason: 'timeout' })]) {
+      const { transport } = stub({ body: answer(unchecked) })
+      expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+
+  it('treats a partial failure on the row as failed', async () => {
+    const { transport } = stub({
+      body: { status_code: 0, partial_failure: true, data: [row('unknown', { check_failed: true })] },
+    })
+    expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  it('treats an alive_status this build does not know as failed', async () => {
+    for (const unsure of ['LIVE', 'maybe', null, undefined]) {
+      const { transport } = stub({ body: answer(row(unsure)) })
+      expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+})
+
+describe('tiktools.checkLive — a key it cannot use', () => {
+  it('answers not-configured for a missing or blank key, without a request', async () => {
+    for (const key of [undefined, '', '   ']) {
+      const { transport, requests } = stub({ body: answer(row('live')) })
+      expect(await ask(transport, { key })).toEqual({ state: 'unknown', reason: 'not-configured' })
+      expect(requests).toHaveLength(0)
+    }
+  })
+
+  // The shape an invalid key answers today, and the shape an expired one will answer later.
+  it('answers unauthorized for status_code -1', async () => {
+    const { transport } = stub({ body: { status_code: -1, error: 'Invalid API key' } })
+    expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'unauthorized' })
+  })
+
+  it('answers unauthorized for 401 and 403', async () => {
+    for (const status of [401, 403]) {
+      const { transport } = stub({ status, body: { message: 'no' } })
+      expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'unauthorized' })
+    }
+  })
+})
+
+describe('tiktools.checkLive — a check that could not answer', () => {
+  it('answers failed when the transport rejects', async () => {
+    const { transport } = stub({ rejects: true })
+    expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  it('answers failed for a refused request', async () => {
+    for (const status of [429, 500, 502, 503]) {
+      const { transport } = stub({ status, body: { error: 'server_error' } })
+      expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+
+  it('answers failed for a body that is not JSON', async () => {
+    const { transport } = stub({ jsonThrows: true })
+    expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  it('answers failed when the answer carries no row for the handle', async () => {
+    for (const body of [
+      { status_code: 0, data: [] },
+      { status_code: 0 },
+      { status_code: 0, data: [{ unique_id: 'otra.cuenta', alive_status: 'live' }] },
+      { status_code: 0, data: 'not a list' },
+      { status_code: 0, data: [null, 7] },
+    ]) {
+      const { transport } = stub({ body })
+      expect(await ask(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+
+  it('answers failed without asking when the shop handle is empty', async () => {
+    const { transport, requests } = stub({ body: answer(row('live')) })
+    expect(await ask(transport, { handle: '   ' })).toEqual({ state: 'unknown', reason: 'failed' })
+    expect(requests).toHaveLength(0)
+  })
+
+  // The caller opens the viewer on anything but a confident `offline`, so a thrown error here
+  // would take the panel down with it: every hostile answer resolves instead.
+  it('never throws, whatever the answer looks like', async () => {
+    const hostile: Reply[] = [
+      { rejects: true },
+      { jsonThrows: true },
+      { body: null },
+      { body: 'nope' },
+      { body: [] },
+      { body: { status_code: 'zero', data: [row('live')] } },
+      { body: { status_code: 7, data: [row('live')] } },
+      { body: { data: [{ unique_id: 42, alive_status: 'live' }] } },
+    ]
+    const states = new Set(['live', 'offline', 'unknown'])
+    for (const reply of hostile) {
+      const { transport } = stub(reply)
+      const result = await ask(transport)
+      expect(states.has(result.state)).toBe(true)
+    }
+  })
+})
