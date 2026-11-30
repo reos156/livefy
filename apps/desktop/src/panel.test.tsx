@@ -490,7 +490,11 @@ describe('panel — the viewer only opens for a channel that is broadcasting', (
 
     expect(state.checks).toBe(1)
     expect(bridge.api.mount).not.toHaveBeenCalled()
-    expect(reason()).toContain('no está transmitiendo')
+    // The answer belongs to the empty viewer, in the place the operator is looking, and it is not
+    // repeated in the strip above: the control is not blocked, so there is no reason to point at.
+    expect(screen.getByText(/La cuenta no está transmitiendo ahora mismo/)).toBeTruthy()
+    // And it is not repeated in the strip: the control is not blocked, so there is nothing to point at.
+    expect(reason() ?? '').not.toContain('no está transmitiendo')
     // Nothing to fix and nothing lost: the control stays ready for when the account is on air.
     expect(openLiveButton().disabled).toBe(false)
     expect(screen.queryByText('Cargando TikTok…')).toBeNull()

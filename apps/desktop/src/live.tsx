@@ -215,12 +215,12 @@ export function LiveColumn({ live, liveConnection }: {
   liveConnection: LiveConnection | null
 }) {
   const { status, report, setVisible } = live
-  // The reason row carries the blocking problem, or what the last check said. It exists while
-  // there is something to say and the bar points at it only then.
-  const reason = live.problem ?? live.notice
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
+  // The informational answer lives in the empty viewer while the viewer is empty. Once it mounts
+  // there is no empty state to hold it, so it moves to the strip rather than disappearing.
+  const idleNotice = status.state === 'idle' ? null : live.notice
   // A retracted surface is hidden, not resized: main refuses a rectangle with no visible
   // area, so a 0×0 measurement would leave the guest painting over the comments at its last
   // rectangle. Expanding re-measures first and then shows the guest, so it reappears where
@@ -269,8 +269,11 @@ export function LiveColumn({ live, liveConnection }: {
         {/* The reason the button is inert is visible text and the button points at it, so the
             explanation is not carried by an attribute alone. These rows carry their own inset:
             the frame below stays flush with the region, because the guest covers it whole. */}
+        {/* The strip carries only what blocks the control, because the button points at it. The
+            informational answer — «the account is not broadcasting» — belongs to the empty viewer
+            instead: it explains what the operator is looking at, in the place they are looking. */}
         {live.available
-          ? reason && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{reason}</p>
+          ? (live.problem ?? idleNotice) && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{live.problem ?? idleNotice}</p>
           : <p id="first-live-note" className={STATUS_ROW}>La conexión de lives llega en la próxima etapa.</p>}
         {status.state === 'failed' && <Alert variant="destructive" role="alert" className="mx-3">
           <AlertDescription>{`TikTok no cargó: ${status.reason}. Revisá la conexión y reintentá.`}</AlertDescription>
@@ -296,7 +299,7 @@ export function LiveColumn({ live, liveConnection }: {
         >
           {status.state === 'idle' && <div>
             <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
-            <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
+            <p className="text-xs text-muted-foreground">{live.notice ?? 'Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.'}</p>
           </div>}
         </div>
       </div>
