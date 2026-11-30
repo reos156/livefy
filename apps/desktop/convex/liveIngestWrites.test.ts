@@ -366,17 +366,23 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
       viewers: { viewerCount: 12 },
     })
 
-    // The next batch only says how the reading continued: the end it never observed stays written.
+    // A later batch that does not mention the end leaves it written, and a running status cannot
+    // take a finished transmission back: `ended` is terminal until something reopens it on purpose.
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { status: 'reconnecting', sequenceStart: 1 }))
     const after = await liveOf(t, liveId)
     expect(after).toMatchObject({
-      status: 'reconnecting',
+      status: 'ended',
       endedAt: 1_796_000_009_000,
       endReason: 'STREAM_END',
       lastEventAt: 1_796_000_008_000,
       viewers: { viewerCount: 12 },
     })
     expect(after).not.toHaveProperty('failure')
+
+    // And on a transmission that is still running, the batch does write the status it is given.
+    const running = await seeded()
+    await running.t.mutation(ingestBatch, batchFor(running.shopId, running.liveId, { status: 'reconnecting' }))
+    expect((await liveOf(running.t, running.liveId))?.status).toBe('reconnecting')
   })
 
   it('refuses a batch addressed to another shop’s transmission', async () => {
@@ -618,6 +624,32 @@ describe('isReading — the question every continuation asks', () => {
     await t.run(async ctx => ctx.db.delete(liveId))
 
     expect(await t.query(isReading, { liveId })).toBe(false)
+  })
+})
+
+describe('an ended reading stays ended', () => {
+  it('never lets a late batch turn a finished live back into a running one', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.patch(liveId, { status: 'ended' as const, endedAt: 1_796_000_003_000, endReason: 'STREAM_END' }))
+
+    // A window of the same transmission that was already open arrives after the end was recorded.
+    const result = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { status: 'connected', comments: [commentOf('uuid-late', 'llego tarde')] }),
+    )
+
+    // The comment was said, so it is kept; the transmission is not revived.
+    expect(result.insertedComments).toBe(1)
+    const after = await liveOf(t, liveId)
+    expect(after?.status).toBe('ended')
+    expect(after?.endReason).toBe('STREAM_END')
+  })
+
+  it('does let a batch finish a live that is still running', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { status: 'ended', endedAt: 1_796_000_004_000, endReason: 'STREAM_END' }))
+
+    expect((await liveOf(t, liveId))?.status).toBe('ended')
   })
 })
 
