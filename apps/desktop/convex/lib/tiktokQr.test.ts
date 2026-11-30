@@ -1,11 +1,12 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   QR_TTL_MS,
   TIKTOK_API,
   TIKTOK_SCOPES,
   checkQrCode,
   exchangeCode,
+  openSealedToken,
   readTikTokUser,
   refreshAccessToken,
   requestQrCode,
@@ -504,6 +505,80 @@ describe('sealRefreshToken — the refresh token is never written as it arrived'
         ok: false,
         code: 'tiktok-token-key-missing',
       })
+    }
+  })
+})
+
+describe('openSealedToken — the counterpart of the seal', () => {
+  const BINDING = 'shop-a:open-1'
+  const KEY_MATERIAL = 'a-development-key-material-of-any-length'
+  const OTHER_KEY = 'another-key-material-of-any-length'
+
+  async function sealed(binding = BINDING, plaintext = 'refresh-1', key = KEY_MATERIAL): Promise<string> {
+    const outcome = await sealRefreshToken({ key, plaintext, binding })
+    if (!outcome.ok) throw new Error(`expected a sealed token, got ${outcome.code}`)
+    return outcome.sealed
+  }
+
+  it('opens what the seal produced, so a stored token has a reader', async () => {
+    const envelope = await sealed()
+    expect(await openSealedToken({ key: KEY_MATERIAL, sealed: envelope, binding: BINDING })).toEqual({
+      ok: true,
+      plaintext: 'refresh-1',
+    })
+  })
+
+  // The envelope carries the shop and its `open_id` as authenticated data, so a row copied into
+  // another shop does not hand that shop working access.
+  it('refuses an envelope moved to another binding instead of throwing', async () => {
+    const envelope = await sealed()
+    expect(await openSealedToken({ key: KEY_MATERIAL, sealed: envelope, binding: 'shop-b:open-2' })).toEqual({
+      ok: false,
+      code: 'tiktok-token-invalid',
+    })
+  })
+
+  it('refuses an envelope under another key instead of throwing', async () => {
+    const envelope = await sealed()
+    expect(await openSealedToken({ key: OTHER_KEY, sealed: envelope, binding: BINDING })).toEqual({
+      ok: false,
+      code: 'tiktok-token-invalid',
+    })
+  })
+
+  // Every one of these would throw somewhere inside `atob`/`subtle`; the reader answers all of
+  // them with the same closed failure, so a damaged row is a code and never an exception.
+  it('refuses a malformed envelope instead of throwing', async () => {
+    for (const envelope of ['', 'v1', 'v1.', 'v1.aXY=', 'v1.aXY=.', 'not-an-envelope', 'v2.aXY=.Y2lwaGVy', 'v1.!!!.!!!', 'v1.aXY=.!!']) {
+      expect(await openSealedToken({ key: KEY_MATERIAL, sealed: envelope, binding: BINDING })).toEqual({
+        ok: false,
+        code: 'tiktok-token-invalid',
+      })
+    }
+  })
+
+  it('refuses to open without a key, because there is nothing to open with', async () => {
+    const envelope = await sealed()
+    for (const key of [undefined, '', '   ']) {
+      expect(await openSealedToken({ key, sealed: envelope, binding: BINDING })).toEqual({
+        ok: false,
+        code: 'tiktok-token-key-missing',
+      })
+    }
+  })
+
+  // A runtime without Web Crypto cannot open anything, and that is not the token's fault: it is
+  // the one failure here that must not flag a shop for reconnection.
+  it('reports a missing crypto runtime as a deployment gap, not as a bad credential', async () => {
+    const envelope = await sealed()
+    vi.stubGlobal('crypto', {})
+    try {
+      expect(await openSealedToken({ key: KEY_MATERIAL, sealed: envelope, binding: BINDING })).toEqual({
+        ok: false,
+        code: 'tiktok-not-configured',
+      })
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

@@ -45,6 +45,15 @@ export default defineSchema({
     // `TIKTOK_TOKEN_KEY`). It never leaves the server and is cleared together with the audit when
     // the channel it belongs to changes: a token for the previous account must not survive it.
     tiktokRefreshTokenSealed: v.optional(v.string()),
+    // The last time the app asked TikTok whether that account is still reachable, which is what
+    // keeps the re-read to once every 24 hours. Absent means nobody ever asked, so a healthy shop
+    // that was never re-read carries no date — the same distinction the audit makes.
+    tiktokCheckedAt: v.optional(v.number()),
+    // Set by that read when TikTok no longer accepts the account (`invalid_grant`, or an envelope
+    // that does not open under its own binding), and cleared by the next successful one. Absent
+    // and `false` mean the same thing to the screens: there is nothing to reconnect. It is not a
+    // gate — the channel is still the last one proven, and the panel keeps opening it.
+    tiktokReconnectRequired: v.optional(v.boolean()),
     // Platform-owned: written outside this app and never accepted from the client, so an
     // operator cannot point the shop at a bot it does not own.
     whatsappBotNumber: v.optional(v.string()),

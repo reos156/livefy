@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import QRCode from 'qrcode'
 import { cn } from 'cn'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,6 +10,8 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegen
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { VisualShell } from './components/visual-shell'
 import {
+  RECONNECT_ACTION,
+  reconnectNotice,
   tiktokConnectionMessage,
   type CatalogCategory,
   type CatalogDialCode,
@@ -96,8 +98,9 @@ function failedAttempt(failure: ChannelFailure): ChannelAttempt {
 }
 
 // The badge says what is true right now, and never claims a verification that did not happen:
-// a proven account that TikTok stopped answering for is a thing to reconnect, not a verified one.
-function channelBadge(attempt: ChannelAttempt, verifiedAt: number | null): { label: string; variant: 'default' | 'outline' | 'destructive' } {
+// a proven account that TikTok stopped accepting is a thing to reconnect, not a verified one.
+// The date of the proof is a different fact and survives the finding (T10).
+function channelBadge(attempt: ChannelAttempt, verifiedAt: number | null, reconnectRequired: boolean): { label: string; variant: 'default' | 'outline' | 'destructive' } {
   if (attempt.kind === 'starting') return { label: 'Autorizando', variant: 'outline' }
   if (attempt.kind === 'waiting') {
     return { label: attempt.scanned ? 'Confirmá en TikTok' : 'Esperando escaneo', variant: 'outline' }
@@ -111,7 +114,11 @@ function channelBadge(attempt: ChannelAttempt, verifiedAt: number | null): { lab
       return { label: 'Hay que reconectar', variant: 'destructive' }
     }
   }
-  if (verifiedAt !== null) return { label: 'Verificado', variant: 'default' }
+  if (verifiedAt !== null) {
+    return reconnectRequired
+      ? { label: 'Hay que reconectar', variant: 'destructive' }
+      : { label: 'Verificado', variant: 'default' }
+  }
   return { label: 'Sin verificar', variant: 'outline' }
 }
 
@@ -394,6 +401,10 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // Two facts: an attempt can fail while the stored verification still stands.
   const [channelAttempt, setChannelAttempt] = useState<ChannelAttempt>({ kind: 'idle' })
   const [verifiedAt, setVerifiedAt] = useState<number | null>(() => initial?.tiktokVerifiedAt ?? null)
+  // T10: the last read of the connection found that TikTok no longer accepts the account. It is
+  // the shop's fact, so it starts from the record; verifying again clears it here, because the
+  // owner should not have to reopen the screen to stop reading that they must reconnect.
+  const [reconnectRequired, setReconnectRequired] = useState(() => initial?.tiktokReconnectRequired === true)
   // The QR on screen, or nothing: the poll and the countdown both hang off it, so one attempt
   // owns exactly one timer of each.
   const waitingScan = channelAttempt.kind === 'waiting' ? channelAttempt.scanUrl : null
@@ -413,8 +424,12 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // A name equal to the handle adds nothing: the block would print the same account twice.
   const displayName = confirmedName.toLowerCase() === channel.toLowerCase() ? '' : confirmedName
   const portraitLetter = ((confirmedName || channel).charAt(0) || '?').toUpperCase()
-  const badge = channelBadge(channelAttempt, verifiedOn)
+  const badge = channelBadge(channelAttempt, verifiedOn, reconnectRequired)
   const connect = connectLabel(channelAttempt, verifiedOn)
+  // The reconnect notice is the block's action while it is there: keeping the connect button next
+  // to it would be two buttons with the same name doing the same thing. Any attempt in flight owns
+  // the block instead, because the owner is already answering it.
+  const reconnectVisible = reconnectRequired && channelAttempt.kind === 'idle'
 
   // Every move reports itself, so an owning caller (the URL) can record it. The internal
   // state keeps the wizard working unchanged for callers that own nothing.
@@ -584,6 +599,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
         if (answer.ok) {
           if (answer.outcome.state === 'verified') {
             setVerifiedAt(answer.outcome.verifiedAt)
+            setReconnectRequired(false)
             setChannelAttempt({ kind: 'idle' })
             return
           }
@@ -705,7 +721,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
               </p>}
             </div>
             <div data-slot="shop-channel-actions" className="flex flex-none flex-wrap items-center gap-2">
-              <Button
+              {!reconnectVisible && <Button
                 type="button"
                 variant={verifiedOn === null || channelAttempt.kind === 'failed' ? 'default' : 'outline'}
                 size="sm"
@@ -715,7 +731,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
               >
                 {(channelAttempt.kind === 'starting' || channelAttempt.kind === 'waiting') && <Spinner data-icon="inline-start" />}
                 {connect}
-              </Button>
+              </Button>}
               <Button
                 type="button"
                 variant="ghost"
@@ -727,6 +743,20 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
                 }}
               >Cambiar</Button>
             </div>
+            {/* T10: TikTok stopped accepting the account the shop proved. Said as what happened —
+                the proof is dated and it is not deleted — with the same connect action the block
+                already has, because reconnecting is the only thing that repairs it. */}
+            {reconnectVisible && <div data-slot="shop-channel-reconnect" className="w-full">
+              <Alert variant="destructive">
+                <AlertTitle>{reconnectNotice('store').title}</AlertTitle>
+                <AlertDescription>{reconnectNotice('store').body}</AlertDescription>
+                <AlertAction>
+                  <Button type="button" variant="outline" size="xs" onClick={() => { void connectChannel() }}>
+                    {RECONNECT_ACTION}
+                  </Button>
+                </AlertAction>
+              </Alert>
+            </div>}
             {/* The QR opens inside the account block, not in another surface: the owner scans it
                 with the TikTok app and the window is the backend's own (measured at 183 s). */}
             {channelAttempt.kind === 'waiting' && <div

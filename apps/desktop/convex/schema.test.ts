@@ -31,8 +31,10 @@ describe('stored shapes the configuration screen depends on', () => {
       'paymentData',
       'paymentMethodSlugs',
       'tiktokBotHandle',
+      'tiktokCheckedAt',
       'tiktokDisplayName',
       'tiktokOpenId',
+      'tiktokReconnectRequired',
       'tiktokRefreshTokenSealed',
       'tiktokVerifiedAt',
       'tiktokVerifiedBy',
@@ -70,6 +72,20 @@ describe('TikTok ownership verification (H2)', () => {
     expect(optional('tiktokRefreshTokenSealed')).toBe(true)
     expect(optional('tiktokVerifiedAt')).toBe(true)
     expect(optional('tiktokVerifiedBy')).toBe(true)
+  })
+})
+
+describe('the re-read of the connection (T10)', () => {
+  // A shop that was never re-read is not a shop that needs to reconnect: both columns stay absent
+  // until a read says something, and absent is what a healthy, unre-read shop looks like. They are
+  // optional for the same reason as the audit — every stored shop predates them, and there is no
+  // backfill.
+  it('stores the reconnect flag and the last read as optional fields', () => {
+    const { fields } = schema.tables.shops.validator as unknown as {
+      fields: Record<string, { isOptional?: string } | undefined>
+    }
+    expect(fields.tiktokReconnectRequired?.isOptional).toBe('optional')
+    expect(fields.tiktokCheckedAt?.isOptional).toBe('optional')
   })
 })
 

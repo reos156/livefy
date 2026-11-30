@@ -1223,3 +1223,98 @@ describe('the declared channel becomes the account block as soon as the step is 
     expect(screen.queryByRole('button', { name: 'Conectar con TikTok' })).toBeNull()
   })
 })
+
+// T10 (issue #49): the app-open re-read finds that TikTok no longer accepts the account, and the
+// shop stores that finding. The store is where the owner can act on it, so this is where the
+// notice lives — with the proof it does not delete.
+describe('shop wizard — la cuenta que hay que reconectar', () => {
+  const CHANNEL = 'Canal de TikTok de la tienda'
+  const NOW = new Date(2026, 10, 29, 14, 32).getTime()
+  const VERIFIED = `Verificado el ${new Date(NOW).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })} · verificó el dueño de la tienda`
+  const SCAN_URL = 'https://www.tiktok.com/login/qr?authType=1&client_ticket=ticket_1'
+
+  // The account as it was proven, plus the finding of the last read: TikTok refuses the access.
+  const flagged: ShopView = {
+    ...shop,
+    tiktokDisplayName: 'Livefy Tienda Uno',
+    tiktokVerifiedAt: NOW,
+    tiktokReconnectRequired: true,
+  }
+
+  function account() {
+    return screen.getByRole('group', { name: CHANNEL })
+  }
+
+  function notice() {
+    return account().querySelector('[data-slot="shop-channel-reconnect"]') as HTMLElement | null
+  }
+
+  function renderFlagged(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
+    const start = vi.fn(async (): Promise<ChannelStart> => ({ ok: true, scanUrl: SCAN_URL, expiresAt: NOW + 183_000 }))
+    const check = vi.fn(async (): Promise<ChannelCheck> => ({ ok: true, outcome: { state: 'pending' } }))
+    renderWizard({ initial: flagged, startChannelConnection: start, checkChannelConnection: check, ...props })
+    return { start, check }
+  }
+
+  async function flush() {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('says TikTok no longer accepts the access and keeps the verified handle and its date', () => {
+    renderFlagged()
+
+    const block = account()
+    const shown = notice()
+    expect(shown).not.toBeNull()
+    expect(within(shown as HTMLElement).getByText('TikTok ya no acepta el acceso de la cuenta')).toBeTruthy()
+    // Destructive, because the fact is that the connection is broken and not that it is pending.
+    expect((shown as HTMLElement).querySelector('[data-slot="alert"]')?.className ?? '').toContain('destructive')
+
+    // The proof is dated, not deleted: the channel and the moment it was verified stay.
+    expect(within(block).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(block).getByText(VERIFIED)).toBeTruthy()
+    // What changed is the state, so the badge says it instead of claiming «Verificado».
+    expect(within(block).queryByText('Verificado')).toBeNull()
+    expect(within(block).getByText('Hay que reconectar')).toBeTruthy()
+  })
+
+  it('offers «Reconectar» running the connect action the block already has', async () => {
+    const { start } = renderFlagged()
+
+    fireEvent.click(within(notice() as HTMLElement).getByRole('button', { name: 'Reconectar' }))
+    await flush()
+
+    // One action, not a second path: the same backend action the QR uses.
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(account().querySelector('[data-slot="shop-channel-qr"]')).not.toBeNull()
+    // While the new QR waits, the notice stops asking: the owner is already answering it.
+    expect(notice()).toBeNull()
+    expect(within(account()).getByText('Esperando escaneo')).toBeTruthy()
+  })
+
+  it('stops saying it once the account is verified again', async () => {
+    const { check } = renderFlagged()
+    check.mockResolvedValue({
+      ok: true,
+      outcome: { state: 'verified', handle: 'livefy_tienda_uno', displayName: 'Livefy Tienda Uno', verifiedAt: NOW },
+    })
+
+    fireEvent.click(within(notice() as HTMLElement).getByRole('button', { name: 'Reconectar' }))
+    await flush()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
+
+    // TikTok accepted the account again, so the notice and its badge are history.
+    expect(notice()).toBeNull()
+    expect(within(account()).getByText('Verificado')).toBeTruthy()
+    expect(within(account()).getByText(VERIFIED)).toBeTruthy()
+  })
+})

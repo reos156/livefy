@@ -441,6 +441,20 @@ function base64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+// A base64 field of an envelope, or nothing. `atob` throws on anything that is not base64, and a
+// damaged row is an answer this module reports instead of an exception it lets out. The buffer is
+// spelled out because Web Crypto takes an `ArrayBuffer`-backed view, not one over shared memory.
+function bytesOf(value: string): Uint8Array<ArrayBuffer> | null {
+  try {
+    const binary = atob(value)
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index)
+    return bytes
+  } catch {
+    return null
+  }
+}
+
 /**
  * Seals the refresh token so the database never holds it as it arrived. The envelope is
  * `v1.<iv>.<ciphertext>`, AES-GCM with the SHA-256 of `TIKTOK_TOKEN_KEY` as the key and a fresh
@@ -473,5 +487,56 @@ export async function sealRefreshToken(args: {
     // A runtime without Web Crypto cannot seal, so it cannot store a token either: that is a
     // deployment gap, not a token problem.
     return { ok: false, code: 'tiktok-not-configured' }
+  }
+}
+
+/**
+ * Opens what `sealRefreshToken` produced, and nothing else: the counterpart that gives the stored
+ * envelope a reader. `binding` is the same `${shopId}:${openId}` the seal authenticated, so an
+ * envelope copied into another shop's row does not open here — the token is the shop's, not the
+ * database's.
+ *
+ * Nothing this function can meet throws at the caller. A wrong binding, a wrong key and a damaged
+ * envelope are one closed refusal (`tiktok-token-invalid`), because AES-GCM cannot tell them
+ * apart and guessing would be worse than saying the credential is unusable; a missing key is its
+ * own code, because that one is the deployment's and not the token's.
+ */
+export async function openSealedToken(args: {
+  key: string | undefined
+  sealed: string
+  binding: string
+}): Promise<{ ok: true; plaintext: string } | TiktokFailure> {
+  const { key, sealed, binding } = args
+  if (!configured(key)) return { ok: false, code: 'tiktok-token-key-missing' }
+
+  const parts = sealed.split('.')
+  if (parts.length !== 3 || parts[0] !== SEAL_VERSION) return { ok: false, code: 'tiktok-token-invalid' }
+  const iv = bytesOf(parts[1])
+  const ciphertext = bytesOf(parts[2])
+  if (iv === null || ciphertext === null || iv.length !== IV_BYTES || ciphertext.length === 0) {
+    return { ok: false, code: 'tiktok-token-invalid' }
+  }
+  // A runtime without Web Crypto cannot open anything, and that is the deployment's gap: reporting
+  // it as an unusable credential would flag the shop for reconnection over it.
+  if (typeof crypto === 'undefined' || crypto.subtle === undefined) {
+    return { ok: false, code: 'tiktok-not-configured' }
+  }
+
+  try {
+    const material = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(key.trim()))
+    const aes = await crypto.subtle.importKey('raw', material, 'AES-GCM', false, ['decrypt'])
+    const plaintext = new TextDecoder().decode(
+      await crypto.subtle.decrypt(
+        { name: 'AES-GCM', iv, additionalData: new TextEncoder().encode(binding) },
+        aes,
+        ciphertext,
+      ),
+    )
+    // An envelope that opens to nothing is not a token: reporting it as one would hand the next
+    // step an empty string to refresh with.
+    if (plaintext.trim().length === 0) return { ok: false, code: 'tiktok-token-invalid' }
+    return { ok: true, plaintext }
+  } catch {
+    return { ok: false, code: 'tiktok-token-invalid' }
   }
 }

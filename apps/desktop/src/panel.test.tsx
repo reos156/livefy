@@ -20,6 +20,15 @@ const state = vi.hoisted(() => ({
   checks: 0,
   // Holds the answer open so the opening treatment can be read while the check is in flight.
   gate: null as Promise<void> | null,
+  // T10: what the app-open re-read of the connection does on the next mount. `rechecks` counts the
+  // calls, `rejects` makes the action reject the way an unreachable deployment does, and `hold`
+  // keeps the answer in flight so the panel can be read while it waits.
+  rechecks: 0,
+  rejectsRecheck: false,
+  holdRecheck: null as Promise<void> | null,
+  // What the shop publishes about the last re-read: `true` means TikTok stopped accepting the
+  // account, which is a notice and never a gate.
+  shopReconnectRequired: false,
 }))
 vi.mock('convex/react', () => {
   // The renderer subscribes with real function references; the name inside one is the only
@@ -32,14 +41,28 @@ vi.mock('convex/react', () => {
   return {
     useQuery: (ref: object) => {
       const name = referenced(ref)
-      if (name === 'shops:current') return { tiktokBotHandle: state.shopHandle, tiktokVerifiedAt: state.shopVerifiedAt }
+      if (name === 'shops:current') {
+        return {
+          tiktokBotHandle: state.shopHandle,
+          tiktokVerifiedAt: state.shopVerifiedAt,
+          tiktokReconnectRequired: state.shopReconnectRequired,
+        }
+      }
       if (name === 'config:liveGate') return { allowUnverifiedChannel: state.allowUnverified }
       return state.stats
     },
     // T9: the panel asks the server whether the account is broadcasting before it mounts the
-    // viewer, so every open in this file goes through this one answer.
+    // viewer, so every open in this file goes through this one answer. T10: the re-read of the
+    // connection is asked once on mount and its answer is never waited for.
     useAction: (ref: object) => async () => {
-      if (referenced(ref) !== 'lives:checkStatus') return undefined
+      const name = referenced(ref)
+      if (name === 'recheck:recheck') {
+        state.rechecks += 1
+        if (state.holdRecheck) await state.holdRecheck
+        if (state.rejectsRecheck) throw new Error('the re-read could not run')
+        return { checked: false }
+      }
+      if (name !== 'lives:checkStatus') return undefined
       state.checks += 1
       if (state.gate) await state.gate
       if (state.check === null) throw new Error('the check could not answer')
@@ -70,6 +93,10 @@ afterEach(() => {
     check: { state: 'live' } as LiveStatusView | null,
     checks: 0,
     gate: null,
+    rechecks: 0,
+    rejectsRecheck: false,
+    holdRecheck: null,
+    shopReconnectRequired: false,
   })
   document.documentElement.classList.remove('dark')
   delete window.livefyLive
@@ -1493,5 +1520,67 @@ describe('panel — sections without boxes', () => {
       if (keepsFill) expect(classes).toContain('bg-muted')
       else expect(classes).not.toContain('bg-muted')
     }
+  })
+})
+
+// T10 (issue #49): the sealed token finally has a reader. Opening the app is the only moment worth
+// asking TikTok whether the shop's account is still reachable, because that is when somebody can
+// act; and it is a maintenance read, so it never blocks the panel and never breaks it.
+describe('panel — the re-read of the connection on open', () => {
+  it('asks once on mount and paints the panel without waiting for the answer', () => {
+    state.stats = stats
+    // The answer never arrives: the panel must not be waiting for it.
+    state.holdRecheck = new Promise<void>(() => {})
+    render(<Panel onEditStore={() => {}} />)
+
+    expect(state.rechecks).toBe(1)
+    // The whole panel is there while the read is still in flight: no spinner, no waiting screen.
+    expect(screen.getByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: 'Productos' })).toBeTruthy()
+    expect(screen.queryByRole('status')).toBeNull()
+
+    // Re-rendering the same panel is not a second open of the app.
+    fireEvent.click(screen.getByRole('button', { name: 'Contraer barra lateral' }))
+    expect(state.rechecks).toBe(1)
+  })
+
+  it('swallows a rejected re-read: it can never take the panel down', async () => {
+    state.stats = stats
+    state.rejectsRecheck = true
+    render(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+
+    expect(state.rechecks).toBe(1)
+    expect(screen.getByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeTruthy()
+    // A read that failed says nothing: it did not find the account in trouble, it did not find it.
+    expect(screen.queryByText('Hay que reconectar TikTok')).toBeNull()
+    expect(screen.queryByText(/No pudimos/)).toBeNull()
+  })
+
+  it('says nothing about reconnecting while the shop is healthy', () => {
+    renderWithSurface()
+
+    expect(screen.queryByText('Hay que reconectar TikTok')).toBeNull()
+    expect(screen.getByText('mundokawaii')).toBeTruthy()
+  })
+
+  // The flag is a notice, never a gate: the channel is still the last one proven, so the panel
+  // keeps opening it and only adds what the owner has to do.
+  it('keeps opening the live for a shop flagged for reconnection, and says why to reconnect', async () => {
+    state.shopReconnectRequired = true
+    const bridge = renderWithSurface()
+
+    const notice = screen.getByText('Hay que reconectar TikTok')
+    expect(notice).toBeTruthy()
+    // It rides the top bar next to the channel it is about, together with the sentence that says
+    // the panel keeps working.
+    const banner = screen.getByRole('banner')
+    expect(within(banner).getByText(/El panel sigue abriendo el último live verificado/)).toBeTruthy()
+    // The live still opens: a flag about the access does not unmake the proof.
+    expect(openLiveButton().disabled).toBe(false)
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
   })
 })

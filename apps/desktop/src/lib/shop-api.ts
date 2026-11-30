@@ -17,6 +17,11 @@ export type ShopView = {
   // When the owner proved that channel is the shop's TikTok account (H2). `null` means declared
   // but not verified. The `open_id` anchor and the verifier's identity are not published here.
   tiktokVerifiedAt: number | null
+  // Whether TikTok stopped accepting that account, as the app-open re-read found it (T10). It is a
+  // notice, never a gate: the channel is still the last one proven, so the panel keeps opening it.
+  // Optional because a deployment that predates the re-read does not publish the field at all, and
+  // an absent flag means exactly what `false` does — there is nothing to reconnect.
+  tiktokReconnectRequired?: boolean
   whatsappBotNumber: string | null
 }
 
@@ -245,6 +250,32 @@ export function tiktokConnectionFailure(cause: unknown): ChannelFailure {
   }
 }
 
+// T10: the notice the screens paint when TikTok no longer accepts the verified account. The panel
+// keeps opening the last live it proved and says so; the store is where the owner acts. The map is
+// closed because a third surface has to decide which of these sentences it says instead of
+// inventing a fourth wording.
+export type ReconnectSurface = 'panel' | 'store'
+
+const reconnectCopy: Record<ReconnectSurface, { title: string; body: string }> = {
+  panel: {
+    title: 'Hay que reconectar TikTok',
+    body: 'TikTok ya no acepta el acceso de la cuenta del canal. El panel sigue abriendo el último live verificado: reconectá la cuenta en la configuración de la tienda.',
+  },
+  store: {
+    title: 'TikTok ya no acepta el acceso de la cuenta',
+    body: 'El canal verificado sigue siendo este y su fecha no se pierde, pero Livefy ya no puede leer la cuenta. Reconectala para que el panel siga abriendo el live con el respaldo de TikTok.',
+  },
+}
+
+/** The sentence one surface gives the flag. */
+export function reconnectNotice(where: ReconnectSurface): { title: string; body: string } {
+  return reconnectCopy[where]
+}
+
+// The action the flagged block offers. It is the connect action the block already runs, so the
+// label is shared instead of the store inventing a second way of doing the same thing.
+export const RECONNECT_ACTION = 'Reconectar'
+
 // Typed references keep the renderer honest about the backend contract while
 // `_generated/api` still lacks the module, which only its codegen run can add.
 export const shopFunctions = {
@@ -269,6 +300,14 @@ export const tiktokFunctions = {
 // TikTools key never leaves the deployment.
 export const liveFunctions = {
   checkStatus: makeFunctionReference<'action', Record<string, never>, LiveStatusView>('lives:checkStatus'),
+}
+
+// T10: the app-open re-read of the connection. Empty arguments for the same reason as the rest of
+// the feature — the shop comes from the identity — and the answer is only whether this call asked
+// TikTok, never anything about the account: the fact worth painting lives on the shop.
+export type RecheckResult = { checked: boolean }
+export const recheckFunctions = {
+  recheck: makeFunctionReference<'action', Record<string, never>, RecheckResult>('recheck:recheck'),
 }
 
 // Deployment switches, read from the server so no client can turn one on.
