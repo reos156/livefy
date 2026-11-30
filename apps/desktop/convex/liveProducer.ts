@@ -5,6 +5,7 @@ import { v } from 'convex/values'
 import { internalAction, type ActionCtx } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import { createIngestor, type FrameTime, type NormalizedComment, type NormalizedEvent } from './lib/liveIngest'
+import { resolveLiveRoom } from './lib/tiktools'
 import type { LiveConnectionState } from './lib/liveConnection'
 
 // T4b (issue #45, R3.1): the producer. It opens the vendor's WebSocket, hands every frame to the
@@ -35,6 +36,11 @@ const MAX_BUFFERED = 100
 const FLUSH_EVERY_MS = 10_000
 
 const VENDOR_SOCKET_URL = 'wss://api.tik.tools'
+// The vendor's own terminal code for a finished stream, used when `streamEnd` announces it.
+const STREAM_END_CODE = 4005
+// The live-room question needs a transport; `fetch` is what the deployment provides, and the tests
+// stub it the same way they stub the socket.
+const liveTransport = (url: string, init: RequestInit) => globalThis.fetch(url, init)
 
 type RunSessionArgs = {
   shopId: Id<'shops'>
@@ -298,6 +304,12 @@ async function runWindow(ctx: ActionCtx, args: RunSessionArgs, key: string, Sock
     if (value === null) return
     if (value.kind === 'comment') comments.push(toComment(value.comment, receivedAt))
     else if (value.kind === 'event') events.push(toEvent(value.event, receivedAt))
+    // The vendor announces the end before it closes (v3.2): waiting for the socket to say it too
+    // means reading a room that is already over, and sometimes the close never comes in time.
+    if (value.kind === 'event' && value.event.type === 'streamEnd') {
+      exit({ kind: 'close', code: STREAM_END_CODE, message: 'stream end' })
+      return
+    }
     if (comments.length + events.length >= MAX_BUFFERED) chain = chain.then(due)
   })
 
@@ -338,6 +350,15 @@ async function runWindow(ctx: ActionCtx, args: RunSessionArgs, key: string, Sock
         // Nobody failed, but somebody may have stopped: the next window is scheduled only while
         // the transmission still says it is being read.
         if (!(await stillReading(ctx, args.liveId))) return
+        // And the room has to still be on the air. A socket can go quiet after the stream ends
+        // without ever sending the terminal close, and the chain would then open a window after
+        // window against a room nobody is broadcasting. One request per window is what stops the
+        // reading when the live stops.
+        const room = await resolveLiveRoom({ key, handle: args.channelHandle, fetchImpl: liveTransport })
+        if (room.state !== 'live') {
+          await flush('ended', { endedAt: Date.now(), endReason: 'STREAM_END' })
+          return
+        }
         await ctx.scheduler.runAfter(0, runSessionRef, nextArgs)
         return
       }

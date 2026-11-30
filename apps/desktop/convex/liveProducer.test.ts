@@ -33,6 +33,8 @@ let savedKey: string | undefined
 beforeEach(() => {
   savedKey = process.env.TIKTOOLS_API_KEY
   process.env.TIKTOOLS_API_KEY = KEY
+  // Default: the room is still live, so a window continues unless a case says otherwise.
+  installRoom('live')
 })
 afterEach(() => {
   if (savedKey === undefined) delete process.env.TIKTOOLS_API_KEY
@@ -95,6 +97,34 @@ function installSocket(scripts: SocketScript[]) {
 
   vi.stubGlobal('WebSocket', FakeSocket)
   return { urls, sockets }
+}
+
+// The producer asks the vendor whether the room is still on the air before it continues a window.
+// Stubbed here for the same reason as the socket: a real `fetch` would make the suite depend on the
+// network, and an unstubbed one would answer 401 with a test key and end every window early.
+function installRoom(answer: 'live' | 'offline' | 'unreadable' = 'live', roomId = '7711752005601594113') {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', async (url: string, init: { body?: string } = {}) => {
+    calls.push(String(url))
+    if (answer === 'unreadable') {
+      return { ok: false, status: 500, json: async () => ({ status_code: -1 }) }
+    }
+    // The row answers about the handle that was asked, whatever it is: a stub that hardcoded one
+    // would silently fail the lookup and look like an offline channel.
+    const asked = JSON.parse(init.body ?? '{}').unique_ids?.[0] ?? 'handle'
+    const body = {
+      status_code: 0,
+      data: [
+        {
+          unique_id: asked,
+          alive_status: answer === 'live' ? 'live' : 'offline',
+          room_id: roomId,
+        },
+      ],
+    }
+    return { ok: true, status: 200, json: async () => body }
+  })
+  return { calls }
 }
 
 const shopRow = {
@@ -273,6 +303,43 @@ describe('runSession — the window inside the runtime limit', () => {
     expect((await liveOf(t, liveId))?.status).toBe('ended')
     expect((await liveOf(t, liveId))?.endReason).toBe('STREAM_END')
     expect(await commentsOf(t)).toHaveLength(2)
+  })
+})
+
+describe('runSession — the reading ends when the live ends', () => {
+  it('ends the transmission when the vendor announces the end of the stream', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const chats = payloadsOf('chat')
+    const { urls } = installSocket([
+      // The vendor announces the end before closing (v3.2); this socket never closes on its own, so
+      // only the announcement can end the reading.
+      { frames: [handshake, chats[0], { event: 'streamEnd', data: { uniqueId: 'balespi.import1', reason: 1 } }] },
+    ])
+
+    await t.action(runSession, argumentsOf(shopId, liveId, 5))
+
+    const after = await liveOf(t, liveId)
+    expect(after?.status).toBe('ended')
+    expect(after?.endReason).toBe('STREAM_END')
+    expect(urls).toHaveLength(1)
+    expect(await commentsOf(t)).toHaveLength(1)
+  })
+
+  it('ends the transmission when the room is no longer on the air, instead of opening another window', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const { urls } = installSocket([{ frames: [handshake] }])
+    const room = installRoom('offline')
+
+    await t.action(runSession, argumentsOf(shopId, liveId, 0.05))
+
+    // The window expired, so the room was asked once — and the answer was that nothing is on air.
+    expect(room.calls).toHaveLength(1)
+    const after = await liveOf(t, liveId)
+    expect(after?.status).toBe('ended')
+    expect(after?.endReason).toBe('STREAM_END')
+
+    await t.finishAllScheduledFunctions(() => {}, 20)
+    expect(urls).toHaveLength(1)
   })
 })
 
