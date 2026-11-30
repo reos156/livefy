@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
-import { ChevronsDownIcon, ChevronsUpIcon, PowerIcon, TriangleAlertIcon } from 'lucide-react'
+import { ChevronsDownIcon, ChevronsUpIcon, CircleCheckIcon, MessageSquareIcon, PowerIcon, RadioIcon, TriangleAlertIcon } from 'lucide-react'
+import { useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { clockOf, initialOf, liveFeedFunctions, railStateOf, type LiveFeedComment } from './lib/live-feed'
 import { useLiveSurface } from './lib/live-surface'
 import { liveStatusMessage } from './lib/shop-api'
 import type { LiveConnection, LiveStatusView } from './lib/shop-api'
@@ -330,14 +332,172 @@ export function LiveColumn({ live, liveConnection }: {
         aria-labelledby={LIVE_COMMENTS_ID}
         className="flex min-h-0 basis-0 grow-[30] flex-col pt-3"
       >
-        <h3 id={LIVE_COMMENTS_ID} className="border-b border-border pb-2 text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Comentarios</h3>
-        {/* No floor of its own: a 30 % region cannot afford a fixed minimum height, so the
-            empty state fills what the region owns and never overflows the card. */}
-        <div className="mt-2.5 flex min-h-0 flex-1 flex-col justify-center border border-dashed border-border p-4 text-center">
-          <p className="text-xs font-medium text-foreground">Sin comentarios todavía</p>
-          <p className="text-xs text-muted-foreground">La lectura de comentarios llega en la próxima etapa.</p>
-        </div>
+        <LiveComments />
       </div>
     </div>
   </section>
+}
+/** The shape every state without a list shares: one glyph, one sentence, and why it matters. */
+function RailNote({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
+  return (
+    <div className="mt-2.5 flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 border border-dashed border-border p-4 text-center">
+      <span className="text-muted-foreground" aria-hidden="true">{icon}</span>
+      <p className="text-xs font-medium text-foreground">{title}</p>
+      {children ? <p className="max-w-[34ch] text-xs text-muted-foreground">{children}</p> : null}
+    </div>
+  )
+}
+
+/** One comment: who said it, when, and what, in the order it is scanned. */
+function CommentRow({ comment }: { comment: LiveFeedComment }) {
+  return (
+    <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-2">
+      <span
+        aria-hidden="true"
+        className="grid size-6 place-items-center rounded-full border border-border bg-muted text-[0.625rem] font-bold text-muted-foreground uppercase"
+      >
+        {initialOf(comment)}
+      </span>
+      <div className="min-w-0">
+        <p className="flex items-baseline gap-1.5">
+          <b className="truncate text-[0.72rem] font-semibold">{comment.nickname.trim() || comment.handle}</b>
+          <time dateTime={new Date(comment.sentAt).toISOString()} className="text-[0.625rem] text-muted-foreground tabular-nums">
+            {clockOf(comment.sentAt)}
+          </time>
+        </p>
+        <p className="mt-px text-xs break-words">{comment.text}</p>
+      </div>
+    </li>
+  )
+}
+
+/**
+ * The rail (R3.3, issue #58): what the reading actually heard, and the states that keep «no se pudo
+ * leer» from ever looking like «no hay comentarios».
+ *
+ * Direction 01 of `design/riel-comentarios`: the state takes the region's whole area when there is
+ * no list to show. The tradeoff is accepted on purpose — a failed reading hides the comments
+ * already read — because the opposite mistake, reading old comments as if they were arriving, is
+ * the one that costs the operator a customer.
+ */
+function LiveComments() {
+  const feed = useQuery(liveFeedFunctions.feed)
+  const restartReading = useMutation(liveFeedFunctions.restartReading)
+  // Following is the default: the operator wants the newest message, not the oldest. The chip turns
+  // it off so someone reading back is not dragged to the bottom on every arrival.
+  const [follow, setFollow] = useState(true)
+  const [retrying, setRetrying] = useState(false)
+  const [retryFailed, setRetryFailed] = useState(false)
+  const list = useRef<HTMLUListElement | null>(null)
+
+  const state = railStateOf(feed)
+  const live = feed?.live ?? null
+  const comments = feed?.comments ?? []
+  const total = live?.comments ?? 0
+
+  useEffect(() => {
+    if (!follow) return
+    const element = list.current
+    if (element !== null) element.scrollTop = element.scrollHeight
+  }, [follow, comments.length])
+
+  async function retry() {
+    setRetrying(true)
+    setRetryFailed(false)
+    try {
+      await restartReading({})
+    } catch {
+      setRetryFailed(true)
+    } finally {
+      setRetrying(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="flex items-center gap-2 border-b border-border pb-2">
+        <h3 id={LIVE_COMMENTS_ID} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">
+          Comentarios
+        </h3>
+        {state === 'reading' && total > 0 ? (
+          <span className="text-[0.7rem] text-muted-foreground tabular-nums">{total} leídos</span>
+        ) : null}
+        <span className="flex-1" />
+        {state === 'reading' && comments.length > 0 ? (
+          <Button
+            type="button"
+            size="sm"
+            variant={follow ? 'secondary' : 'ghost'}
+            aria-pressed={follow}
+            onClick={() => setFollow(value => !value)}
+          >
+            Seguir
+          </Button>
+        ) : null}
+      </div>
+
+      {state === 'loading' ? (
+        <div className="mt-2.5 flex min-h-0 flex-1 items-center justify-center gap-2 text-xs text-muted-foreground">
+          <Spinner className="size-3.5" />
+          Buscando la lectura…
+        </div>
+      ) : state === 'reading' ? (
+        comments.length === 0 ? (
+          <RailNote icon={<MessageSquareIcon className="size-4" />} title="Todavía no hay comentarios">
+            {live === null ? 'Los que lleguen aparecen acá.' : `Estamos leyendo desde las ${clockOf(live.startedAt)}. Los que lleguen aparecen acá.`}
+          </RailNote>
+        ) : (
+          <>
+            <ul
+              ref={list}
+              role="log"
+              aria-live="polite"
+              aria-label="Comentarios del live"
+              className="mt-2.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
+            >
+              {comments.map(comment => (
+                <CommentRow key={comment.id} comment={comment} />
+              ))}
+            </ul>
+            {feed?.hasMore ? (
+              <p className="mt-1 text-[0.65rem] text-muted-foreground">
+                Se muestran los últimos {comments.length} de {total}.
+              </p>
+            ) : null}
+          </>
+        )
+      ) : state === 'no-live' ? (
+        <RailNote icon={<RadioIcon className="size-4" />} title="La tienda no está transmitiendo">
+          Cuando empieces un live, los comentarios aparecen acá solos.
+        </RailNote>
+      ) : state === 'ended' ? (
+        <RailNote
+          icon={<CircleCheckIcon className="size-4" />}
+          title={live?.endedAt === undefined ? 'El live terminó' : `El live terminó a las ${clockOf(live.endedAt)}`}
+        >
+          {total === 0 ? 'No se guardó ningún comentario.' : `Se guardaron los ${total} comentarios. Ya no entran nuevos.`}
+        </RailNote>
+      ) : state === 'stopped' ? (
+        <RailNote icon={<RadioIcon className="size-4" />} title="La lectura está detenida">
+          Nadie falló: alguien la detuvo. Los comentarios leídos quedan guardados.
+        </RailNote>
+      ) : (
+        <div className="mt-2.5 flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 border border-dashed border-border p-4 text-center">
+          <TriangleAlertIcon className="size-4 text-warning" aria-hidden="true" />
+          <p className="text-xs font-medium text-foreground">No pudimos leer los comentarios</p>
+          <p className="max-w-[34ch] text-xs text-muted-foreground">No es que no haya: es que la lectura se cortó.</p>
+          {live?.failure === undefined ? null : (
+            <p className="text-[0.65rem] text-warning">
+              {live.failure.meaning} · {clockOf(live.failure.at)}
+            </p>
+          )}
+          <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={() => void retry()}>
+            {retrying ? <Spinner className="size-3.5" data-icon="inline-start" /> : null}
+            Reintentar
+          </Button>
+          {retryFailed ? <p className="text-[0.65rem] text-muted-foreground">No se pudo reintentar. Probá de nuevo en un momento.</p> : null}
+        </div>
+      )}
+    </>
+  )
 }

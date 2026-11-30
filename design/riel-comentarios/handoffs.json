@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-estados-en-el-riel.html",
+  "handoffs": {
+    "01-estados-en-el-riel.html": {
+      "status": "in_progress",
+      "queued": true,
+      "sentAt": "2026-11-30T06:03:43.418Z",
+      "startedAt": "2026-11-30T06:04:38.578Z",
+      "implementedAt": null,
+      "note": "Implementing direction 01: the four reading states take the rail's area. Query scoped by identity, then the rail in the panel."
+    }
+  }
+}
