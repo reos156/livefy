@@ -304,11 +304,13 @@ export function LiveColumn({ live, liveConnection }: {
           {status.state === 'idle' && (live.notice
             ? <Alert
               role="status"
-              className="mx-3 border-warning/40 bg-warning/10 text-left text-warning"
+              className="w-full items-start gap-y-1 border-warning/40 bg-warning/10 px-4 py-3"
             >
-              <CircleSlashIcon aria-hidden="true" />
+              {/* Only the icon, the border and the tint carry the warning: the title stays in the
+                  foreground and the description in muted, which is what keeps the box readable. */}
+              <CircleSlashIcon aria-hidden="true" className="text-warning" />
               <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
-              <AlertDescription className="text-warning/90">{live.notice}</AlertDescription>
+              <AlertDescription>{live.notice}</AlertDescription>
             </Alert>
             : <div>
               <p className="text-xs font-medium text-foreground">Ningún live conectado</p>

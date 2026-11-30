@@ -20,7 +20,8 @@
     --destructive: oklch(0.6368 0.2078 25.3313);
     --border: oklch(0.3618 0.0101 106.8928);
     --ring: oklch(0.9347 0.1825 120.5229);
-    --chart-4: oklch(0.6962 0.1306 112.3662);
+    /* Valor implementado del token: ver design/system.md. */
+    --warning: oklch(0.7800 0.1400 75.0000);
     --radius: 1rem;
     --radius-md: calc(var(--radius) * 0.8);
     --radius-lg: var(--radius);
@@ -53,11 +54,12 @@
 
   /* Variante warning sobre el Alert: misma geometría del primitivo, tinte y borde ámbar, ícono
      en el mismo tono. En tema claro el par necesita un token propio para cumplir contraste. */
-  .alert { display: grid; gap: 0.5rem; width: 100%; padding: 0.5rem 0.625rem; border: 1px solid color-mix(in oklab, var(--chart-4) 45%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--chart-4) 12%, var(--card)); color: var(--card-foreground); text-align: left; }
+  .alert { display: grid; gap: 0.25rem 0.5rem; width: 100%; padding: 0.75rem 1rem; border: 1px solid color-mix(in oklab, var(--chart-4) 45%, var(--border)); border-radius: var(--radius-lg); background: color-mix(in oklab, var(--chart-4) 12%, var(--card)); color: var(--card-foreground); text-align: left; }
   .alert-head { display: flex; align-items: center; gap: 0.5rem; }
-  .alert-head .title { font-size: 0.75rem; font-weight: 600; }
-  .alert p { font-size: 0.6875rem; color: var(--muted-foreground); }
-  .alert .icon { flex: none; color: color-mix(in oklab, var(--chart-4) 85%, var(--foreground)); }
+  .alert-head { align-items: flex-start; }
+  .alert-head .title { font-size: 0.875rem; font-weight: 500; color: var(--card-foreground); }
+  .alert p { font-size: 0.875rem; color: var(--muted-foreground); }
+  .alert .icon { flex: none; margin-top: 0.125rem; color: var(--warning); }
   .token-gap { margin-top: 1rem; max-width: 46rem; padding: 0.625rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); display: grid; gap: 0.25rem; }
   .token-gap strong { font-weight: 600; }
   .token-gap p { color: var(--muted-foreground); }
@@ -102,8 +104,8 @@
   </div>
 
   <div class="token-gap">
-    <strong>El costo que hay que decidir antes</strong>
-    <p>No existe <code>--warning</code> en <code>styles.css</code>. Esta lámina usa <code>--chart-4</code> para mostrar la idea, y el propio sistema dice que los tokens de chart no son portadores de estado. Para hacerlo bien hay que agregar un token semántico <code>--warning</code> (y su par en <code>.dark</code>) y una variante <code>warning</code> en el primitivo <code>alert</code>: es un cambio al sistema de diseño, chico pero real, y hay que aprobarlo.</p>
+    <strong>Cómo quedó resuelto</strong>
+    <p>Implementado. <code>--warning</code> quedó en <code>styles.css</code> con su par claro (<code>oklch(0.5500 0.1400 70.0000)</code>, 4,98:1) y oscuro (<code>oklch(0.7800 0.1400 75.0000)</code>, 6,85:1). El tinte se compone en el call site con el <code>Alert</code> del registry, sin agregarle variantes al primitivo.</p>
   </div>
 
   <dl class="tradeoff">
