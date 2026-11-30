@@ -50,6 +50,34 @@ const viewersShape = v.object({
   totalViewers: v.optional(v.number()),
 })
 
+type Viewers = { viewerCount: number; totalViewers?: number }
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/**
+ * The audience as the reading observed it (T4c): the last `roomUserSeq` of a batch, read from the
+ * frame's own `payload.data`. The count is only ever what the vendor reported — a frame without a
+ * finite `viewerCount` says nothing, and `null` is returned rather than a guess.
+ */
+function viewersFrom(events: readonly { type: string; payload: unknown }[]): Viewers | null {
+  for (let index = events.length - 1; index >= 0; index -= 1) {
+    const event = events[index]
+    if (event.type !== 'roomUserSeq') continue
+    const payload = event.payload
+    if (!isObject(payload) || !isObject(payload.data)) return null
+    const { viewerCount, totalViewers } = payload.data
+    // Not `typeof === 'number'`: `NaN` and `Infinity` pass that check and would be stored as a
+    // count a dashboard would render as a number the live never had.
+    if (typeof viewerCount !== 'number' || !Number.isFinite(viewerCount)) return null
+    return typeof totalViewers === 'number' && Number.isFinite(totalViewers)
+      ? { viewerCount, totalViewers }
+      : { viewerCount }
+  }
+  return null
+}
+
 const EMPTY_STATS: LiveCounters = { comments: 0, gifts: 0, likes: 0, members: 0, shares: 0 }
 
 /** The five counters, added to what the transmission already holds. */
@@ -164,11 +192,18 @@ export const ingestBatch = internalMutation({
     // Never clear a field the caller did not send: a batch that carries no `endedAt` says nothing
     // about the end of the transmission, and a batch that carries no viewers says nothing about
     // the audience. `status` and `stats` are always sent, so they are always written.
+    //
+    // The audience is derived from the reading, not from the caller (T4c): the `roomUserSeq` frames
+    // are already in `events` with their payload, so the count the wire reported wins over the
+    // argument. When a batch carried no viewer sequence it observed no audience, so the stored one
+    // is kept — `batch.viewers` only fills in when no frame spoke, which is the compatibility path
+    // the argument is kept for.
+    const viewers = viewersFrom(batch.events) ?? batch.viewers
     await ctx.db.patch(batch.liveId, {
       status: batch.status,
       stats: addCounters(live.stats, added),
       ...(batch.lastEventAt === undefined ? {} : { lastEventAt: batch.lastEventAt }),
-      ...(batch.viewers === undefined ? {} : { viewers: batch.viewers }),
+      ...(viewers === undefined ? {} : { viewers }),
       ...(batch.endedAt === undefined ? {} : { endedAt: batch.endedAt }),
       ...(batch.endReason === undefined ? {} : { endReason: batch.endReason }),
       ...(batch.failure === undefined ? {} : { failure: batch.failure }),
@@ -201,6 +236,85 @@ export const recordFailure = internalMutation({
     await ctx.db.patch(failure.liveId, {
       status: failure.status,
       failure: { code: failure.code, meaning: failure.meaning, at: failure.at },
+    })
+    return null
+  },
+})
+
+/**
+ * The birth of a transmission (S3, S5): `runSession` needs a `lives` row before it can read
+ * anything, and until now nothing in the deployment created one. Calling it twice for the same
+ * `(shopId, roomId)` answers the same transmission, which is what makes a reader idempotent when
+ * two windows race for the same live.
+ */
+export const openTransmission = internalMutation({
+  args: {
+    shopId: v.id('shops'),
+    channelHandle: v.string(),
+    roomId: v.string(),
+    now: v.number(),
+  },
+  returns: v.id('lives'),
+  handler: async (ctx, opened) => {
+    // `by_room` is on `roomId` alone, so the shop is filtered after the query: a room id is the
+    // vendor's, and two shops reading the same room are two transmissions, not one. The newest by
+    // `_creationTime` is the row a reopen continues; older ones are history.
+    const candidates = await ctx.db
+      .query('lives')
+      .withIndex('by_room', q => q.eq('roomId', opened.roomId))
+      .collect()
+    let existing: (typeof candidates)[number] | undefined
+    for (const row of candidates) {
+      if (row.shopId !== opened.shopId) continue
+      if (existing === undefined || row._creationTime > existing._creationTime) existing = row
+    }
+
+    if (existing === undefined) {
+      // `reconnecting`, not `connected`: the socket has not said anything yet, and claiming a live
+      // is being read before the handshake is the exact confusion S5 forbids ("could not read"
+      // must not look like "no comments"). It is a reading being attempted; the first batch that
+      // carries the handshake is what moves it to `connected`.
+      return await ctx.db.insert('lives', {
+        shopId: opened.shopId,
+        roomId: opened.roomId,
+        channelHandle: opened.channelHandle,
+        status: 'reconnecting',
+        startedAt: opened.now,
+      })
+    }
+
+    // Reopening a transmission must not inherit the death of the previous attempt: the end, its
+    // reason and the failure are cleared (`undefined` removes the field). What the transmission
+    // recorded — its counters, its audience, its room snapshot, its comments — is untouched, and
+    // so is `startedAt`: this is the same transmission being read again, not a new birth.
+    await ctx.db.patch(existing._id, {
+      channelHandle: opened.channelHandle,
+      status: 'reconnecting',
+      endedAt: undefined,
+      endReason: undefined,
+      failure: undefined,
+    })
+    return existing._id
+  },
+})
+
+/**
+ * The operator stopped the reading. A deliberate stop is a state, not an error (S5): the
+ * transmission is `disconnected` with the reason `STOPPED` and no `failure`, because nothing went
+ * wrong — someone decided to stop. A row that is already gone is not a case to throw on, same rule
+ * `recordFailure` follows.
+ */
+export const stopReading = internalMutation({
+  args: { liveId: v.id('lives'), at: v.number() },
+  returns: v.null(),
+  handler: async (ctx, stopped) => {
+    const live = await ctx.db.get(stopped.liveId)
+    if (live === null) return null
+
+    await ctx.db.patch(stopped.liveId, {
+      status: 'disconnected',
+      endedAt: stopped.at,
+      endReason: 'STOPPED',
     })
     return null
   },

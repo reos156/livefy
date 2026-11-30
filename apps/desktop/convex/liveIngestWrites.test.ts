@@ -70,6 +70,16 @@ const recordFailure = makeFunctionReference<
   null
 >('liveIngestWrites:recordFailure')
 
+const openTransmission = makeFunctionReference<
+  'mutation',
+  { shopId: Id<'shops'>; channelHandle: string; roomId: string; now: number },
+  Id<'lives'>
+>('liveIngestWrites:openTransmission')
+
+const stopReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
+  'liveIngestWrites:stopReading',
+)
+
 const shopRow = {
   ownerId: 'https://fixture.clerk.accounts.dev|user_first',
   name: 'Tienda Uno',
@@ -99,6 +109,22 @@ const eventOf = (type: string, eventAt = 1_796_000_000_000): EventArg => ({
   eventAt,
   receivedAt: eventAt + 40,
   payload: { event: type, data: { type, action: type === 'social' ? 'share' : undefined } },
+})
+
+// A `roomUserSeq` frame as the vendor sends it: the audience count lives in `payload.data`, and it
+// is the only place a transmission's `viewers` may come from (T4c).
+const roomUserSeqOf = (viewerCount: unknown, totalViewers?: unknown, eventAt = 1_796_000_000_000): EventArg => ({
+  type: 'roomUserSeq',
+  eventAt,
+  receivedAt: eventAt + 40,
+  payload: {
+    event: 'roomUserSeq',
+    data: {
+      type: 'roomUserSeq',
+      viewerCount,
+      ...(totalViewers === undefined ? {} : { totalViewers }),
+    },
+  },
 })
 
 async function seeded() {
@@ -145,6 +171,26 @@ const eventsOf = (t: Test, liveId: Id<'lives'>) =>
   )
 
 const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
+
+const livesOf = (t: Test) => t.run(async ctx => ctx.db.query('lives').collect())
+
+const ROOM_ID = '7711752005601594113'
+
+// The transmission a previous attempt left behind: ended, with a counted reading and a failure on
+// it. Everything a reopen must and must not touch is already here.
+const endedLiveRow = (shopId: Id<'shops'>) => ({
+  shopId,
+  roomId: ROOM_ID,
+  channelHandle: 'synthetic_user_0',
+  status: 'ended' as const,
+  startedAt: 1_795_000_000_000,
+  endedAt: 1_795_000_009_000,
+  endReason: 'STREAM_END',
+  lastEventAt: 1_795_000_008_000,
+  viewers: { viewerCount: 12 },
+  stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
+  failure: { code: 'STREAM_END', meaning: 'the live finished', at: 1_795_000_009_000 },
+})
 
 describe('ingestBatch — what the reading becomes', () => {
   it('stores every comment linked to the shop and the transmission, and counts the batch', async () => {
@@ -341,6 +387,178 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
     ).rejects.toThrow()
     expect(await commentsOf(t, liveId)).toHaveLength(0)
     expect(shopId).not.toBe(otherShop)
+  })
+})
+
+describe('openTransmission — the birth of a transmission', () => {
+  it('creates one transmission for the shop and the room, not yet claiming to be connected', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+
+    const liveId = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: ROOM_ID,
+      now: 1_796_000_000_000,
+    })
+
+    const lives = await livesOf(t)
+    expect(lives).toHaveLength(1)
+    expect(lives[0]._id).toBe(liveId)
+    // S5: the socket has not said anything yet, so the transmission is a reading being attempted —
+    // `reconnecting` — and the handshake is what will make it `connected`.
+    expect(lives[0]).toMatchObject({
+      shopId,
+      roomId: ROOM_ID,
+      channelHandle: 'synthetic_user_1',
+      status: 'reconnecting',
+      startedAt: 1_796_000_000_000,
+    })
+    expect(lives[0]).not.toHaveProperty('endedAt')
+    expect(lives[0]).not.toHaveProperty('failure')
+  })
+
+  it('is idempotent: two windows racing for the same shop and room share one transmission', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const args = { shopId, channelHandle: 'synthetic_user_1', roomId: ROOM_ID, now: 1_796_000_000_000 }
+
+    const first = await t.mutation(openTransmission, args)
+    const second = await t.mutation(openTransmission, { ...args, now: 1_796_000_060_000 })
+
+    expect(second).toBe(first)
+    expect(await livesOf(t)).toHaveLength(1)
+  })
+
+  it('reopens an ended transmission without inheriting the death of the previous attempt', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const previous = await t.run(async ctx => ctx.db.insert('lives', endedLiveRow(shopId)))
+    await t.run(async ctx =>
+      ctx.db.insert('liveComments', {
+        shopId,
+        liveId: previous,
+        direction: 'in' as const,
+        messageUuid: 'uuid-1',
+        user,
+        comment: 'hola',
+        sentAt: 1_795_000_000_500,
+        receivedAt: 1_795_000_000_540,
+      }),
+    )
+
+    const reopened = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: ROOM_ID,
+      now: 1_796_000_000_000,
+    })
+
+    expect(reopened).toBe(previous)
+    expect(await livesOf(t)).toHaveLength(1)
+
+    const live = await liveOf(t, previous)
+    expect(live?.status).toBe('reconnecting')
+    expect(live?.channelHandle).toBe('synthetic_user_1')
+    // The end of the previous attempt is not this attempt's end (S5): it is cleared, not inherited.
+    expect(live).not.toHaveProperty('endedAt')
+    expect(live).not.toHaveProperty('endReason')
+    expect(live).not.toHaveProperty('failure')
+    // The reading is reopened, not rewritten: the birth time, what was counted and what was
+    // observed stay exactly as they were.
+    expect(live?.startedAt).toBe(1_795_000_000_000)
+    expect(live?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 })
+    expect(live?.viewers).toEqual({ viewerCount: 12 })
+    expect(live?.lastEventAt).toBe(1_795_000_008_000)
+    expect(await commentsOf(t, previous)).toHaveLength(1)
+  })
+
+  // The index is on `roomId` alone, so two shops reading the same room would collide into one
+  // transmission if the shop were not part of the answer.
+  it('keeps two shops apart when they read the same room', async () => {
+    const t = convexTest(schema, modules)
+    const first = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const second = await t.run(async ctx => ctx.db.insert('shops', { ...shopRow, name: 'Tienda Dos' }))
+    const base = { channelHandle: 'synthetic_user_1', roomId: ROOM_ID, now: 1_796_000_000_000 }
+
+    const firstLive = await t.mutation(openTransmission, { ...base, shopId: first })
+    const secondLive = await t.mutation(openTransmission, { ...base, shopId: second })
+
+    expect(secondLive).not.toBe(firstLive)
+    expect(await livesOf(t)).toHaveLength(2)
+    // Each shop keeps its own on a second open, which is what proves the filter chose the row.
+    expect(await t.mutation(openTransmission, { ...base, shopId: first })).toBe(firstLive)
+    expect(await t.mutation(openTransmission, { ...base, shopId: second })).toBe(secondLive)
+    expect((await liveOf(t, secondLive))?.shopId).toBe(second)
+  })
+})
+
+describe('stopReading — the operator stopped the reading', () => {
+  it('marks the transmission disconnected and says why, and calls it no failure', async () => {
+    const { t, liveId } = await seeded()
+
+    const result = await t.mutation(stopReading, { liveId, at: 1_796_000_009_000 })
+
+    expect(result).toBeNull()
+    const live = await liveOf(t, liveId)
+    // A deliberate stop is a state, not an error (S5): `failure` stays absent.
+    expect(live).toMatchObject({
+      status: 'disconnected',
+      endedAt: 1_796_000_009_000,
+      endReason: 'STOPPED',
+    })
+    expect(live).not.toHaveProperty('failure')
+  })
+
+  it('records nothing when the transmission is already gone', async () => {
+    const { t, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.delete(liveId))
+
+    await expect(t.mutation(stopReading, { liveId, at: 1_796_000_009_000 })).resolves.toBeNull()
+  })
+})
+
+describe('ingestBatch — the audience comes from the reading (T4c)', () => {
+  it('patches viewers from the last roomUserSeq of the batch and ignores the caller’s guess', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [roomUserSeqOf(10, 100), roomUserSeqOf(5_222, 11_600_446)],
+        // The argument stays for compatibility; a value the wire did not report is not written.
+        viewers: { viewerCount: 1 },
+      }),
+    )
+
+    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+  })
+
+  it('keeps the last observed audience when a later batch observed none', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(5_222, 11_600_446)] }))
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { sequenceStart: 2, events: [eventOf('like')] }))
+
+    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+  })
+
+  it('keeps the count without a total when the frame carried no finite one', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(7, 'many')] }))
+
+    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 7 })
+  })
+
+  // A viewer sequence without a usable count says nothing about the audience: inventing a number
+  // would make the transmission assert what the wire never said.
+  it('does not invent a count from a frame that carried none', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(undefined, 100)] }))
+
+    expect(await liveOf(t, liveId)).not.toHaveProperty('viewers')
   })
 })
 
