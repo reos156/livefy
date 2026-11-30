@@ -405,3 +405,17 @@ cuerpo aprobado de la issue:
   sellado no tiene quien lo use. Si se quiere avisar sin que el dueño entre, hace falta un consumidor
   (releer el handle periódicamente) y un campo de estado; si no, conviene **dejar de guardar** el token,
   que hoy es una credencial de 365 días sin lector.
+- **L38 — T10-a entregada (2026-11-29): el token sellado tiene lector, sin cron.** Objeción del humano al
+  cron diario, aceptada con razón: el costo no era el consumo (2 llamadas HTTP y ~1 s de acción por
+  tienda) sino que **cada refresco invalida el refresh token anterior**, así que un cron diario son 365
+  oportunidades por año y por tienda de perder el vínculo para enterarse de algo que nadie puede accionar
+  hasta abrir la app. Diseño elegido por el humano: releer **al abrir la app**, con compuerta de 24 h
+  (`tiktokCheckedAt`) y fuera del camino crítico — el panel se pinta primero y la relectura corre después.
+  `convex/recheck.ts` con `recheck` sin argumentos: sin token o con la comprobación fresca devuelve
+  `{ checked: false }` sin red; si relee, refresca, sigue un renombre **sólo si el `open_id` coincide**,
+  re-sella el token rotado, actualiza el nombre y limpia el aviso; con `invalid_grant` marca
+  `tiktokReconnectRequired`, borra el token y no intenta de nuevo. En la pantalla, el aviso aparece como
+  Alert destructivo con «Reconectar» y conserva el handle y la fecha: la prueba es fechada, no se borra.
+  Además, una verificación nueva ahora limpia el aviso guardado y fecha la comprobación (`record`), porque
+  la verificación ya leyó la cuenta de TikTok. Checks: 822/822 exit 0, typecheck en las dos configuraciones
+  y build en 0. Sigue sin ejercitarse contra un TikTok real: la forma de una revocación no se midió.

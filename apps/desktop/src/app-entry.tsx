@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { useMutation, useQuery } from 'convex/react'
+import { useAction, useMutation, useQuery } from 'convex/react'
 import { Outlet, useNavigate, useSearch } from '@tanstack/react-router'
 import { WaitingScreen } from './components/waiting-screen'
 import { Panel } from './panel'
@@ -9,9 +9,13 @@ import {
   catalogFunctions,
   shopErrorMessage,
   shopFunctions,
+  tiktokConnectionFailure,
+  tiktokFunctions,
   type CatalogCategory,
   type CatalogDialCode,
   type CatalogPaymentMethod,
+  type ChannelCheck,
+  type ChannelStart,
   type ShopView,
   type WizardInput,
 } from './lib/shop-api'
@@ -59,6 +63,12 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
   footer?: ReactNode
 }) {
   const completeWizard = useMutation(shopFunctions.completeWizard)
+  // H2 (S3): the QR lives on the backend, and the two actions are the whole conversation with
+  // it. Neither the access token nor the `open_id` comes back here, and no argument names a
+  // user, a shop or a handle: the caller and the channel come from the session and the stored
+  // shop (S7, S8).
+  const startConnection = useAction(tiktokFunctions.startConnection)
+  const checkConnection = useAction(tiktokFunctions.checkConnection)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -78,6 +88,26 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
     }
   }
 
+  // The wizard owns the QR on screen and the polling; this surface only owns the two calls.
+  // Every failure becomes a closed code the block translates, so the wizard never sees a
+  // thrown error or a promise it has to interpret.
+  async function startChannelConnection(): Promise<ChannelStart> {
+    try {
+      const { scanUrl, expiresAt } = await startConnection({})
+      return { ok: true, scanUrl, expiresAt }
+    } catch (cause) {
+      return tiktokConnectionFailure(cause)
+    }
+  }
+
+  async function checkChannelConnection(): Promise<ChannelCheck> {
+    try {
+      return { ok: true, outcome: await checkConnection({}) }
+    } catch (cause) {
+      return tiktokConnectionFailure(cause)
+    }
+  }
+
   return <ShopWizard
     initial={initial}
     categories={screen.categories}
@@ -89,6 +119,8 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
     pending={pending}
     error={error}
     onSubmit={submit}
+    startChannelConnection={startChannelConnection}
+    checkChannelConnection={checkChannelConnection}
     footer={footer}
   />
 }

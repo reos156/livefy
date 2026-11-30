@@ -5,7 +5,8 @@ import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { useLiveSurface } from './lib/live-surface'
-import type { LiveConnection } from './lib/shop-api'
+import { liveStatusMessage } from './lib/shop-api'
+import type { LiveConnection, LiveStatusView } from './lib/shop-api'
 
 // Operator copy for the state the backend reports. `null` is not a state of its own:
 // it means there is no live, which the operator reads as disconnected. The top bar badge
@@ -28,6 +29,11 @@ const CHANNEL_REASON_ID = 'live-channel-reason'
 // The channel belongs to the shop, so a missing or unusable one is a fact about the shop that
 // nothing on this screen can change: both sentences state it instead of asking for a value.
 const CHANNEL_MISSING = 'Esta tienda no tiene un canal de TikTok, así que el live no se puede abrir.'
+// H2 (issue #49): declaring a channel does not prove it belongs to the shop. Until the owner
+// authorises that account with TikTok, the panel cannot open a live it cannot vouch for.
+const CHANNEL_UNVERIFIED = 'El canal de TikTok de la tienda no está verificado. Verificalo en la configuración de la tienda para abrir el live.'
+// Said out loud while the workshop key is on, so a capture test never reads as a verified shop.
+const TEST_MODE = 'Modo de pruebas: canal sin verificar'
 const CHANNEL_INVALID = 'El canal de la tienda no sirve: letras, números, punto y guion bajo, entre 2 y 24 caracteres.'
 // The rectangle the guest paints over. The retract control points at it, and retracting it
 // is what hides the guest instead of releasing it.
@@ -44,9 +50,13 @@ function channelHandle(stored: string | null): string {
   return (stored ?? '').trim().replace(/^@/, '')
 }
 
-function channelProblem(handle: string): string | null {
+function channelProblem(handle: string, verifiedAt: number | null, allowUnverified: boolean): string | null {
   if (!handle) return CHANNEL_MISSING
   if (!CHANNEL_PATTERN.test(handle)) return CHANNEL_INVALID
+  // A verified channel is the only one this panel may open: the proof is what keeps the operator
+  // from pointing the surface at another shop's live. The deployment key lifts that rule for the
+  // capture tests, and nothing else does.
+  if (verifiedAt === null && !allowUnverified) return CHANNEL_UNVERIFIED
   return null
 }
 
@@ -54,7 +64,16 @@ function channelProblem(handle: string): string | null {
 // is the shop's, and the surface lifetime has to be the panel's, because the guest is a
 // sibling of this document and only a panel unmount releases it. The hook returns that same
 // object to the bar and to the column, so both read one state.
-export function useLiveControl(channel: string | null) {
+//
+// T9 (issue #49): `open()` asks the server whether the account is broadcasting before it mounts
+// anything, because TikTok's page for an account that is off air is «El LIVE finalizó» plus
+// other shops' suggested lives. Only a confident `offline` keeps the viewer closed.
+export function useLiveControl(
+  channel: string | null,
+  verifiedAt: number | null,
+  allowUnverified: boolean,
+  checkStatus: (args: Record<string, never>) => Promise<LiveStatusView>,
+) {
   const live = useLiveSurface()
   const { status } = live
   // S1: the channel arrives from the shop record. There is no setter, because no path in
@@ -65,7 +84,17 @@ export function useLiveControl(channel: string | null) {
   // instead of whatever the shop holds once it changes.
   const [requested, setRequested] = useState<string | null>(null)
   const [opening, setOpening] = useState(false)
-  const problem = channelProblem(handle)
+  // What the last check said, as the sentence the column paints: `null` while the account is
+  // broadcasting or before anything was asked. Both the refusal and the "could not check" note
+  // ride the same reason row the power control points at.
+  const [notice, setNotice] = useState<string | null>(null)
+  const problem = channelProblem(handle, verifiedAt, allowUnverified)
+  // The bar paints the account only while it is proven: an unverified handle is not this shop's
+  // channel, so showing it would name an account the panel refuses to open.
+  const verified = verifiedAt !== null
+  // The bar names the account while it is proven, or while the workshop key is on and the panel
+  // says so. Without either, naming it would present an unproven account as the shop's channel.
+  const named = verified || allowUnverified
   // The shop's channel is the only way in, so the button stays inert until what it would
   // open is a channel main will accept.
   const canOpen = live.available && !problem && !status.mounted && !opening
@@ -74,10 +103,34 @@ export function useLiveControl(channel: string | null) {
     if (!canOpen) return
     setOpening(true)
     try {
+      const answer = await checkBroadcast()
+      // The sentence for this answer: the fact that the account is off air, or the note that the
+      // check itself could not be made. `live` clears it.
+      setNotice(liveStatusMessage(answer))
+      // A confident `offline` is the only answer that keeps the viewer closed. Everything else —
+      // including every `unknown` reason — mounts exactly as it did before this check existed,
+      // so an outage or an expired key never leaves the operator without the live.
+      if (answer.state === 'offline') return
       await live.mount(handle)
       setRequested(handle)
     } finally {
       setOpening(false)
+    }
+  }
+
+  // The check is the server's: it reads the shop's channel from the stored shop and the TikTools
+  // key from the deployment, and the renderer only receives the closed state. A check that throws
+  // — an unreachable deployment, an action this build does not have yet — is the `unknown` state,
+  // so it opens the viewer instead of taking the panel down with it.
+  async function checkBroadcast(): Promise<LiveStatusView> {
+    try {
+      const answer = await checkStatus({})
+      // Reading the answer inside the guard is deliberate: a deployment that lags this renderer
+      // answers something this build cannot read, and that is an unknown check too.
+      if (answer.state === 'live' || answer.state === 'offline') return answer
+      return { state: 'unknown', reason: answer.reason }
+    } catch {
+      return { state: 'unknown', reason: 'failed' }
     }
   }
 
@@ -91,7 +144,7 @@ export function useLiveControl(channel: string | null) {
     await open()
   }
 
-  return { ...live, handle, requested, opening, problem, canOpen, open, toggle }
+  return { ...live, handle, requested, opening, problem, notice, canOpen, open, toggle, verified, named, testMode: allowUnverified && !verified }
 }
 
 export type LiveControl = ReturnType<typeof useLiveControl>
@@ -105,19 +158,24 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
     return <Button disabled aria-describedby="first-live-note">Conectá tu primer live</Button>
   }
   // The explanation only exists while there is one to give, so the button never points at an
-  // element that was not rendered.
-  const reasonId = live.problem ? CHANNEL_REASON_ID : undefined
+  // element that was not rendered. A blocking problem comes first: it is about the channel the
+  // shop declares, and the check never ran in that case.
+  const reason = live.problem ?? live.notice
+  const reasonId = reason ? CHANNEL_REASON_ID : undefined
   // The channel that is open, or the one the shop declares while there is none. Both are the
   // shop's; the bar only ever reads it.
   const channel = live.requested ?? live.handle
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
     {/* A shop with no channel has nothing to state here: the column carries the reason and the
         power control points at it, so the bar does not paint an empty arroba. */}
-    {channel && <p className="flex min-w-0 items-center gap-1.5">
+    {channel && live.named && <p className="flex min-w-0 items-center gap-1.5">
       {/* The arroba is a fixed part of the handle, never something the operator types. */}
       <span aria-hidden="true" className="text-muted-foreground">@</span>
       <span className="truncate font-medium text-foreground">{channel}</span>
     </p>}
+    {/* The workshop key is announced, never implied: an unverified channel opened for a capture
+        test must not read as a shop whose account was proven. */}
+    {live.testMode && <p className="text-xs text-muted-foreground">{TEST_MODE}</p>}
     {/* A power glyph instead of a label: it carries the same action in both states and the
         button reports which one it is doing. The name and the pressed state are what assistive
         technology reads, so the icon is never the only signal. */}
@@ -145,6 +203,9 @@ export function LiveColumn({ live, liveConnection }: {
   liveConnection: LiveConnection | null
 }) {
   const { status, report, setVisible } = live
+  // The reason row carries the blocking problem, or what the last check said. It exists while
+  // there is something to say and the bar points at it only then.
+  const reason = live.problem ?? live.notice
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
@@ -197,7 +258,7 @@ export function LiveColumn({ live, liveConnection }: {
             explanation is not carried by an attribute alone. These rows carry their own inset:
             the frame below stays flush with the region, because the guest covers it whole. */}
         {live.available
-          ? live.problem && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{live.problem}</p>
+          ? reason && <p id={CHANNEL_REASON_ID} className={STATUS_ROW}>{reason}</p>
           : <p id="first-live-note" className={STATUS_ROW}>La conexión de lives llega en la próxima etapa.</p>}
         {status.state === 'failed' && <Alert variant="destructive" role="alert" className="mx-3">
           <AlertDescription>{`TikTok no cargó: ${status.reason}. Revisá la conexión y reintentá.`}</AlertDescription>

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
-import { useQuery } from 'convex/react'
+import { useAction, useQuery } from 'convex/react'
 import { cn } from 'cn'
 import {
   ChevronsLeftIcon,
@@ -21,7 +21,7 @@ import { Separator } from '@/components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { LogoutButton, useLogout } from './lib/session'
-import { dashboardFunctions, shopFunctions, type LiveConnection } from './lib/shop-api'
+import { configFunctions, dashboardFunctions, liveFunctions, recheckFunctions, reconnectNotice, shopFunctions, type LiveConnection } from './lib/shop-api'
 import { WaitingScreen } from './components/waiting-screen'
 import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
 
@@ -518,6 +518,28 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   // same shop record the entry screen already subscribes to, so the channel comes from one
   // source and no operator input can name a different one.
   const shop = useQuery(shopFunctions.current)
+  // Read from the server: the renderer cannot turn the workshop key on by itself.
+  const gate = useQuery(configFunctions.liveGate)
+  // T9: whether the shop's account is broadcasting is a server question — the TikTools key is a
+  // deployment secret — so the control is handed the action and only ever receives its state.
+  const checkStatus = useAction(liveFunctions.checkStatus)
+  // T10: the re-read of that connection, fired once when the app opens for this shop. It rotates
+  // the refresh token on the backend, so it runs behind the painted panel and never on this path.
+  const recheck = useAction(recheckFunctions.recheck)
+  const recheckLatest = useRef(recheck)
+  recheckLatest.current = recheck
+  useEffect(() => {
+    // Fire and forget, deliberately: no await on the render path, no spinner and no gate. A
+    // rejection is swallowed because this is a maintenance read — an unreachable deployment, a
+    // module it does not have yet — and none of that is a reason to break the panel.
+    void (async () => {
+      try {
+        await recheckLatest.current({})
+      } catch {
+        // Nothing to say and nothing to retry here: the next open asks again.
+      }
+    })()
+  }, [])
   // Session-only chrome state: the rail, the theme and the column widths are remembered
   // while the panel is mounted, which is all the operator asked for.
   const [collapsed, setCollapsed] = useState(false)
@@ -525,7 +547,7 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const narrow = useNarrowWorkspace()
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
-  const live = useLiveControl(shop?.tiktokBotHandle ?? null)
+  const live = useLiveControl(shop?.tiktokBotHandle ?? null, shop?.tiktokVerifiedAt ?? null, gate?.allowUnverifiedChannel === true, checkStatus)
   // The guest is positioned from the rectangle the live column reports, and `ResizeObserver`
   // only sees size changes: collapsing or expanding the sidebar moves the column by the
   // sidebar's width without changing the column's own width, so the toggle has to re-report
@@ -576,6 +598,15 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
             live of one shop out of another shop's panel. The column below keeps the surface it
             opens. */}
         <LiveChannelBar live={live} />
+        {/* T10: TikTok stopped accepting the verified account. It is a notice and not a gate — the
+            channel is still the last one proven, so the button next to it keeps opening the live —
+            and it sits with the channel it is about, in the row that names it. */}
+        {shop?.tiktokReconnectRequired === true && <p
+          data-slot="channel-reconnect"
+          className="min-w-0 text-xs text-pretty text-destructive"
+        >
+          <strong className="font-semibold">{reconnectNotice('panel').title}</strong>{'. '}{reconnectNotice('panel').body}
+        </p>}
         <span className="flex-1" />
         {/* Frameless on purpose: the state is a label, not a control, so it sits in the bar like
             the shop name instead of reading as one more button. */}

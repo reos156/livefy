@@ -217,6 +217,10 @@ export const record = internalMutation({
       tiktokVerifiedAt: args.verifiedAt,
       tiktokVerifiedBy: args.ownerId,
       tiktokRefreshTokenSealed: args.refreshTokenSealed,
+      // The verification read this account from TikTok, so it is also the freshest check the shop
+      // has: a stale «hay que reconectar» from an earlier revoked access stops applying here.
+      tiktokCheckedAt: args.verifiedAt,
+      tiktokReconnectRequired: undefined,
     })
 
     // The QR that produced this write is spent, so the attempt goes with it. It is deleted here

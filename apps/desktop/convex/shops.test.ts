@@ -9,6 +9,21 @@ const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': ()
 const current = makeFunctionReference<'query'>('shops:current')
 const completeWizard = makeFunctionReference<'mutation'>('shops:completeWizard')
 const seedCatalog = makeFunctionReference<'mutation'>('catalog:seedCatalog')
+// A verification is written by the QR flow, which lives in another module; this suite calls it to
+// prove what a later read of the shop publishes.
+const recordVerification = makeFunctionReference<
+  'mutation',
+  {
+    ownerId: string
+    handle: string
+    openId: string
+    displayName: string
+    verifiedAt: number
+    refreshTokenSealed: string
+    token: string
+  },
+  null
+>('tiktok:record')
 
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
@@ -507,5 +522,80 @@ describe('a verification survives only the channel it proved', () => {
     expect(row.tiktokOpenId).toBe('open-1')
     // Same account, so the token it was verified with is still the right one.
     expect(row.tiktokRefreshTokenSealed).toBe('v1.aXY=.Y2lwaGVydGV4dA==')
+  })
+})
+
+describe('the re-read of the connection on the public view (T10)', () => {
+  // The screens get one fact: whether the shop has to reconnect. `null` would be a third state
+  // nobody can act on, so the view answers `false` for a healthy shop — and for one that was never
+  // re-read, which is not a shop that needs anything.
+  const CHECKED_AT = 1700000005000
+
+  async function flaggedShop() {
+    const t = await seeded()
+    await t.run(async ctx => {
+      await ctx.db.insert('shops', {
+        ...wizardInput,
+        ownerId: first.tokenIdentifier,
+        tiktokBotHandle: 'balespi.import1',
+        tiktokDisplayName: 'Balespi Import',
+        tiktokOpenId: 'open-1',
+        tiktokVerifiedAt: 1700000000000,
+        tiktokVerifiedBy: first.tokenIdentifier,
+        tiktokRefreshTokenSealed: 'v1.aXY=.Y2lwaGVydGV4dA==',
+        tiktokCheckedAt: CHECKED_AT,
+        tiktokReconnectRequired: true,
+        wizardCompletedAt: 1,
+        updatedAt: 1,
+      })
+    })
+    return t
+  }
+
+  it('answers false for a shop that was never re-read', async () => {
+    const t = await seeded()
+    const shop = await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'balespi.import1' })
+    expect(shop.tiktokReconnectRequired).toBe(false)
+  })
+
+  it('publishes the flag the last read set, and nothing about the read itself', async () => {
+    const shop = await (await flaggedShop()).withIdentity(first).query(current, {})
+    expect(shop?.tiktokReconnectRequired).toBe(true)
+    // The date of the read and the sealed credential behind it stay server-side.
+    expect(shop).not.toHaveProperty('tiktokCheckedAt')
+    expect(shop).not.toHaveProperty('tiktokRefreshTokenSealed')
+  })
+
+  // The verification write does not carry this column, so what stops a fresh proof from reading as
+  // a shop that still needs to reconnect is the order of the two facts: TikTok authorising the
+  // account again is later than the read that found it unreachable, and the finding is history.
+  // The finding belongs to the account it was about: replacing the channel drops it with the rest
+  // of the audit, instead of asking the owner to reconnect the account they just replaced.
+  it('drops the finding when the owner replaces the channel it was about', async () => {
+    const t = await flaggedShop()
+    await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, tiktokBotHandle: 'otra.cuenta' })
+
+    const row = await t.run(async ctx => (await ctx.db.query('shops').collect())[0])
+    expect(row.tiktokReconnectRequired).toBeUndefined()
+    expect(row.tiktokCheckedAt).toBeUndefined()
+    expect((await t.withIdentity(first).query(current, {}))?.tiktokReconnectRequired).toBe(false)
+  })
+
+  it('stops publishing the flag once a new verification proves the account again', async () => {
+    const t = await flaggedShop()
+    await t.mutation(recordVerification, {
+      ownerId: first.tokenIdentifier,
+      handle: 'balespi.import1',
+      openId: 'open-1',
+      displayName: 'Balespi Import',
+      verifiedAt: CHECKED_AT + 1,
+      refreshTokenSealed: 'v1.bXY=.bmV3Y2lwaGVy',
+      token: 'qr-token-1',
+    })
+
+    const shop = await t.withIdentity(first).query(current, {})
+    expect(shop?.tiktokReconnectRequired).toBe(false)
+    // The proof that just happened is the one the screen paints, with its own date.
+    expect(shop?.tiktokVerifiedAt).toBe(CHECKED_AT + 1)
   })
 })

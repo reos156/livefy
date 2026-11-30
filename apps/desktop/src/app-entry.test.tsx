@@ -9,6 +9,10 @@ const data = vi.hoisted(() => ({
   paymentMethods: [] as unknown,
   dialCodes: [] as unknown,
   mutation: vi.fn(async () => null),
+  // The two actions of the QR connection. Nothing in this suite reaches a live backend: the
+  // first-run screen has no channel to verify, so neither is ever called here.
+  startConnection: vi.fn(async () => ({ scanUrl: 'https://www.tiktok.com/login/qr', expiresAt: 0 })),
+  checkConnection: vi.fn(async () => ({ state: 'pending' as const })),
 }))
 vi.mock('convex/react', async () => {
   // The renderer subscribes with real function references; the name inside one is the only
@@ -23,7 +27,17 @@ vi.mock('convex/react', async () => {
     'catalog:paymentMethods': () => data.paymentMethods,
     'catalog:dialCodes': () => data.dialCodes,
   }
-  return { useQuery: (ref: object) => answers[referenced(ref)]?.(), useMutation: () => data.mutation }
+  // Each action answers its own contract: the screen asks for one QR and then polls it, and a
+  // double that confused the two would look like a screen that connects by itself.
+  const actions: Record<string, () => unknown> = {
+    'tiktok:startConnection': () => data.startConnection,
+    'tiktok:checkConnection': () => data.checkConnection,
+  }
+  return {
+    useQuery: (ref: object) => answers[referenced(ref)]?.(),
+    useMutation: () => data.mutation,
+    useAction: (ref: object) => actions[referenced(ref)]?.(),
+  }
 })
 
 import { AppEntry } from './app-entry'
@@ -43,8 +57,10 @@ const dialCodes: CatalogDialCode[] = [{ iso2: 'CO', label: 'Colombia', dial: '+5
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  window.history.replaceState({}, '', '/')
   Object.assign(data, { shop: null, categories: [], paymentMethods: [], dialCodes: [] })
 })
+
 
 // The whole form, filled the way an operator fills it, up to the save control of step 3.
 // The channel is mandatory, so step 1 does not open without it.
@@ -128,5 +144,20 @@ describe('app entry — a rejected save', () => {
     expect(within(alert).getByText('Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.')).toBeTruthy()
     // The generic fallback does not stand in for a sentence the backend already named.
     expect(screen.queryByText(/No se perdió nada de lo que cargaste/)).toBeNull()
+  })
+})
+
+// The channel connection belongs to the backend actions now that TikTok's QR replaces the
+// Clerk trip (decision L33). A mount that started one by itself would open a QR nobody asked
+// for, so this is the guard the removed return effect left behind.
+describe('app entry — the channel connection', () => {
+  it('starts no connection on an ordinary mount', async () => {
+    Object.assign(data, { categories, paymentMethods, dialCodes })
+    render(<AppEntry />)
+
+    expect(await screen.findByRole('heading', { name: 'Configurá tu tienda' })).toBeTruthy()
+    // No QR is requested and nothing is polled until the owner asks to connect.
+    expect(data.startConnection).not.toHaveBeenCalled()
+    expect(data.checkConnection).not.toHaveBeenCalled()
   })
 })

@@ -1,0 +1,28 @@
+{
+  "title": "Configuración de tienda — conectar y verificar la cuenta de TikTok del canal",
+  "brief": "En el paso 1 «Tu tienda» del wizard, el canal de TikTok ya se declara como valor con «Cambiar» (dirección 03 de tienda-canal-tiktok). H2 agrega la acción del dueño que autoriza la cuenta de la tienda con TikTok y verifica contra la API el handle declarado, escribiendo además el open_id y la auditoría de quién y cuándo. Hay que decidir cómo se ve esa verificación y sus estados: sin verificar, autorizando, verificado, la cuenta conectada no coincide con la declarada, falta el permiso user.info.profile y acceso revocado.",
+  "feature": "odd/tasks/live-channel-binding.md",
+  "artboards": [
+    {
+      "file": "01-linea-de-estado.html",
+      "title": "La verificación como línea de estado",
+      "tradeoff": "Huella mínima: el campo no gana superficies y el estado cabe en una frase con su acción al final. Seis estados comprimidos en copy que hay que escribir con cuidado, y la fecha de auditoría no tiene forma propia.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "02-bloque-de-verificacion.html",
+      "title": "El bloque de verificación con su propia superficie",
+      "tradeoff": "Estado y auditoría legibles de un vistazo, con fecha, cuenta y quién verificó como dato etiquetado. Agrega peso vertical y una segunda superficie dentro de un paso de formulario que ya es largo.",
+      "width": 1440,
+      "height": 1100
+    },
+    {
+      "file": "03-canal-es-una-cuenta.html",
+      "title": "El canal es una cuenta, no un campo",
+      "tradeoff": "La garantía de propiedad es la más visible: retrato, nombre visible y handle de TikTok juntos, y conectar como acción principal. Es el cambio más grande sobre la pantalla ya aceptada y vuelve más lento el camino de sólo declarar.",
+      "width": 1440,
+      "height": 1100
+    }
+  ]
+}

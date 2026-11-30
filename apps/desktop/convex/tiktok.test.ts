@@ -544,6 +544,20 @@ describe('tiktok.record — the verified identity is written only where it was c
     expect(row?.tiktokRefreshTokenSealed).toBeUndefined()
   })
 
+  // T10: a verification reads the account from TikTok, so it is also the freshest check the shop
+  // has. A «hay que reconectar» left by an older revoked access stops applying here, and the
+  // stored flag must go with it — a reader rule alone would keep the row lying.
+  it('clears a stored reconnect flag and dates the check with the verification', async () => {
+    const flagged = { ...shopRow(first.tokenIdentifier, 'balespi.import1'), tiktokReconnectRequired: true }
+    const { t, shopId } = await seeded(flagged)
+
+    await t.mutation(record, { ownerId: first.tokenIdentifier, ...verifiedRow })
+
+    const row = await shopRowOf(t, shopId)
+    expect(row?.tiktokReconnectRequired).toBeUndefined()
+    expect(row?.tiktokCheckedAt).toBe(1_700_000_000_000)
+  })
+
   it('accepts a case difference and stores TikTok’s casing', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
     await t.mutation(record, { ownerId: first.tokenIdentifier, ...verifiedRow })

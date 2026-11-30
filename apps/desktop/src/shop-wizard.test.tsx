@@ -1,7 +1,17 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import QRCode from 'qrcode'
 import { ShopWizard } from './shop-wizard'
-import type { CatalogCategory, CatalogDialCode, CatalogPaymentMethod, ShopView } from './lib/shop-api'
+import {
+  tiktokConnectionMessage,
+  type CatalogCategory,
+  type CatalogDialCode,
+  type CatalogPaymentMethod,
+  type ChannelCheck,
+  type ChannelStart,
+  type ShopView,
+  type TiktokCode,
+} from './lib/shop-api'
 
 // The session control the operator sees belongs to the surface that hosts the wizard, so
 // "the form paints no sign-out" is only observable through the screen the app renders.
@@ -24,7 +34,14 @@ vi.mock('convex/react', async () => {
     'catalog:paymentMethods': () => screenData.paymentMethods,
     'catalog:dialCodes': () => screenData.dialCodes,
   }
-  return { useQuery: (ref: object) => answers[referenced(ref)]?.(), useMutation: () => vi.fn() }
+  return {
+    useQuery: (ref: object) => answers[referenced(ref)]?.(),
+    useMutation: () => vi.fn(),
+    // No session and no backend in this suite: the host is the screen under test, which
+    // receives the two connection calls as props. The entry screen mounts them, and the
+    // first-run case below never reaches either.
+    useAction: () => vi.fn(),
+  }
 })
 import { AppEntry } from './app-entry'
 
@@ -84,6 +101,9 @@ const shop: ShopView = {
   paymentData: [{ slug: 'nequi', value: '3005089676' }],
   whatsapp: { dialCode: '+57', number: '3001234567' },
   tiktokBotHandle: '@livefy_tienda_uno',
+  // Nothing has read that account from TikTok in this fixture, so there is no name to show.
+  tiktokDisplayName: null,
+  tiktokVerifiedAt: null,
   whatsappBotNumber: '3001234567',
 }
 
@@ -179,8 +199,9 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     expect(screen.queryByRole('textbox', { name: CHANNEL })).toBeNull()
     // Editing is a decision the owner takes, not the state the field opens in.
     expect(within(row).getByRole('button', { name: 'Cambiar' })).toBeTruthy()
-    // The row reserves the place of the verification action (T3) without offering it.
-    expect(within(row).queryByRole('button', { name: /conectar con tiktok/i })).toBeNull()
+    // The verification action the row reserved lives here now: the channel is proven by
+    // authorising with TikTok, so that is the block's primary action.
+    expect(within(row).getByRole('button', { name: 'Conectar con TikTok' })).toBeTruthy()
   })
 
   it('opens the field unasked when the shop has no channel', () => {
@@ -284,6 +305,503 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     fireEvent.change(input, { target: { value: 'balespi.import' } })
     expect(screen.queryByText(INVALID)).toBeNull()
     expect(input.getAttribute('aria-invalid')).toBeNull()
+  })
+})
+
+describe('shop wizard — la cuenta de TikTok y su verificación', () => {
+  const CHANNEL = 'Canal de TikTok de la tienda'
+  // One fixed moment, so the countdown, the audit date and the mocked clock agree.
+  const NOW = new Date(2026, 10, 29, 14, 32).getTime()
+  const VERIFIED = `Verificado el ${new Date(NOW).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })} · verificó el dueño de la tienda`
+  // What the backend hands back: the URL the owner scans and the instant the window closes.
+  // The 183 seconds are TikTok's own, measured against the sandbox (L34).
+  const SCAN_URL = 'https://www.tiktok.com/login/qr?authType=1&client_ticket=ticket_1'
+  const WINDOW_MS = 183_000
+  const COUNTDOWN = 'Te quedan 3:03 para escanearlo.'
+
+  // The block itself, as the operator reads it: the group the field declares.
+  function account() {
+    return screen.getByRole('group', { name: CHANNEL })
+  }
+
+  function scanImage() {
+    return account().querySelector('[data-slot="shop-channel-qr"]') as HTMLImageElement | null
+  }
+
+  // Both actions are the host's; here they are the closed answers the block paints. Nothing in
+  // this suite reaches a backend or a network.
+  function renderChannel(
+    answers: { start?: () => Promise<ChannelStart>; check?: () => Promise<ChannelCheck> } = {},
+    props: Partial<Parameters<typeof ShopWizard>[0]> = {},
+  ) {
+    const start = vi.fn(answers.start ?? (async (): Promise<ChannelStart> => ({ ok: true, scanUrl: SCAN_URL, expiresAt: NOW + WINDOW_MS })))
+    const check = vi.fn(answers.check ?? (async (): Promise<ChannelCheck> => ({ ok: true, outcome: { state: 'pending' } })))
+    const onSubmit = renderWizard({ initial: shop, startChannelConnection: start, checkChannelConnection: check, ...props })
+    return { start, check, onSubmit }
+  }
+
+  async function clickConnect(name = 'Conectar con TikTok') {
+    fireEvent.click(screen.getByRole('button', { name }))
+    await flush()
+  }
+
+  // Fake timers everywhere: the poll and the countdown are the behaviour under test, so the
+  // suite advances time instead of waiting for it.
+  async function flush() {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  }
+
+  async function advance(ms: number) {
+    await act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads an unverified channel as an account, with connecting as its primary action', () => {
+    renderChannel()
+
+    const block = account()
+    expect(within(block).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(block).getByText('Sin verificar')).toBeTruthy()
+    // The portrait is the account's first letter, never an image that could fail to load.
+    const portrait = block.querySelector('[data-slot="shop-channel-portrait"]') as HTMLElement
+    expect(portrait.textContent).toBe('L')
+    expect(portrait.getAttribute('aria-hidden')).toBe('true')
+    expect(block.querySelector('img')).toBeNull()
+    // Connecting is the block's primary action; «Cambiar» stays available as the secondary one.
+    const connect = within(block).getByRole('button', { name: 'Conectar con TikTok' })
+    expect(connect.className).toContain('bg-primary')
+    expect(within(block).getByRole('button', { name: 'Cambiar' })).toBeTruthy()
+  })
+
+  it('never starts a second poll while one is still in flight', async () => {
+    // Overlapping polls let a slower answer repaint the block after a real verification: TikTok
+    // answers `utilised` once the code is consumed. One poll in flight at a time is what keeps
+    // the answer that verified from being overwritten.
+    let resolveFirst: (answer: ChannelCheck) => void = () => undefined
+    const first = new Promise<ChannelCheck>(resolve => { resolveFirst = resolve })
+    const { check } = renderChannel({ check: () => first })
+
+    await clickConnect()
+    await advance(3000)
+    await advance(3000)
+
+    expect(check).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirst({ ok: true, outcome: { state: 'verified', handle: 'livefy_tienda_uno', displayName: 'Livefy Tienda Uno', verifiedAt: NOW } })
+      await Promise.resolve()
+    })
+    expect(within(account()).getByText('Verificado')).toBeTruthy()
+  })
+
+  it('shows the account as an identity once TikTok confirms it, with its audit line', () => {
+    renderChannel({}, {
+      initial: { ...shop, tiktokDisplayName: 'Livefy Tienda Uno', tiktokVerifiedAt: NOW },
+    })
+
+    const block = account()
+    expect(within(block).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(block).getByText('Livefy Tienda Uno')).toBeTruthy()
+    expect(within(block).getByText('Verificado')).toBeTruthy()
+    expect(within(block).getByText(VERIFIED)).toBeTruthy()
+    // The name lives on the portrait too, as the account's first letter.
+    expect((block.querySelector('[data-slot="shop-channel-portrait"]') as HTMLElement).textContent).toBe('L')
+  })
+
+  it('collapses the field into the account when the handle is left, unverified', () => {
+    // Agreed with the human: leaving the field is finishing the edit, so the channel becomes the
+    // account the block shows — without a verification, because none happened.
+    renderChannel({}, { initial: { ...shop, tiktokBotHandle: null } })
+
+    const input = screen.getByRole('textbox', { name: CHANNEL })
+    fireEvent.change(input, { target: { value: 'mundokawaii.col' } })
+    fireEvent.blur(input)
+
+    const block = account()
+    expect(within(block).getByText('@mundokawaii.col')).toBeTruthy()
+    expect(within(block).getByText('Sin verificar')).toBeTruthy()
+    expect(within(block).queryByText(VERIFIED)).toBeNull()
+    expect(within(block).getByRole('button', { name: 'Conectar con TikTok' })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: CHANNEL })).toBeNull()
+  })
+
+  it('keeps the field open when it is left empty, because a shop cannot lose its channel', () => {
+    renderChannel({}, { initial: { ...shop, tiktokBotHandle: null } })
+
+    const input = screen.getByRole('textbox', { name: CHANNEL })
+    fireEvent.change(input, { target: { value: '   ' } })
+    fireEvent.blur(input)
+
+    expect(screen.getByRole('textbox', { name: CHANNEL })).toBeTruthy()
+    expect(screen.getByText('Ingresá el canal de TikTok de la tienda.', { selector: '#shop-channel-error' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Conectar con TikTok' })).toBeNull()
+  })
+
+  it('keeps the field open when it is left with a handle the backend would refuse', () => {
+    renderChannel({}, { initial: { ...shop, tiktokBotHandle: null } })
+
+    const input = screen.getByRole('textbox', { name: CHANNEL })
+    fireEvent.change(input, { target: { value: 'balespi-import' } })
+    fireEvent.blur(input)
+
+    expect(screen.getByRole('textbox', { name: CHANNEL })).toBeTruthy()
+    expect(screen.getByText('Usá entre 2 y 24 caracteres con letras, números, punto o guion bajo, y al menos una letra o número.', { selector: '#shop-channel-error' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Conectar con TikTok' })).toBeNull()
+  })
+
+  it('stops claiming the previous verification once the handle names another account', () => {
+    renderChannel({}, {
+      initial: { ...shop, tiktokDisplayName: 'Livefy Tienda Uno', tiktokVerifiedAt: NOW },
+    })
+
+    fireEvent.click(within(account()).getByRole('button', { name: 'Cambiar' }))
+    const input = screen.getByRole('textbox', { name: CHANNEL })
+    fireEvent.change(input, { target: { value: 'otra.cuenta' } })
+    fireEvent.blur(input)
+
+    const block = account()
+    expect(within(block).getByText('@otra.cuenta')).toBeTruthy()
+    expect(within(block).getByText('Sin verificar')).toBeTruthy()
+    expect(within(block).queryByText(VERIFIED)).toBeNull()
+    expect(within(block).queryByText('Verificado')).toBeNull()
+  })
+
+  it('keeps the confirmed name when the stored handle carries TikTok’s own casing', () => {
+    // The verification writes TikTok's casing back, and the form still holds the one that was
+    // typed: the account is the same one, so its name is still the one to show.
+    renderChannel({}, {
+      initial: {
+        ...shop,
+        tiktokBotHandle: 'Livefy_Tienda_Uno',
+        tiktokDisplayName: 'Livefy Tienda Uno',
+        tiktokVerifiedAt: NOW,
+      },
+    })
+
+    expect(within(account()).getByText('Livefy Tienda Uno')).toBeTruthy()
+  })
+
+  it('keeps the account readable while the code is being asked for', async () => {
+    let answer!: (started: ChannelStart) => void
+    renderChannel({ start: () => new Promise<ChannelStart>(resolve => { answer = resolve }) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
+    await flush()
+
+    const waiting = screen.getByRole('button', { name: /esperando a tiktok/i })
+    expect((waiting as HTMLButtonElement).disabled).toBe(true)
+    expect(waiting.querySelector('[data-slot="spinner"]')).not.toBeNull()
+    // The account does not vanish while it is being connected, and no QR is claimed yet.
+    expect(within(account()).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(account()).getByText('Autorizando')).toBeTruthy()
+    expect(scanImage()).toBeNull()
+
+    await act(async () => {
+      answer({ ok: true, scanUrl: SCAN_URL, expiresAt: NOW + WINDOW_MS })
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    expect(within(account()).getByText('Esperando escaneo')).toBeTruthy()
+  })
+
+  it('opens the QR inside the block, drawn from the URL the backend returned, and counts its window', async () => {
+    const { start } = renderChannel()
+
+    await clickConnect()
+
+    // The action takes no arguments: the shop and the channel come from the session (S7, S8).
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(start.mock.calls[0]).toHaveLength(0)
+
+    const image = scanImage() as HTMLImageElement
+    expect(image.tagName).toBe('IMG')
+    expect(image.getAttribute('alt')).toContain('QR')
+    // The same code the renderer draws, from exactly the URL that arrived: an image that was not
+    // derived from `scanUrl` would not match this byte for byte.
+    const svg = await QRCode.toString(SCAN_URL, { type: 'svg', margin: 1 })
+    expect(image.getAttribute('src')).toBe(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`)
+    expect(within(account()).getByText('Escaneá este código con la app de TikTok')).toBeTruthy()
+    expect(within(account()).getByText(COUNTDOWN)).toBeTruthy()
+    expect(within(account()).getByText('Esperando escaneo')).toBeTruthy()
+
+    // The countdown comes from TikTok's own `expiresAt`, not from a duration assumed here.
+    await advance(1000)
+    expect(within(account()).getByText('Te quedan 3:02 para escanearlo.')).toBeTruthy()
+  })
+
+  it('polls while waiting and stops the timer on the verified outcome', async () => {
+    const check = vi.fn()
+      .mockResolvedValueOnce({ ok: true, outcome: { state: 'scanned' } })
+      .mockResolvedValueOnce({
+        ok: true,
+        outcome: { state: 'verified', handle: 'livefy_tienda_uno', displayName: 'Livefy Tienda Uno', verifiedAt: NOW },
+      })
+    renderChannel({ check })
+
+    await clickConnect()
+    // Nothing is polled before the first interval: opening the QR is not a poll.
+    expect(check).not.toHaveBeenCalled()
+
+    await advance(2500)
+    expect(check).toHaveBeenCalledTimes(1)
+    // The scan reached TikTok and the phone is confirming: still the same QR, said out loud.
+    expect(within(account()).getByText('Confirmá en TikTok')).toBeTruthy()
+    expect(within(account()).getByText('Escaneaste el código: confirmá en TikTok')).toBeTruthy()
+    expect(scanImage()).not.toBeNull()
+
+    await advance(2500)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(within(account()).getByText('Verificado')).toBeTruthy()
+    expect(within(account()).getByText(VERIFIED)).toBeTruthy()
+    // The QR and its window are gone with the wait.
+    expect(scanImage()).toBeNull()
+
+    // A terminal outcome clears the timer: nothing keeps polling a connection that finished.
+    await advance(30_000)
+    expect(check).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the same QR alive on the two codes the backend marks retryable', async () => {
+    const check = vi.fn()
+      .mockResolvedValueOnce({ ok: false, code: 'tiktok-check-failed', retryable: true })
+      .mockResolvedValueOnce({ ok: false, code: 'tiktok-unavailable', retryable: true })
+      .mockResolvedValue({
+        ok: true,
+        outcome: { state: 'verified', handle: 'livefy_tienda_uno', displayName: 'Livefy Tienda Uno', verifiedAt: NOW },
+      })
+    renderChannel({ check })
+
+    await clickConnect()
+
+    await advance(2500)
+    expect(check).toHaveBeenCalledTimes(1)
+    // TikTok could not answer yet, so the screen neither abandons the scan nor accuses anyone.
+    expect(within(account()).getByText('Esperando escaneo')).toBeTruthy()
+    expect(scanImage()).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await advance(2500)
+    expect(check).toHaveBeenCalledTimes(2)
+    expect(scanImage()).not.toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+
+    await advance(2500)
+    expect(within(account()).getByText('Verificado')).toBeTruthy()
+  })
+
+  it('clears the poll when the screen goes away', async () => {
+    const start = vi.fn(async () => ({ ok: true as const, scanUrl: SCAN_URL, expiresAt: NOW + WINDOW_MS }))
+    const check = vi.fn(async (): Promise<ChannelCheck> => ({ ok: true, outcome: { state: 'pending' } }))
+    const { unmount } = render(
+      <ShopWizard
+        initial={shop}
+        categories={categories}
+        paymentMethods={paymentMethods}
+        dialCodes={dialCodes}
+        onSubmit={vi.fn()}
+        startChannelConnection={start}
+        checkChannelConnection={check}
+      />,
+    )
+
+    await clickConnect()
+    expect(scanImage()).not.toBeNull()
+
+    unmount()
+    await advance(30_000)
+
+    // Unmounting without anything else is the ordinary way this screen ends: no timer survives it.
+    expect(check).not.toHaveBeenCalled()
+  })
+
+  it('stops at the code the backend answered as expired and offers a new one', async () => {
+    const check = vi.fn(async (): Promise<ChannelCheck> => ({ ok: false, code: 'tiktok-qr-expired', retryable: false }))
+    // The second attempt is a different code: a new ticket, never the expired one on screen.
+    const NEXT_URL = 'https://www.tiktok.com/login/qr?authType=1&client_ticket=ticket_2'
+    const start = vi.fn()
+      .mockImplementationOnce(async (): Promise<ChannelStart> => ({ ok: true, scanUrl: SCAN_URL, expiresAt: NOW + WINDOW_MS }))
+      .mockImplementationOnce(async (): Promise<ChannelStart> => ({ ok: true, scanUrl: NEXT_URL, expiresAt: NOW + WINDOW_MS }))
+    renderChannel({ start, check })
+
+    await clickConnect()
+    const first = (scanImage() as HTMLImageElement).getAttribute('src')
+    await advance(2500)
+
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText(tiktokConnectionMessage('tiktok-qr-expired'))).toBeTruthy()
+    expect(within(account()).getByText('Venció el código')).toBeTruthy()
+    // The dead QR is gone and the way forward is a new one, not a retry of the same code.
+    expect(scanImage()).toBeNull()
+    expect(within(account()).getByRole('button', { name: 'Generar otro' })).toBeTruthy()
+
+    await clickConnect('Generar otro')
+
+    expect(start).toHaveBeenCalledTimes(2)
+    expect(scanImage()).not.toBeNull()
+    // The new code is the new URL's, not the expired one still in memory.
+    const second = (scanImage() as HTMLImageElement).getAttribute('src')
+    const svg = await QRCode.toString(NEXT_URL, { type: 'svg', margin: 1 })
+    expect(second).toBe(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`)
+    expect(second).not.toBe(first)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('ends the wait on its own when the measured window runs out', async () => {
+    // TikTok never answers and the QR ages out: the screen does not count below zero or wait
+    // forever, because the backend's own instant is past.
+    renderChannel()
+
+    await clickConnect()
+    await advance(WINDOW_MS)
+
+    expect(within(account()).getByText('Venció el código')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Generar otro' })).toBeTruthy()
+    expect(scanImage()).toBeNull()
+  })
+
+  it('names both handles when the connected account is not the declared channel, and changes nothing', async () => {
+    const { onSubmit } = renderChannel({
+      check: async () => ({ ok: false, code: 'tiktok-handle-mismatch', connected: 'otra.cuenta', declared: 'livefy_tienda_uno', retryable: false }),
+    })
+
+    await clickConnect()
+    await advance(2500)
+
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText('La tienda declara @livefy_tienda_uno')).toBeTruthy()
+    expect(within(alert).getByText(/@otra\.cuenta/)).toBeTruthy()
+    // The conflict is visible and nothing else moved: the declared channel is still the value the
+    // block shows, the badge says the accounts do not match, and no save was emitted.
+    expect(within(account()).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(account()).getByText('No coincide')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('paints the missing profile permission as a destructive reason and claims no verification', async () => {
+    renderChannel({ check: async () => ({ ok: false, code: 'tiktok-scope-missing', retryable: false }) })
+
+    await clickConnect()
+    await advance(2500)
+
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText('TikTok no dio el permiso de perfil')).toBeTruthy()
+    expect(within(alert).getByText(tiktokConnectionMessage('tiktok-scope-missing'))).toBeTruthy()
+    // Nothing was proven, so the badge goes back to unverified and the action is a retry.
+    expect(within(account()).getByText('Sin verificar')).toBeTruthy()
+    expect(within(account()).getByRole('button', { name: 'Reintentar' })).toBeTruthy()
+  })
+
+  it.each([
+    ['tiktok-not-configured', 'Reconectar'],
+    ['tiktok-qr-failed', 'Reintentar'],
+    ['tiktok-qr-url-invalid', 'Reconectar'],
+    ['tiktok-token-key-missing', 'Reconectar'],
+  ] as const)('paints the reason when the QR cannot even be asked for (%s)', async (code, action) => {
+    renderChannel({ start: async () => ({ ok: false, code, retryable: false }) })
+
+    await clickConnect()
+
+    const alert = screen.getByRole('alert')
+    expect(within(alert).getByText(tiktokConnectionMessage(code))).toBeTruthy()
+    // No code was handed out, so none is drawn and nothing was verified.
+    expect(scanImage()).toBeNull()
+    expect(within(account()).getByText('Sin verificar')).toBeTruthy()
+    expect(within(account()).getByRole('button', { name: action })).toBeTruthy()
+  })
+
+  it('keeps a proven account and its audit when TikTok stops answering for it', async () => {
+    renderChannel(
+      { check: async () => ({ ok: false, code: 'tiktok-access-revoked', retryable: false }) },
+      { initial: { ...shop, tiktokDisplayName: 'Livefy Tienda Uno', tiktokVerifiedAt: NOW } },
+    )
+
+    await clickConnect('Reconectar')
+    await advance(2500)
+
+    screen.getByRole('alert')
+    // The verification did happen, so its date stays; only the state changes.
+    expect(within(account()).getByText('Hay que reconectar')).toBeTruthy()
+    expect(within(account()).getByText(VERIFIED)).toBeTruthy()
+    expect(within(account()).getByText('@livefy_tienda_uno')).toBeTruthy()
+  })
+
+  it('leaves the declared handle and the saved shop untouched when the attempt fails', async () => {
+    const { onSubmit } = renderChannel({ check: async () => ({ ok: false, code: 'tiktok-unavailable', retryable: false }) })
+
+    await clickConnect()
+    await advance(2500)
+    screen.getByRole('alert')
+
+    expect(within(account()).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+    // Editing still opens on the stored value: the failed attempt rewrote nothing.
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+    expect((screen.getByLabelText(CHANNEL) as HTMLInputElement).value).toBe('livefy_tienda_uno')
+  })
+
+  it('opens the field T2 already had, so declaring by hand stays an explicit path', () => {
+    renderChannel()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Escribí el handle y verificalo después' }))
+
+    const input = screen.getByLabelText(CHANNEL) as HTMLInputElement
+    expect(input.value).toBe('livefy_tienda_uno')
+    expect(document.activeElement).toBe(input)
+    expect(screen.queryByRole('button', { name: 'Conectar con TikTok' })).toBeNull()
+  })
+
+  it('never blocks «Continuar» on a channel that is not verified', () => {
+    const { onSubmit } = renderChannel()
+
+    expect(within(account()).getByText('Sin verificar')).toBeTruthy()
+
+    next()
+
+    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(onSubmit).not.toHaveBeenCalled()
+  })
+})
+
+// Every code the backend can answer with has its own sentence, and no two share one: the map is
+// closed and typed, so a code without copy breaks the typecheck instead of reaching the operator
+// as a generic message.
+describe('shop wizard — la copia de la conexión', () => {
+  const sentences: Array<[TiktokCode, string]> = [
+    ['tiktok-not-configured', 'Este entorno no tiene configuradas las credenciales de TikTok, así que no pudimos generar el código. El canal declarado no cambió.'],
+    ['tiktok-token-key-missing', 'TikTok autorizó la cuenta, pero este entorno no tiene la llave para guardar el acceso, así que no guardamos nada. Avisá al equipo de Livefy: el canal declarado no cambió.'],
+    ['tiktok-qr-failed', 'TikTok no nos dio un código para escanear. No se guardó nada: el canal sigue siendo el declarado.'],
+    ['tiktok-qr-url-invalid', 'TikTok devolvió un código que no pudimos usar. No se guardó nada: probá de nuevo en un momento.'],
+    ['tiktok-qr-expired', 'El código venció. Generá otro y escanealo con la app de TikTok: el canal declarado no cambió.'],
+    ['tiktok-qr-used', 'Ese código ya se había usado. Generá otro para conectar la cuenta: el canal declarado no cambió.'],
+    ['tiktok-check-failed', 'TikTok no nos respondió lo que esperábamos del código. Seguimos esperando el escaneo: no se guardó nada todavía.'],
+    ['tiktok-ticket-mismatch', 'La confirmación que llegó no era de este código, así que la rechazamos. No se guardó nada: generá otro y volvé a escanear.'],
+    ['tiktok-code-missing', 'TikTok confirmó el escaneo pero no nos entregó el código de la cuenta. No se guardó nada: generá otro y volvé a intentar.'],
+    ['tiktok-exchange-failed', 'TikTok no nos dio el acceso a la cuenta que escaneaste. No se guardó nada: el canal declarado no cambió.'],
+    ['tiktok-scope-missing', 'TikTok no dio el permiso de perfil (user.info.profile), y sin ese permiso no hay handle que leer. No se guardó nada: el canal sigue siendo el declarado.'],
+    ['tiktok-token-invalid', 'TikTok no aceptó el acceso que nos dio para leer la cuenta. Reconectá la cuenta: el canal declarado no cambió.'],
+    ['tiktok-access-revoked', 'TikTok ya no nos deja leer la cuenta conectada: el dueño la revocó o el acceso venció. Reconectala cuando puedas; el canal declarado no cambió.'],
+    ['tiktok-unavailable', 'No pudimos hablar con TikTok ahora mismo. No se guardó nada: el canal sigue siendo el declarado y podés reintentar.'],
+    ['shop-not-found', 'No encontramos tu tienda. Recargá la pantalla.'],
+    ['shop-channel-missing', 'La tienda todavía no declara un canal. Escribí el handle y guardá la tienda antes de verificar.'],
+    ['tiktok-connection-missing', 'No hay un código esperando respuesta. Generá uno nuevo y escanealo con la app de TikTok.'],
+    ['shop-channel-changed', 'El canal de la tienda cambió mientras esperábamos el escaneo, así que no guardamos nada. Generá otro código con el canal guardado.'],
+    ['tiktok-handle-mismatch', 'La cuenta que escaneaste no es la que declara la tienda, así que no guardamos nada.'],
+  ]
+
+  it.each(sentences)('gives %s its own sentence', (code, sentence) => {
+    expect(tiktokConnectionMessage(code)).toBe(sentence)
+  })
+
+  it('never repeats a sentence across two codes', () => {
+    expect(new Set(sentences.map(([, sentence]) => sentence)).size).toBe(sentences.length)
   })
 })
 
@@ -673,5 +1191,130 @@ describe('store screen — session control', () => {
 
     await screen.findByRole('heading', { name: 'Configurá tu tienda' })
     expect(screen.getByRole('button', { name: /sign out/i })).toBeTruthy()
+  })
+})
+describe('the declared channel becomes the account block as soon as the step is left', () => {
+  // Found by using the app: the owner declared the channel, advanced to step 2 and saved, and the
+  // block that shows the account only appeared after reopening the configuration, because the
+  // field kept the state it mounted with.
+  it('closes the field and shows the account when the first step is left', () => {
+    // The rest of the step is already valid, so declaring the channel is the only thing left.
+    renderWizard({ initial: { ...shop, tiktokBotHandle: null } })
+
+    fireEvent.change(screen.getByLabelText('Canal de TikTok de la tienda'), { target: { value: STEP_ONE_CHANNEL } })
+    next()
+    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Atrás' }))
+
+    expect(screen.getByRole('button', { name: 'Conectar con TikTok' })).toBeTruthy()
+    // The block labels its group with the same words, so the assertion is about the input.
+    expect(screen.queryByRole('textbox', { name: 'Canal de TikTok de la tienda' })).toBeNull()
+    expect(screen.getByText(`@${STEP_ONE_CHANNEL}`)).toBeTruthy()
+  })
+
+  it('keeps the field open while the handle is still empty', () => {
+    renderWizard({ initial: { ...shop, tiktokBotHandle: null } })
+
+    // An empty handle blocks the step, so the field cannot close and the block cannot appear.
+    next()
+
+    expect(screen.getByRole('textbox', { name: 'Canal de TikTok de la tienda' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Conectar con TikTok' })).toBeNull()
+  })
+})
+
+// T10 (issue #49): the app-open re-read finds that TikTok no longer accepts the account, and the
+// shop stores that finding. The store is where the owner can act on it, so this is where the
+// notice lives — with the proof it does not delete.
+describe('shop wizard — la cuenta que hay que reconectar', () => {
+  const CHANNEL = 'Canal de TikTok de la tienda'
+  const NOW = new Date(2026, 10, 29, 14, 32).getTime()
+  const VERIFIED = `Verificado el ${new Date(NOW).toLocaleDateString('es-CO', { day: 'numeric', month: 'short', year: 'numeric' })} · verificó el dueño de la tienda`
+  const SCAN_URL = 'https://www.tiktok.com/login/qr?authType=1&client_ticket=ticket_1'
+
+  // The account as it was proven, plus the finding of the last read: TikTok refuses the access.
+  const flagged: ShopView = {
+    ...shop,
+    tiktokDisplayName: 'Livefy Tienda Uno',
+    tiktokVerifiedAt: NOW,
+    tiktokReconnectRequired: true,
+  }
+
+  function account() {
+    return screen.getByRole('group', { name: CHANNEL })
+  }
+
+  function notice() {
+    return account().querySelector('[data-slot="shop-channel-reconnect"]') as HTMLElement | null
+  }
+
+  function renderFlagged(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
+    const start = vi.fn(async (): Promise<ChannelStart> => ({ ok: true, scanUrl: SCAN_URL, expiresAt: NOW + 183_000 }))
+    const check = vi.fn(async (): Promise<ChannelCheck> => ({ ok: true, outcome: { state: 'pending' } }))
+    renderWizard({ initial: flagged, startChannelConnection: start, checkChannelConnection: check, ...props })
+    return { start, check }
+  }
+
+  async function flush() {
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('says TikTok no longer accepts the access and keeps the verified handle and its date', () => {
+    renderFlagged()
+
+    const block = account()
+    const shown = notice()
+    expect(shown).not.toBeNull()
+    expect(within(shown as HTMLElement).getByText('TikTok ya no acepta el acceso de la cuenta')).toBeTruthy()
+    // Destructive, because the fact is that the connection is broken and not that it is pending.
+    expect((shown as HTMLElement).querySelector('[data-slot="alert"]')?.className ?? '').toContain('destructive')
+
+    // The proof is dated, not deleted: the channel and the moment it was verified stay.
+    expect(within(block).getByText('@livefy_tienda_uno')).toBeTruthy()
+    expect(within(block).getByText(VERIFIED)).toBeTruthy()
+    // What changed is the state, so the badge says it instead of claiming «Verificado».
+    expect(within(block).queryByText('Verificado')).toBeNull()
+    expect(within(block).getByText('Hay que reconectar')).toBeTruthy()
+  })
+
+  it('offers «Reconectar» running the connect action the block already has', async () => {
+    const { start } = renderFlagged()
+
+    fireEvent.click(within(notice() as HTMLElement).getByRole('button', { name: 'Reconectar' }))
+    await flush()
+
+    // One action, not a second path: the same backend action the QR uses.
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(account().querySelector('[data-slot="shop-channel-qr"]')).not.toBeNull()
+    // While the new QR waits, the notice stops asking: the owner is already answering it.
+    expect(notice()).toBeNull()
+    expect(within(account()).getByText('Esperando escaneo')).toBeTruthy()
+  })
+
+  it('stops saying it once the account is verified again', async () => {
+    const { check } = renderFlagged()
+    check.mockResolvedValue({
+      ok: true,
+      outcome: { state: 'verified', handle: 'livefy_tienda_uno', displayName: 'Livefy Tienda Uno', verifiedAt: NOW },
+    })
+
+    fireEvent.click(within(notice() as HTMLElement).getByRole('button', { name: 'Reconectar' }))
+    await flush()
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500) })
+
+    // TikTok accepted the account again, so the notice and its badge are history.
+    expect(notice()).toBeNull()
+    expect(within(account()).getByText('Verificado')).toBeTruthy()
+    expect(within(account()).getByText(VERIFIED)).toBeTruthy()
   })
 })

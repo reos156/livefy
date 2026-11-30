@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { readFileSync } from 'node:fs'
@@ -19,6 +19,10 @@ const data = vi.hoisted(() => ({
   paymentMethods: [] as unknown,
   dialCodes: [] as unknown,
   mutation: vi.fn(async () => null),
+  // The two actions of the QR connection: this suite never reaches a live backend, and neither
+  // call leaves the double below.
+  startConnection: vi.fn(async () => ({ scanUrl: 'https://www.tiktok.com/login/qr?authType=1&client_ticket=ticket_1', expiresAt: Date.now() + 183_000 })),
+  checkConnection: vi.fn(async () => ({ state: 'pending' as const })),
 }))
 vi.mock('convex/react', async () => {
   const { useReducer, useEffect } = await import('react')
@@ -35,6 +39,10 @@ vi.mock('convex/react', async () => {
     'catalog:paymentMethods': () => data.paymentMethods,
     'catalog:dialCodes': () => data.dialCodes,
   }
+  const actions: Record<string, () => unknown> = {
+    'tiktok:startConnection': () => data.startConnection,
+    'tiktok:checkConnection': () => data.checkConnection,
+  }
   return { useConvexAuth: () => {
     authHook()
     const [, update] = useReducer(value => value + 1, 0)
@@ -42,8 +50,12 @@ vi.mock('convex/react', async () => {
     return state
   },
   useQuery: (ref: object) => answers[referenced(ref)]?.(),
-  useMutation: () => data.mutation }
+  useMutation: () => data.mutation,
+  // Each action answers its own contract; the connection is the screen's own business now that
+  // the QR lives on the backend and no Clerk trip exists.
+  useAction: (ref: object) => actions[referenced(ref)]?.() }
 })
+
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}) })
 import { AuthConfiguration } from './lib/auth'
 import { createAppRouter } from './routes'
@@ -142,6 +154,8 @@ const storedShop: ShopView = {
   // A saved shop always carries a channel now that step 1 requires one, so this fixture models
   // a shop the wizard can advance from.
   tiktokBotHandle: 'livefy_tienda_uno',
+  tiktokDisplayName: null,
+  tiktokVerifiedAt: null,
   whatsappBotNumber: null,
 }
 const categories: CatalogCategory[] = [{ slug: 'accesorios', label: 'Accesorios' }]
@@ -262,4 +276,67 @@ it('keeps the store form and its step through a transient backend refresh', asyn
   expect(await screen.findByText('Paso 2 de 3')).toBeTruthy()
   expect(router.state.location.pathname).toBe('/app/store')
   expect(data.mutation).not.toHaveBeenCalled()
+})
+
+// The connection itself lives on the routed surface: the form threads the two backend actions
+// into the wizard, so this drives the real form instead of a component in isolation. The QR only
+// opens for a shop that already declares a channel, which is what the stored shop is.
+it('opens the shop channel QR through the backend action and never saves the shop', async () => {
+  withStoredShop()
+  const { router } = setup('/app')
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
+  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
+
+  // The action takes no arguments at all: the caller and the channel come from the session and
+  // the stored shop (S7, S8), never from this screen.
+  await waitFor(() => expect(data.startConnection).toHaveBeenCalledTimes(1))
+  expect(data.startConnection).toHaveBeenCalledWith({})
+
+  // The QR is painted inside the channel block, from the URL the backend returned.
+  const block = await screen.findByRole('group', { name: 'Canal de TikTok de la tienda' })
+  // Drawing the code is asynchronous: the image exists once the QR has been rendered.
+  await waitFor(() => expect(block.querySelector('[data-slot="shop-channel-qr"]')).not.toBeNull())
+  const image = block.querySelector('[data-slot="shop-channel-qr"]') as HTMLImageElement
+  expect(image.tagName).toBe('IMG')
+  expect(image.getAttribute('src')?.startsWith('data:image/svg+xml')).toBe(true)
+  // Connecting is not saving: the store form stays open and nothing was written from here.
+  expect(data.mutation).not.toHaveBeenCalled()
+  expect(router.state.location.pathname).toBe('/app/store')
+})
+
+it('paints the backend reason when the QR cannot be opened, and never claims a verification', async () => {
+  withStoredShop()
+  // The shape ConvexError travels in: the closed code inside `data`.
+  data.startConnection.mockRejectedValueOnce({ data: { code: 'tiktok-not-configured' } })
+  setup('/app')
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
+  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
+
+  const alert = await screen.findByRole('alert')
+  expect(alert.textContent).toContain('Este entorno no tiene configuradas las credenciales de TikTok')
+  // No code was handed out, so none is drawn and nothing was verified or saved.
+  expect(screen.getByRole('group', { name: 'Canal de TikTok de la tienda' }).querySelector('[data-slot="shop-channel-qr"]')).toBeNull()
+  expect(screen.queryByText('Verificado')).toBeNull()
+  expect(data.mutation).not.toHaveBeenCalled()
+  expect(data.checkConnection).not.toHaveBeenCalled()
+})
+
+it('reports the outage where it happened instead of leaving the screen waiting', async () => {
+  withStoredShop()
+  data.startConnection.mockRejectedValueOnce(new Error('Failed to fetch'))
+  setup('/app')
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
+  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
+
+  const alert = await screen.findByRole('alert')
+  // A failure this build cannot name is an outage, never a verification.
+  expect(alert.textContent).toContain('No pudimos hablar con TikTok ahora mismo.')
+  expect(screen.queryByText('Verificado')).toBeNull()
 })

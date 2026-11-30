@@ -1,4 +1,15 @@
 /// <reference types="vite/client" />
+// `qrcode` ships no type declarations and `@types/qrcode` is not installed, so the two members
+// this renderer uses are declared here. `toString` with `type: 'svg'` is the only lane that needs
+// no canvas: the packaged shell and jsdom both get an SVG string, which the screen serves as a
+// data URL (the CSP already allows `data:` for images).
+declare module 'qrcode' {
+  export function toString(
+    text: string,
+    options?: { type?: 'svg'; margin?: number; width?: number },
+  ): Promise<string>
+}
+
 // The surface's own lifecycle, reported by the main process. `failed` carries the reason
 // so the column can explain what happened instead of showing an empty rectangle.
 type LiveSurfaceStatus =

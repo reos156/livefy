@@ -171,8 +171,23 @@ const shopView = v.object({
   // but not verified yet. The `open_id` anchor and the identity that verified it stay server-side:
   // the screen only needs to know whether it happened, and only the owner can do it.
   tiktokVerifiedAt: v.union(v.number(), v.null()),
+  // Whether TikTok stopped accepting that account, as the last re-read found it (T10). `false` is
+  // both "the access is fine" and "nobody looked yet", which the screen treats the same way: it
+  // only offers to reconnect when this is true.
+  tiktokReconnectRequired: v.boolean(),
   whatsappBotNumber: v.union(v.string(), v.null()),
 })
+
+// The flag says one thing: the last read found that TikTok no longer accepts the account. A
+// verification that happened after that read proves the account again, so the finding is history
+// — and the verification write does not carry this column, which is why the order of the two facts
+// is what decides what the screen is told. Strictly older means the read is still the latest word
+// about the account.
+function reconnectRequired(shop: Doc<'shops'>): boolean {
+  if (shop.tiktokReconnectRequired !== true) return false
+  if (shop.tiktokCheckedAt === undefined) return true
+  return shop.tiktokCheckedAt >= (shop.tiktokVerifiedAt ?? 0)
+}
 
 function toView(shop: Doc<'shops'>) {
   return {
@@ -186,6 +201,7 @@ function toView(shop: Doc<'shops'>) {
     tiktokBotHandle: shop.tiktokBotHandle ?? null,
     tiktokDisplayName: shop.tiktokDisplayName ?? null,
     tiktokVerifiedAt: shop.tiktokVerifiedAt ?? null,
+    tiktokReconnectRequired: reconnectRequired(shop),
     whatsappBotNumber: shop.whatsappBotNumber ?? null,
   }
 }
@@ -254,6 +270,11 @@ export const completeWizard = mutation({
           tiktokVerifiedAt: undefined,
           tiktokVerifiedBy: undefined,
           tiktokRefreshTokenSealed: undefined,
+          // The re-read's finding is about that same account (T10): what TikTok did or did not
+          // accept for the previous channel says nothing about the one being declared now, and
+          // leaving it behind would ask the owner to reconnect an account they just replaced.
+          tiktokReconnectRequired: undefined,
+          tiktokCheckedAt: undefined,
         }
       : {}
     // Ownership invariant: `ownerId` is server-derived and written only when the shop is

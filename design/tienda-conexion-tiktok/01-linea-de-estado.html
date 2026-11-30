@@ -1,0 +1,413 @@
+<!doctype html>
+<html lang="es" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Conexión 01 — la verificación como línea de estado</title>
+<style>
+  /* Tokens de .dark en apps/desktop/src/styles.css (design/system.md, «Colors — dark»). */
+  :root, .dark {
+    --background: oklch(0.2679 0.0036 106.6427);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --card-foreground: oklch(0.9818 0.0054 95.0986);
+    --popover: oklch(0.3085 0.0035 106.6039);
+    --muted: oklch(0.2213 0.0038 106.7070);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --destructive: oklch(0.6368 0.2078 25.3313);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --input: oklch(0.4336 0.0113 100.2195);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-4xl: calc(var(--radius) * 2.6);
+  }
+
+  * { box-sizing: border-box; }
+  html {
+    background: var(--background);
+    font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    letter-spacing: 0;
+  }
+  body {
+    margin: 0; min-width: 20rem;
+    background: var(--background); color: var(--foreground);
+    font-size: 0.875rem; line-height: 1.6;
+  }
+  h1, h2, p, ol, figure { margin: 0; }
+  ol { list-style: none; padding: 0; }
+
+  .screen {
+    display: flex; align-items: center; justify-content: center;
+    padding: clamp(1rem, 4vw, 3rem);
+    background: var(--muted);
+  }
+
+  /* Card primitive */
+  .card {
+    display: flex; flex-direction: column; gap: 1rem;
+    width: 100%; max-width: 44rem;
+    padding-block: 1rem;
+    border-radius: var(--radius-xl);
+    background: var(--card); color: var(--card-foreground);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    font-size: 0.875rem; overflow-wrap: anywhere;
+  }
+  .card-header { display: flex; align-items: center; gap: 0.875rem; padding-inline: 1rem; }
+  .mark {
+    display: grid; place-items: center; width: 2.75rem; height: 2.75rem; flex: none;
+    border-radius: calc(var(--radius) * 0.6);
+    background: var(--primary); color: var(--primary-foreground);
+    font-size: 1.25rem; font-weight: 700; line-height: 1;
+  }
+  .card-title { font-size: 1rem; line-height: 1.375; font-weight: 500; }
+  .card-content { padding-inline: 1rem; }
+
+  .form { display: flex; flex-direction: column; gap: 1.25rem; }
+
+  /* Step progress */
+  .progress { display: flex; flex-direction: column; gap: 0.75rem; }
+  .step-count { font-size: 0.875rem; color: var(--muted-foreground); }
+  .bar { height: 0.375rem; width: 100%; overflow: hidden; border-radius: 999px; background: var(--border); }
+  .bar > span { display: block; height: 100%; border-radius: 999px; background: var(--primary); }
+  .step-list { display: flex; gap: 0.5rem; }
+  .step-list li { flex: 1; min-width: 0; font-size: 0.75rem; color: var(--muted-foreground); }
+
+  .step-head { display: flex; flex-direction: column; gap: 0.25rem; }
+  .step-head h2 { font-size: 1.125rem; font-weight: 600; line-height: 1.4; }
+  .step-head p { font-size: 0.875rem; line-height: 1.6; color: var(--muted-foreground); }
+
+  .field-group { display: flex; flex-direction: column; gap: 1.25rem; }
+  .field { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+  label, .label-text {
+    display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.875rem; line-height: 1; font-weight: 500;
+  }
+  .input {
+    height: 2rem; width: 100%; min-width: 0; padding: 0.25rem 0.625rem;
+    border: 1px solid var(--input); border-radius: var(--radius-lg);
+    background: color-mix(in oklab, var(--input) 30%, transparent);
+    color: var(--foreground); font: inherit; font-size: 0.875rem;
+  }
+  .desc { font-size: 0.875rem; line-height: 1.5; color: var(--muted-foreground); }
+
+  .value-box { display: flex; flex-direction: column; gap: 0.375rem; min-width: 0; }
+  .value-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; min-width: 0; }
+  .value { min-width: 0; font-size: 0.875rem; font-weight: 500; color: var(--foreground); overflow-wrap: anywhere; }
+  .actions { display: flex; align-items: center; gap: 0.5rem; flex: none; }
+
+  /* La línea de estado: el estado de la verificación como una sola frase, con su acción al final. */
+  .status-line {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+    font-size: 0.875rem; line-height: 1.5; color: var(--muted-foreground);
+  }
+  .status-line .label { min-width: 0; flex: 1 1 12rem; }
+  .dot { width: 0.5rem; height: 0.5rem; flex: none; border-radius: 999px; }
+  /* El punto nunca carga el estado solo: siempre va con texto. */
+  .dot--todo { background: var(--foreground); }
+  .dot--doing { background: var(--primary); }
+  .dot--ok { background: var(--primary); box-shadow: 0 0 0 1px var(--foreground); }
+  .dot--bad { background: var(--destructive); }
+
+  /* Alert primitive */
+  .alert {
+    display: grid; gap: 0.125rem;
+    padding: 0.5rem 0.625rem;
+    border: 1px solid var(--border); border-radius: var(--radius-lg);
+    background: var(--card); color: var(--card-foreground);
+    font-size: 0.875rem;
+  }
+  .alert-title { font-weight: 500; }
+  .alert-desc { font-size: 0.875rem; color: var(--muted-foreground); }
+  .alert--destructive .alert-desc { color: color-mix(in oklab, var(--destructive) 90%, transparent); }
+  .alert--destructive .alert-title { color: var(--destructive); }
+
+  /* Button primitive */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.375rem;
+    height: 2rem; padding-inline: 0.625rem; border: 1px solid transparent;
+    border-radius: var(--radius-lg); font: inherit; font-size: 0.875rem; font-weight: 500;
+    white-space: nowrap; background: none; color: var(--foreground);
+  }
+  .btn--default { background: var(--primary); color: var(--primary-foreground); }
+  .btn--outline { border-color: var(--border); color: var(--foreground); }
+  .btn--ghost { color: var(--foreground); }
+  .btn--sm { height: 1.75rem; border-radius: min(var(--radius-md), 12px); font-size: 0.8rem; gap: 0.25rem; }
+  .btn:focus-visible {
+    outline: none; border-color: var(--ring);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+  .btn[disabled] { opacity: 0.5; pointer-events: none; }
+  .spin {
+    width: 0.875rem; height: 0.875rem; flex: none; border-radius: 999px;
+    border: 2px solid currentColor; border-top-color: transparent;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .spin { animation: spin 0.7s linear infinite; }
+  }
+  @keyframes spin { to { transform: rotate(1turn); } }
+
+  .footer {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem;
+    border-top: 1px solid var(--border); padding-top: 1rem;
+  }
+  .footer .hint { min-width: 0; flex: 1; font-size: 0.875rem; color: var(--muted-foreground); }
+
+  /* Chrome del tablero: no es parte de la app */
+  .states { display: flex; flex-direction: column; gap: 1rem; padding: 1.5rem; border-top: 1px solid var(--border); }
+  .states-head { display: flex; flex-direction: column; gap: 0.25rem; }
+  .states-head h2 { font-size: 1rem; font-weight: 600; }
+  .states-head p { font-size: 0.875rem; color: var(--muted-foreground); }
+  .figures { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+  .fig { display: flex; flex-direction: column; gap: 0.5rem; min-width: 0; }
+  .fig-surface {
+    display: flex; flex-direction: column; gap: 0.5rem;
+    padding: 1rem;
+    border-radius: var(--radius-xl);
+    background: var(--card); color: var(--card-foreground);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    font-size: 0.875rem; overflow-wrap: anywhere;
+  }
+  .fig figcaption { display: flex; flex-direction: column; gap: 0.125rem; }
+  .fig figcaption strong { font-size: 0.875rem; font-weight: 500; }
+  .fig figcaption span { font-size: 0.75rem; line-height: 1.5; color: var(--muted-foreground); }
+  .badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 1.25rem; padding: 0 0.5rem;
+    border: 1px solid var(--border); border-radius: var(--radius-4xl);
+    font-size: 0.75rem; font-weight: 500; white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="board">
+  <main class="screen">
+    <section class="card" aria-labelledby="screen-title">
+      <div class="card-header">
+        <span class="mark" aria-hidden="true">L</span>
+        <h1 id="screen-title" class="card-title">Configurá tu tienda</h1>
+      </div>
+      <div class="card-content">
+        <form class="form">
+          <div class="progress">
+            <p class="step-count">Paso 1 de 3</p>
+            <div class="bar" role="progressbar" aria-label="Paso 1 de 3 · Tu tienda" aria-valuetext="Paso 1 de 3 · Tu tienda" aria-valuemin="1" aria-valuemax="3" aria-valuenow="1">
+              <span style="width: 33.333%"></span>
+            </div>
+            <ol class="step-list" aria-label="Pasos de la configuración">
+              <li aria-current="step">1 · Tu tienda</li>
+              <li>2 · Cómo te pagan</li>
+              <li>3 · Contacto</li>
+            </ol>
+          </div>
+
+          <div class="step-head">
+            <h2>Tu tienda</h2>
+            <p>Cómo te van a encontrar. Elegí lo que mejor describe lo que vendés.</p>
+          </div>
+
+          <div class="field-group">
+            <div class="field">
+              <label for="shop-name">Nombre de la tienda</label>
+              <input class="input" id="shop-name" type="text" value="Mundo Kawaii">
+            </div>
+
+            <div class="field">
+              <label for="shop-description">Descripción</label>
+              <input class="input" id="shop-description" type="text" value="Peluches, ropa y accesorios kawaii">
+            </div>
+
+            <div class="field">
+              <span class="label-text" id="shop-channel-label">Canal de TikTok de la tienda</span>
+              <div class="value-box" role="group" aria-labelledby="shop-channel-label">
+                <div class="value-line">
+                  <p class="value">@balespi.import1</p>
+                  <div class="actions">
+                    <button class="btn btn--ghost" type="button">Cambiar</button>
+                  </div>
+                </div>
+                <p class="status-line" aria-describedby="channel-verify-note">
+                  <span class="dot dot--todo" aria-hidden="true"></span>
+                  <span class="label">Sin verificar: todavía no probamos que esta cuenta sea de la tienda.</span>
+                  <button class="btn btn--outline btn--sm" type="button">Conectar con TikTok</button>
+                </p>
+                <p class="desc">La cuenta que transmite el live de esta tienda, no tu cuenta personal.</p>
+              </div>
+              <p class="desc" id="channel-verify-note">No te pedimos la contraseña: autorizás la cuenta en TikTok y volvés.</p>
+            </div>
+          </div>
+
+          <div class="footer">
+            <button class="btn btn--ghost" type="button">Cancelar</button>
+            <p class="hint">Podés editarlo después.</p>
+            <button class="btn btn--default" type="button">Continuar</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <section class="states" aria-labelledby="states-title">
+    <div class="states-head">
+      <h2 id="states-title">Los seis estados de la línea, en el mismo campo</h2>
+      <p>Recortes del campo; el resto del paso 1 no cambia. El estado vive en una sola frase y el punto nunca lo carga solo.</p>
+    </div>
+    <div class="figures">
+      <figure class="fig">
+        <div class="fig-surface">
+          <div class="field">
+            <span class="label-text" id="s-verifying-label">Canal de TikTok de la tienda</span>
+            <div class="value-box" role="group" aria-labelledby="s-verifying-label">
+              <div class="value-line">
+                <p class="value">@balespi.import1</p>
+                <div class="actions">
+                  <button class="btn btn--ghost" type="button">Cambiar</button>
+                </div>
+              </div>
+              <p class="status-line">
+                <span class="dot dot--doing" aria-hidden="true"></span>
+                <span class="label">Autorizando con TikTok. Se abre una ventana aparte.</span>
+                <button class="btn btn--outline btn--sm" type="button" disabled>
+                  <span class="spin" aria-hidden="true"></span>
+                  Esperando a TikTok
+                </button>
+              </p>
+              <p class="desc">La cuenta que transmite el live de esta tienda.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption>
+          <strong>Autorizando</strong>
+          <span>Mientras el dueño autoriza en TikTok, el botón queda en espera con el spinner del primitivo; no se pierde el valor ya declarado.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="fig">
+        <div class="fig-surface">
+          <div class="field">
+            <span class="label-text" id="s-ok-label">Canal de TikTok de la tienda</span>
+            <div class="value-box" role="group" aria-labelledby="s-ok-label">
+              <div class="value-line">
+                <p class="value">@balespi.import1</p>
+                <div class="actions">
+                  <button class="btn btn--ghost" type="button">Cambiar</button>
+                </div>
+              </div>
+              <p class="status-line">
+                <span class="dot dot--ok" aria-hidden="true"></span>
+                <span class="label">Verificado el 29 nov 2026 por el dueño de la tienda.</span>
+              </p>
+              <p class="desc">La cuenta que transmite el live de esta tienda.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption>
+          <strong>Verificado</strong>
+          <span>La fecha y quién verificó quedan a la vista sin abrir nada; la acción desaparece porque ya no hay nada que probar.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="fig">
+        <div class="fig-surface">
+          <div class="field">
+            <span class="label-text" id="s-mismatch-label">Canal de TikTok de la tienda</span>
+            <div class="value-box" role="group" aria-labelledby="s-mismatch-label">
+              <div class="value-line">
+                <p class="value">@balespi.import1</p>
+                <div class="actions">
+                  <button class="btn btn--ghost" type="button">Cambiar</button>
+                </div>
+              </div>
+              <div class="alert alert--destructive" role="alert">
+                <p class="alert-title">Conectaste @balespi.import2</p>
+                <p class="alert-desc">No es la cuenta que esta tienda declara. No guardamos nada: conectá @balespi.import1 o cambiá el canal declarado.</p>
+              </div>
+              <p class="desc">La cuenta que transmite el live de esta tienda.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption>
+          <strong>La cuenta no coincide</strong>
+          <span>Se nombran las dos cuentas y no se escribe nada: el campo conserva el valor que el dueño declaró.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="fig">
+        <div class="fig-surface">
+          <div class="field">
+            <span class="label-text" id="s-scope-label">Canal de TikTok de la tienda</span>
+            <div class="value-box" role="group" aria-labelledby="s-scope-label">
+              <div class="value-line">
+                <p class="value">@balespi.import1</p>
+                <div class="actions">
+                  <button class="btn btn--ghost" type="button">Cambiar</button>
+                </div>
+              </div>
+              <p class="status-line">
+                <span class="dot dot--todo" aria-hidden="true"></span>
+                <span class="label">Sin verificar.</span>
+                <button class="btn btn--outline btn--sm" type="button">Conectar con TikTok</button>
+              </p>
+              <div class="alert alert--destructive" role="alert">
+                <p class="alert-title">TikTok no autorizó el permiso de perfil</p>
+                <p class="alert-desc">Sin <code>user.info.profile</code> no podemos leer el nombre de usuario, así que no verificamos nada. El canal sigue como estaba.</p>
+              </div>
+              <p class="desc">La cuenta que transmite el live de esta tienda.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption>
+          <strong>Falla explícita</strong>
+          <span>El fallo se nombra con su causa y el estado vuelve a «sin verificar»: nunca queda un verificado falso.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="fig">
+        <div class="fig-surface">
+          <div class="field">
+            <span class="label-text" id="s-revoked-label">Canal de TikTok de la tienda</span>
+            <div class="value-box" role="group" aria-labelledby="s-revoked-label">
+              <div class="value-line">
+                <p class="value">@balespi.import1</p>
+                <div class="actions">
+                  <button class="btn btn--ghost" type="button">Cambiar</button>
+                </div>
+              </div>
+              <p class="status-line">
+                <span class="dot dot--bad" aria-hidden="true"></span>
+                <span class="label">Verificado el 12 nov 2026, pero TikTok ya no nos deja leer la cuenta.</span>
+                <button class="btn btn--outline btn--sm" type="button">Reconectar</button>
+              </p>
+              <p class="desc">La cuenta que transmite el live de esta tienda.</p>
+            </div>
+          </div>
+        </div>
+        <figcaption>
+          <strong>Revocado</strong>
+          <span>Se conserva el último handle verificado y su fecha; la tienda queda marcada para reconectar en vez de perder el canal en silencio.</span>
+        </figcaption>
+      </figure>
+
+      <figure class="fig">
+        <div class="fig-surface">
+          <div class="field">
+            <label for="s-empty">Canal de TikTok de la tienda</label>
+            <input class="input" id="s-empty" type="text" value="" aria-describedby="s-empty-hint">
+            <p class="desc" id="s-empty-hint">La cuenta que transmite el live de esta tienda, no tu cuenta personal. Sin declararla, el panel del live no puede abrir nada.</p>
+          </div>
+        </div>
+        <figcaption>
+          <strong>Sin canal</strong>
+          <span>Sin valor no hay nada que verificar todavía: la línea de estado aparece recién cuando hay un handle declarado.</span>
+        </figcaption>
+      </figure>
+    </div>
+  </section>
+</div>
+</body>
+</html>
