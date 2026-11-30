@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { LogoutButton, useLogout } from './lib/session'
 import { configFunctions, dashboardFunctions, liveFunctions, recheckFunctions, reconnectNotice, shopFunctions, type LiveConnection } from './lib/shop-api'
+import { liveFeedFunctions } from './lib/live-feed'
 import { WaitingScreen } from './components/waiting-screen'
 import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
 
@@ -540,8 +541,30 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
       }
     })()
   }, [])
-  // Session-only chrome state: the rail, the theme and the column widths are remembered
-  // while the panel is mounted, which is all the operator asked for.
+  // R3.3 amendment: the reading has to be the live the viewer opens, so the app starts it instead
+  // of a command with a handle typed by hand. The action refuses on its own when the channel is
+  // off the air or a reading already runs, so this is safe to fire on every open, and it fires
+  // behind the painted panel like the re-read above.
+  //
+  // It waits for the same three facts the viewer uses: reading a channel the viewer refuses to open
+  // would put another account's comments on the rail, which is the confusion this whole amendment
+  // exists to end.
+  const channelReadable =
+    (shop?.tiktokBotHandle ?? '').length > 0 &&
+    (shop?.tiktokVerifiedAt != null || gate?.allowUnverifiedChannel === true)
+  const startReading = useAction(liveFeedFunctions.startReading)
+  const startReadingLatest = useRef(startReading)
+  startReadingLatest.current = startReading
+  useEffect(() => {
+    if (!channelReadable) return
+    void (async () => {
+      try {
+        await startReadingLatest.current({})
+      } catch {
+        // The rail renders the reading's own state; a refusal here must not break the panel.
+      }
+    })()
+  }, [channelReadable])
   const [collapsed, setCollapsed] = useState(false)
   const { dark, toggle: toggleTheme } = useThemeToggle()
   const narrow = useNarrowWorkspace()

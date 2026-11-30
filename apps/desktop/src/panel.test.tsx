@@ -34,6 +34,8 @@ const state = vi.hoisted(() => ({
   feed: undefined as LiveFeed | undefined,
   // How many times the rail asked to retry the reading, so a test can prove the button acts.
   restarts: 0,
+  // R3.3 amendment: how many times the panel asked to start the shop's reading on open.
+  startReads: 0,
 }))
 
 // A local wall-clock time, built from its own components so the rail's `HH:mm` reads the same in any
@@ -93,6 +95,10 @@ vi.mock('convex/react', () => {
     // connection is asked once on mount and its answer is never waited for.
     useAction: (ref: object) => async () => {
       const name = referenced(ref)
+      if (name === 'lives:startReading') {
+        state.startReads += 1
+        return { started: false, reason: 'offline' }
+      }
       if (name === 'recheck:recheck') {
         state.rechecks += 1
         if (state.holdRecheck) await state.holdRecheck
@@ -1365,6 +1371,17 @@ describe('panel — the live card regions', () => {
     expect(state.restarts).toBe(0)
     fireEvent.click(retry)
     expect(state.restarts).toBe(1)
+  })
+
+  // R3.3 amendment: the rail must show the live the viewer opens, so the panel — not a command
+  // with a handle typed by hand — starts the shop's reading when it opens.
+  it('asks the server to start the shop reading when the panel opens', async () => {
+    state.startReads = 0
+    renderWithSurface({ feed: NO_LIVE })
+
+    await act(async () => {})
+
+    expect(state.startReads).toBe(1)
   })
 })
 

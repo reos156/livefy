@@ -40,6 +40,12 @@ export type LiveFeed = {
 export const liveFeedFunctions = {
   feed: makeFunctionReference<'query', Record<string, never>, LiveFeed>('liveFeed:feed'),
   restartReading: makeFunctionReference<'mutation', Record<string, never>, null>('lives:restartReading'),
+  // R3.3 amendment: the app starts the reading of the shop's own channel, so the rail can never
+  // show a live nobody is watching. It answers `started: false` when the channel is off the air or
+  // a reading already runs, which makes opening the panel again a no-op.
+  startReading: makeFunctionReference<'action', Record<string, never>, { started: boolean; reason?: string }>(
+    'lives:startReading',
+  ),
 }
 
 /**
