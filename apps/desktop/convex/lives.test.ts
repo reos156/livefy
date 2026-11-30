@@ -18,6 +18,10 @@ type StatusView =
 
 const checkStatus = makeFunctionReference<'action', Record<string, never>, StatusView>('lives:checkStatus')
 
+// T2 (issue #58): the rail's failure state carries a «Reintentar» button, and this is the mutation
+// behind it. It takes no arguments either: the transmission to retry is the authenticated shop's.
+const restartReading = makeFunctionReference<'mutation', Record<string, never>, null>('lives:restartReading')
+
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
 const first = operator('user_first')
@@ -155,6 +159,77 @@ describe('lives.checkStatus — the answer the panel opens the viewer with', () 
 
     expect(await t.withIdentity(first).action(checkStatus, {})).toEqual({ state: 'unknown', reason: 'not-configured' })
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('lives.restartReading — the refusals are the ones checkStatus already makes', () => {
+  it('rejects an anonymous caller', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    await expect(t.mutation(restartReading, {})).rejects.toThrow('Unauthorized')
+  })
+
+  it('answers shop-not-found for a caller whose own shop does not exist', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restartReading, {}))).toEqual({ code: 'shop-not-found' })
+  })
+
+  it('answers shop-channel-missing for a shop that declares no channel', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restartReading, {}))).toEqual({
+      code: 'shop-channel-missing',
+    })
+  })
+
+  it('answers no-transmission for a shop that never had one, and invents none', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restartReading, {}))).toEqual({
+      code: 'no-transmission',
+    })
+    // There is nothing to retry and no room to retry it in. `convex-test` does not expose the
+    // scheduler queue, so the absence of a scheduled window is asserted through its only observable
+    // effect: no transmission was created for the refusal.
+    expect(await t.run(async ctx => ctx.db.query('lives').collect())).toHaveLength(0)
+    expect(await t.run(async ctx => ctx.db.get(shopId))).not.toBeNull()
+  })
+})
+
+describe('lives.restartReading — the transmission that failed is read again', () => {
+  it('answers null and puts the failed transmission back to reconnecting', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: 'room-1',
+        channelHandle: 'balespi.import1',
+        status: 'suspended-risk' as const,
+        startedAt: 1_000,
+        endedAt: 1_500,
+        endReason: 'plan-gate',
+        failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
+        stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
+      }),
+    )
+
+    expect(await t.withIdentity(first).mutation(restartReading, {})).toBeNull()
+
+    const reopened = await t.run(async ctx => ctx.db.get(liveId))
+    // `reconnecting` is the state a reading being attempted is in: claiming `connected` before the
+    // socket says anything would paint a reading that is not happening.
+    expect(reopened?.status).toBe('reconnecting')
+    expect(reopened?.failure).toBeUndefined()
+    expect(reopened?.endedAt).toBeUndefined()
+    expect(reopened?.endReason).toBeUndefined()
+    // What the transmission recorded survives: this is the same live read again, not a new one.
+    expect(reopened?.roomId).toBe('room-1')
+    expect(reopened?.startedAt).toBe(1_000)
+    expect(reopened?.stats?.comments).toBe(3)
+    // The scheduled window is not asserted here: `convex-test` does not expose the scheduler queue,
+    // and draining it would run the node action against the vendor's real socket. The write above is
+    // the observable half of the retry.
   })
 })
 

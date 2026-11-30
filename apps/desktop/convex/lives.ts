@@ -1,6 +1,6 @@
 import { makeFunctionReference } from 'convex/server'
 import { ConvexError, v } from 'convex/values'
-import { action } from './_generated/server'
+import { action, mutation } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import { requireUser } from './lib/requireUser'
 import { checkLive } from './lib/tiktools'
@@ -28,6 +28,21 @@ const shopForOwnerRef = makeFunctionReference<
 // The only seam to the network. A deployment hands in `fetch`; the tests stub it, which is what
 // keeps every case here deterministic and offline.
 const liveTransport: TikToolsTransport = (url, init) => globalThis.fetch(url, init)
+
+// The two internal half-lives of a retry (T2, issue #58): reopening the transmission that failed,
+// and the producer window that reads it again. Explicit references for the same reason as above —
+// `_generated/api.d.ts` only gains them on a codegen/deploy run, and this change must not deploy.
+const openTransmissionRef = makeFunctionReference<
+  'mutation',
+  { shopId: Id<'shops'>; channelHandle: string; roomId: string; now: number },
+  Id<'lives'>
+>('liveIngestWrites:openTransmission')
+
+const runSessionRef = makeFunctionReference<
+  'action',
+  { shopId: Id<'shops'>; liveId: Id<'lives'>; channelHandle: string },
+  null
+>('liveProducer:runSession')
 
 // The closed answer the panel receives. `unknown` carries why we could not ask, so the screen can
 // say that without blaming the shop and open the viewer as it always did.
@@ -62,5 +77,60 @@ export const checkStatus = action({
       handle: shop.handle,
       fetchImpl: liveTransport,
     })
+  },
+})
+
+/**
+ * Reads the transmission that failed again (T2, issue #58, S4). The rail's failure state carries a
+ * «Reintentar» button, and a button that does nothing is worse than no button.
+ *
+ * It retries the transmission that already exists and reuses the room it already knows: starting a
+ * reading for a shop that never had one would mean choosing a room, and choosing one is guessing.
+ * That case — a shop that never read anything — stays out of this scope and is refused as
+ * `no-transmission` instead.
+ *
+ * Like `checkStatus`, it takes no arguments: the shop, the channel and the transmission all come
+ * from the authenticated identity and the stored rows, so a client cannot retry somebody else's
+ * live.
+ */
+export const restartReading = mutation({
+  args: {},
+  returns: v.null(),
+  handler: async ctx => {
+    const ownerId = await requireUser(ctx)
+
+    const shop = await ctx.db
+      .query('shops')
+      .withIndex('by_owner', q => q.eq('ownerId', ownerId))
+      .first()
+    // Both refusals are decided before anything is written, and they are the same codes
+    // `checkStatus` throws: there is no shop to read, or no channel to read it with.
+    if (shop === null) throw new ConvexError({ code: 'shop-not-found' })
+    const channelHandle = shop.tiktokBotHandle
+    if (channelHandle === undefined) throw new ConvexError({ code: 'shop-channel-missing' })
+
+    const live = await ctx.db
+      .query('lives')
+      .withIndex('by_shop_started', q => q.eq('shopId', shop._id))
+      .order('desc')
+      .first()
+    // Nothing to retry, and no room to retry it in.
+    if (live === null) throw new ConvexError({ code: 'no-transmission' })
+
+    // Reopening is what `openTransmission` already does, and doing it any other way here would be a
+    // second definition of "a transmission is being read": it clears the end and the failure, sets
+    // `reconnecting` and keeps what was recorded. Its own answer is the row to read, so a retry can
+    // never hand the producer a transmission other than the one that was reopened.
+    const liveId = await ctx.runMutation(openTransmissionRef, {
+      shopId: shop._id,
+      channelHandle,
+      roomId: live.roomId,
+      now: Date.now(),
+    })
+
+    // `runAfter(0)`: as soon as this mutation commits, so the rail's button answers with a reading
+    // already on its way instead of a wait the operator has to repeat.
+    await ctx.scheduler.runAfter(0, runSessionRef, { shopId: shop._id, liveId, channelHandle })
+    return null
   },
 })
