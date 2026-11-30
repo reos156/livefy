@@ -32,7 +32,90 @@ export type LiveFeedLive = {
 export type LiveFeed = {
   live: LiveFeedLive | null
   comments: LiveFeedComment[]
+  // One ordered thread: the newest comments and the newest gifts, joins and likes, by the time each
+  // was said. `comments` stays because the rail's header counts what was read and the two lists
+  // answer different questions.
+  timeline: TimelineItem[]
   hasMore: boolean
+}
+
+// The person as the rail shows them. It mirrors the server's `liveUser` on purpose: the renderer
+// never imports a Convex validator, and a field added on one side without the other is a type error
+// here rather than a row rendered with a missing name.
+export type RailUser = {
+  userId: string
+  handle: string
+  nickname: string
+  avatarUrl?: string
+  secUid?: string
+  isAnonymous: boolean
+  level?: number
+}
+
+/** One item of the thread, as `convex/lib/liveTimeline.ts` projects it. */
+export type TimelineItem =
+  | { kind: 'comment'; id: string; at: number; user: RailUser | null; text: string; language?: string }
+  | { kind: 'gift'; id: string; at: number; user: RailUser | null; giftName: string; diamondCount?: number; repeatCount: number }
+  | { kind: 'member'; id: string; at: number; user: RailUser | null }
+  | { kind: 'like'; id: string; at: number; user: RailUser | null; likeCount?: number; totalLikes?: number }
+
+/**
+ * A row the rail draws. The kinds differ from the items only in `likes`: consecutive likes collapse
+ * into one row, because a busy live sends them in bursts and a burst that becomes forty rows buries
+ * the comment underneath it (S3).
+ */
+export type RailRow =
+  | { kind: 'comment'; id: string; at: number; user: RailUser | null; text: string }
+  | { kind: 'gift'; id: string; at: number; user: RailUser | null; giftName: string; diamondCount?: number; repeatCount: number }
+  | { kind: 'member'; id: string; at: number; user: RailUser | null }
+  | { kind: 'likes'; id: string; at: number; users: RailUser[]; count: number }
+
+function distinct(users: RailUser[]): RailUser[] {
+  const seen = new Set<string>()
+  return users.filter(user => {
+    if (seen.has(user.userId)) return false
+    seen.add(user.userId)
+    return true
+  })
+}
+
+/**
+ * Turns the thread into rows: one per comment, gift and join, and one per run of consecutive likes.
+ * A like nobody signed (the vendor sends likes without a user sometimes) still counts as a like, it
+ * just has no name to show.
+ */
+export function timelineRows(items: TimelineItem[]): RailRow[] {
+  const rows: RailRow[] = []
+  for (const item of items) {
+    if (item.kind === 'like') {
+      const previous = rows[rows.length - 1]
+      if (previous !== undefined && previous.kind === 'likes') {
+        const users = item.user === null ? previous.users : distinct([...previous.users, item.user])
+        rows[rows.length - 1] = { kind: 'likes', id: previous.id, at: item.at, users, count: previous.count + 1 }
+        continue
+      }
+      rows.push({ kind: 'likes', id: item.id, at: item.at, users: item.user === null ? [] : [item.user], count: 1 })
+      continue
+    }
+    if (item.kind === 'gift') {
+      rows.push({
+        kind: 'gift',
+        id: item.id,
+        at: item.at,
+        user: item.user,
+        giftName: item.giftName,
+        ...(item.diamondCount === undefined ? {} : { diamondCount: item.diamondCount }),
+        repeatCount: item.repeatCount,
+      })
+      continue
+    }
+    if (item.kind === 'member') {
+      rows.push({ kind: 'member', id: item.id, at: item.at, user: item.user })
+      continue
+    }
+    rows.push({ kind: 'comment', id: item.id, at: item.at, user: item.user, text: item.text })
+  }
+  return rows
 }
 
 // Both take no arguments on purpose: the shop is derived from the authenticated identity on the
@@ -81,7 +164,13 @@ export function clockOf(at: number): string {
 }
 
 /** The letter the rail shows when there is no avatar image to show. */
-export function initialOf(comment: LiveFeedComment): string {
-  const source = comment.nickname.trim() || comment.handle.trim()
+export function initialOf(who: { nickname: string; handle: string }): string {
+  const source = who.nickname.trim() || who.handle.trim()
   return source.slice(0, 1).toUpperCase() || '?'
+}
+
+/** The name a row shows: the display name, the handle, or nothing to name. */
+export function nameOf(user: RailUser | null): string {
+  if (user === null) return 'Alguien'
+  return user.nickname.trim() || user.handle.trim() || 'Alguien'
 }

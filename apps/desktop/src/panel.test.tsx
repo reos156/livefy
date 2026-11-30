@@ -51,13 +51,19 @@ const liveOf = (overrides: Partial<LiveFeed['live'] & object> = {}): NonNullable
   ...overrides,
 })
 
-const NO_LIVE: LiveFeed = { live: null, comments: [], hasMore: false }
+const railUser = (handle: string) => ({ userId: `id-${handle}`, handle, nickname: handle, isAnonymous: false })
+
+const NO_LIVE: LiveFeed = { live: null, comments: [], timeline: [], hasMore: false }
 
 const readingFeed = (overrides: Partial<LiveFeed> = {}): LiveFeed => ({
   live: liveOf(),
   comments: [
     { id: 'c1', handle: 'yuli', nickname: 'yuli', text: 'hola!! hacen envío a Medellín?', sentAt: at(20, 44) },
     { id: 'c2', handle: 'rochi', nickname: 'rochi', text: '💗', sentAt: at(20, 44) },
+  ],
+  timeline: [
+    { kind: 'comment', id: 'c1', at: at(20, 44), user: railUser('yuli'), text: 'hola!! hacen envío a Medellín?' },
+    { kind: 'comment', id: 'c2', at: at(20, 44), user: railUser('rochi'), text: '💗' },
   ],
   hasMore: false,
   ...overrides,
@@ -1333,10 +1339,11 @@ describe('panel — the live card regions', () => {
   })
 
   it('says the reading is live and nothing was said yet, and calls it no failure', () => {
-    renderWithSurface({ feed: readingFeed({ comments: [], live: liveOf({ comments: 0 }) }) })
+    renderWithSurface({ feed: readingFeed({ comments: [], timeline: [], live: liveOf({ comments: 0 }) }) })
     const comments = commentsRegion()
 
     expect(within(comments).getByText('Todavía no hay comentarios')).toBeTruthy()
+    // A live that has said nothing yet is not a live we failed to read: the failure copy stays out.
     expect(within(comments).queryByText(/No pudimos leer/)).toBeNull()
     expect(within(comments).queryByRole('log')).toBeNull()
   })
@@ -1371,6 +1378,58 @@ describe('panel — the live card regions', () => {
     expect(state.restarts).toBe(0)
     fireEvent.click(retry)
     expect(state.restarts).toBe(1)
+  })
+
+  // Issue #59: the thread carries more than comments, and each kind is drawn by what it is.
+  it('draws a gift with its name and how many, and says who sent it', () => {
+    renderWithSurface({
+      feed: readingFeed({
+        timeline: [
+          { kind: 'comment', id: 'c1', at: at(20, 44), user: railUser('yuli'), text: 'hola!!' },
+          { kind: 'gift', id: 'g1', at: at(20, 45), user: railUser('david'), giftName: 'Cono de helado', diamondCount: 1, repeatCount: 1 },
+        ],
+      }),
+    })
+    const log = within(commentsRegion()).getByRole('log')
+
+    expect(within(log).getByText('david')).toBeTruthy()
+    expect(within(log).getByText('Cono de helado')).toBeTruthy()
+    expect(within(log).getByText('×1')).toBeTruthy()
+  })
+
+  it('says a person joined, quieter than a comment', () => {
+    renderWithSurface({
+      feed: readingFeed({
+        timeline: [{ kind: 'member', id: 'm1', at: at(20, 46), user: railUser('valeria') }],
+      }),
+    })
+    const log = within(commentsRegion()).getByRole('log')
+
+    expect(within(log).getByText('valeria')).toBeTruthy()
+    expect(within(log).getByText('se unió')).toBeTruthy()
+  })
+
+  // S3: a burst of forty likes must not become forty rows and bury the comment under them.
+  it('collapses a run of likes into one row and keeps the comment visible', () => {
+    const burst = Array.from({ length: 40 }, (_, index) => ({
+      kind: 'like' as const,
+      id: `l${index}`,
+      at: at(20, 47) + index,
+      user: railUser(`fan${index}`),
+    }))
+    renderWithSurface({
+      feed: readingFeed({
+        timeline: [
+          { kind: 'comment', id: 'c1', at: at(20, 44), user: railUser('yuli'), text: 'llega a Córdoba?' },
+          ...burst,
+        ],
+      }),
+    })
+    const log = within(commentsRegion()).getByRole('log')
+
+    expect(within(log).getByText('llega a Córdoba?')).toBeTruthy()
+    expect(within(log).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(log).getByText(/dieron me gusta/)).toBeTruthy()
   })
 
   // R3.3 amendment: the rail must show the live the viewer opens, so the panel — not a command
