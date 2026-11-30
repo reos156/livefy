@@ -3,7 +3,7 @@ import { ConvexError, v } from 'convex/values'
 import { action, internalQuery, mutation } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import { requireUser } from './lib/requireUser'
-import { liveConnection } from './lib/liveConnection'
+import { liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { checkLive, resolveLiveRoom } from './lib/tiktools'
 import type { TikToolsTransport } from './lib/tiktools'
 
@@ -50,12 +50,13 @@ const runSessionRef = makeFunctionReference<
 // schedule two chains of windows reading the same live, which is two sockets and every comment
 // stored twice.
 
-// The read an action cannot do itself, so it can ask `isReading` about the row. Same explicit
-// reference as above, for the same reason: no codegen or deploy in this change.
+// The read an action cannot do itself: it answers the newest transmission and whether that one is
+// still being read. Same explicit reference as above, for the same reason: no codegen or deploy in
+// this change.
 const newestTransmissionRef = makeFunctionReference<
   'query',
   { shopId: Id<'shops'> },
-  Id<'lives'> | null
+  { liveId: Id<'lives'>; status: LiveConnectionState } | null
 >('lives:newestTransmission')
 
 // The closed answer the panel receives. `unknown` carries why we could not ask, so the screen can
