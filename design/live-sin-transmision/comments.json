@@ -11,7 +11,7 @@
       "status": "resolved",
       "sentAt": "2026-11-30T01:21:25.835Z",
       "resolvedAt": "2026-11-30T01:22:56.708Z",
-      "resolution": "Quité el bloque «Ningún live conectado / Al conectar…»: el aviso es ahora el único contenido del visor y no repite lo que ya dice la alerta."
+      "resolution": "Implementado: el aviso de «la cuenta no está transmitiendo» es ahora un Alert variant=warning y es el único contenido del visor — sin estado vacío debajo y sin acción propia, porque el botón de encendido ya reintenta."
     },
     {
       "id": "zlb1hqdy",
@@ -23,7 +23,7 @@
       "status": "resolved",
       "sentAt": "2026-11-30T01:21:48.237Z",
       "resolvedAt": "2026-11-30T01:23:44.104Z",
-      "resolution": "Quité «Comprobar otra vez» del aviso: el botón de encendido ya es el reintento, así que la alerta queda sólo informativa."
+      "resolution": "Implementado: el aviso de «la cuenta no está transmitiendo» es ahora un Alert variant=warning y es el único contenido del visor — sin estado vacío debajo y sin acción propia, porque el botón de encendido ya reintenta."
     }
   ]
 }
