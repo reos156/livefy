@@ -1,17 +1,7 @@
 import { ConvexError, v } from 'convex/values'
 import { query } from './_generated/server'
+import { liveConnection } from './lib/liveConnection'
 import { requireUser } from './lib/requireUser'
-
-// S9: the six states the panel distinguishes. A `null` connection means the operator
-// has no live, not a seventh state.
-const liveConnection = v.union(
-  v.literal('connected'),
-  v.literal('reconnecting'),
-  v.literal('offline'),
-  v.literal('suspended-risk'),
-  v.literal('disconnected'),
-  v.literal('ended'),
-)
 
 // S1 + D-D: the five metrics are final now, so neither this query nor the screen has
 // to change shape when their real sources land.
