@@ -39,14 +39,14 @@ S9 — Non-objectives, verbatim.
 
 ## Tasks
 
-- T1 — `lib/tiktools.ts`: `mintSocketTicket`, scoped to one creator and one socket, never account-wide. `S3` — worker — commit: pending
-- T2 — `lives:mintTicket`: public action, identity-scoped, returns the token to that caller only. `S3` — worker — commit: pending
-- T3 — `liveIngest:open` and `liveIngest:append`: the public write path, sharing one batch implementation with the internal one. `S7` — worker — commit: pending
-- T4 — `electron/ingest-*.cjs`: the socket reader in main, batching, reconnect before expiry, and the SQLite outbox with atomic ack. `S1, S2, S5, S6` — pending — commit: pending
-- T5 — IPC contract and preload bridge, through `requireRenderer` like the existing channels. `S1, S4` — pending — commit: pending
-- T6 — Renderer: subscribe to batches, normalize with the proven module, append through the public mutation, ack. `S4` — pending — commit: pending
-- T7 — Power control wiring: on mints and starts, off stops. `S1` — pending — commit: pending
-- T8 — Retire the Convex producer, keeping the pure module and its tests. `S2` — pending — commit: pending
+- T1 — `lib/tiktools.ts`: `mintSocketTicket`, scoped to one creator and one socket, never account-wide. `S3` — worker — commit: 6ae0a8e
+- T2 — `lives:mintTicket`: public action, identity-scoped, returns the token to that caller only. `S3` — worker — commit: 6ae0a8e
+- T3 — `liveIngest:open` and `liveIngest:append`: the public write path, sharing one batch implementation with the internal one. `S7` — worker — commit: 6ae0a8e
+- T4 — `electron/ingest-*.cjs`: the socket reader in main, batching, and the SQLite outbox with atomic ack. `S1, S2, S5, S6` — worker — commit: 91969d8
+- T5 — IPC contract and preload bridge, through `requireRenderer` like the existing channels. `S1, S4` — worker — commit: 91969d8
+- T6 — Renderer: subscribe to batches, normalize with the proven module, append through the public mutation, ack. `S4` — worker — commit: 6e37883
+- T7 — Power control wiring: on mints and starts, off stops. The mount-time start was removed so only the power control reads. `S1` — inline — commit: 6e37883
+- T8 — Retire the Convex producer, plus `streamEnd` detection and `liveIngest:finish` so the rail says the live ended. `S2` — worker + inline — commit: 4fe6eee
 - T9 — Checks, deploy, Windows sync, connection count measured on a real live, human acceptance. `S8` — pending — commit: pending
 
 ## Log
@@ -54,4 +54,8 @@ S9 — Non-objectives, verbatim.
 - L1 — User decision, verbatim: «dale, procedamos con mover el productor con node:sqlite».
 - L2 — The gate I had set for myself passed before anything was written: `ELECTRON_RUN_AS_NODE=1` on the packaged Electron reported `node: 24.18.0`, `node:sqlite: SI`, a working insert/select roundtrip and `journal_mode=WAL`. Without that, the plan would have needed `better-sqlite3` and a native rebuild on both platforms.
 - L3 — The economics behind it: 300 WS connections per day are shared by every client of the BASIC key. Windows inside Convex cost 15 sockets per live-hour (~20 live-hours/day, ~5 clients); one socket per live costs 5 per four-hour live (~240 live-hours/day, ~50 clients).
-- L4 — Security of the ticket, verified rather than assumed: a JWT minted with `allowed_creators`, `max_websockets: 1` and `expire_after: 300` carries those claims, works for the allowed channel and closes `4403` for any other. A token minted **without** `allowed_creators` is account-wide, which is why T1 forbids sending a body without it.
+- L4 — Security of the ticket, verified rather than assumed: a JWT minted with `allowed_creators`, `max_websockets: 1` and `expire_after: 300` carries those claims, works for the allowed channel and closes `4403` for any other. A token minted **without** `allowed_creators` is account-wide, which is why T1 forbids sending a body without it.- L5 — The reader resolves a delivery only when the **writer** confirms it. Reporting on send would mark as written a batch a renderer crash never persisted, which is the one loss the criteria forbid; waiting turns a lost batch into backpressure instead.
+- L6 — The flush window is three seconds, not the reader's default of ten: the frames of the open batch live in memory until it closes, so that is the most a hard kill can lose. Rows already written always survive.
+- L7 — Moving the socket reintroduced a defect the Convex producer had already fixed: nothing detected the end of a live that goes quiet. Closed by reading the vendor's in-stream `streamEnd` and marking the transmission through `liveIngest:finish`.
+- L8 — The Convex producer, `startReading` and `restartReading` are deleted. The panel also stopped starting a reading on mount: with the new path in place, the mount-time call would have run the old producer alongside the new socket — two readings of one live, two sockets, duplicated events.
+- L9 — Still to prove (T9): the real connection count of a live under the new design. It needs the operator to power the live on from the app while the TikTools dashboard's WS counter is watched, because nothing but the app can open that socket now.
