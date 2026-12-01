@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Catálogo — tabla con acciones por fila</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477);
+    --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --sidebar-accent: oklch(0.9353 0.1021 109.4248);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--background); color: var(--foreground);
+    font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size: 14px; line-height: 1.45;
+  }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+
+  /* Sidebar, as the panel already draws it. */
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .brand span { font-weight: 500; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .nav svg { flex: none; }
+
+  main { padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .page-head { display: flex; align-items: flex-start; gap: 12px; }
+  .page-head h1 { margin: 0; font-size: 1.125rem; font-weight: 500; }
+  .page-head p { margin: 2px 0 0; color: var(--muted-foreground); font-size: 0.8125rem; }
+  .page-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-ghost { color: var(--muted-foreground); padding: 0 8px; }
+  .btn-ghost:hover { color: var(--foreground); background: var(--muted); }
+  .btn-sm { height: 26px; font-size: 0.75rem; padding: 0 8px; }
+
+  .segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-lg); gap: 2px; }
+  .segmented button { height: 26px; padding: 0 10px; border: 0; border-radius: calc(var(--radius) * 0.6); background: none; font: inherit; font-size: 0.75rem; color: var(--muted-foreground); cursor: pointer; }
+  .segmented .on { background: var(--foreground); color: var(--background); font-weight: 500; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+  thead th { text-align: left; font-weight: 500; font-size: 0.7rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-foreground); padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  tbody td { padding: 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tbody tr:hover { background: var(--muted); }
+  tbody tr.archived td { color: var(--muted-foreground); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .name { font-weight: 500; }
+  .sub { display: block; color: var(--muted-foreground); font-size: 0.75rem; font-weight: 400; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; border: 1px solid var(--border); white-space: nowrap; }
+  .chip.live { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+  .chip.archived { color: var(--muted-foreground); }
+  .actions { display: flex; gap: 4px; justify-content: flex-end; }
+  .foot { display: flex; align-items: baseline; gap: 8px; color: var(--muted-foreground); font-size: 0.75rem; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Panel</div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Leads<span class="tag">pronto</span></div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2z"/></svg>Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav current" aria-current="page"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v3"/><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg>Productos</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11H3z"/></svg>Tienda</div>
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <div>
+        <h1>Productos</h1>
+        <p>Tu catálogo vive acá. El live sólo lo ofrece.</p>
+      </div>
+      <div class="right">
+        <div class="segmented" role="group" aria-label="Qué productos ver">
+          <button class="on" type="button">En catálogo</button>
+          <button type="button">Archivados</button>
+        </div>
+        <button class="btn btn-primary" type="button">Nuevo producto</button>
+      </div>
+    </header>
+
+    <table>
+      <thead>
+        <tr>
+          <th scope="col">Producto</th>
+          <th scope="col" class="num">Precio</th>
+          <th scope="col" class="num">Unidades</th>
+          <th scope="col">Estado</th>
+          <th scope="col" style="text-align:right">Acciones</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="name">Faja moldeadora alta</span><span class="sub">Control suave, tallas S a XL</span></td>
+          <td class="num">$ 89.900 COP</td>
+          <td class="num">24</td>
+          <td><span class="chip live">Ofreciéndose</span></td>
+          <td><div class="actions"><button class="btn btn-outline btn-sm" type="button">Dejar de ofrecer</button><button class="btn btn-ghost btn-sm" type="button">Editar</button></div></td>
+        </tr>
+        <tr>
+          <td><span class="name">Vestido midi satinado</span><span class="sub">Negro y vino</span></td>
+          <td class="num">$ 159.900 COP</td>
+          <td class="num">6</td>
+          <td><span class="chip">En catálogo</span></td>
+          <td><div class="actions"><button class="btn btn-outline btn-sm" type="button">Ofrecer</button><button class="btn btn-ghost btn-sm" type="button">Editar</button></div></td>
+        </tr>
+        <tr>
+          <td><span class="name">Blusa oversize en lino</span></td>
+          <td class="num">$ 89.900 COP</td>
+          <td class="num">18</td>
+          <td><span class="chip">En catálogo</span></td>
+          <td><div class="actions"><button class="btn btn-outline btn-sm" type="button">Ofrecer</button><button class="btn btn-ghost btn-sm" type="button">Editar</button></div></td>
+        </tr>
+        <tr>
+          <td><span class="name">Jean mom fit tiro alto</span><span class="sub">Sin unidades cargadas</span></td>
+          <td class="num">$ 139.900 COP</td>
+          <td class="num">0</td>
+          <td><span class="chip">En catálogo</span></td>
+          <td><div class="actions"><button class="btn btn-outline btn-sm" type="button">Ofrecer</button><button class="btn btn-ghost btn-sm" type="button">Editar</button></div></td>
+        </tr>
+        <tr>
+          <td><span class="name">Peluche Sencillo</span></td>
+          <td class="num">$ 35.000 COP</td>
+          <td class="num">40</td>
+          <td><span class="chip">En catálogo</span></td>
+          <td><div class="actions"><button class="btn btn-outline btn-sm" type="button">Ofrecer</button><button class="btn btn-ghost btn-sm" type="button">Editar</button></div></td>
+        </tr>
+        <tr class="archived">
+          <td><span class="name">Blazer largo oversize</span><span class="sub">Archivado el 28 de noviembre</span></td>
+          <td class="num">$ 189.900 COP</td>
+          <td class="num">3</td>
+          <td><span class="chip archived">Archivado</span></td>
+          <td><div class="actions"><button class="btn btn-ghost btn-sm" type="button">Ver</button></div></td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p class="foot">6 productos · 1 archivado · la moneda la define tu tienda y no se edita acá</p>
+  </main>
+</div>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "03-lista-y-detalle.html",
+  "handoffs": {
+    "03-lista-y-detalle.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-01T19:34:04.250Z",
+      "startedAt": "2026-12-01T19:34:22.474Z",
+      "implementedAt": null,
+      "note": "Arrancando P2: consulta del catálogo con archivados y restore en el backend, después ruta, pantalla y el gate del live en la columna."
+    }
+  }
+}

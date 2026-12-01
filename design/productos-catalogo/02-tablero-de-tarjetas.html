@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Catálogo — tablero de tarjetas</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477);
+    --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; font-size: 14px; line-height: 1.45; }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .brand span { font-weight: 500; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .nav svg { flex: none; }
+
+  main { padding: 20px 24px 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .page-head { display: flex; align-items: flex-start; gap: 12px; }
+  .page-head h1 { margin: 0; font-size: 1.125rem; font-weight: 500; }
+  .page-head p { margin: 2px 0 0; color: var(--muted-foreground); font-size: 0.8125rem; }
+  .page-head .right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-ghost { color: var(--muted-foreground); padding: 0 8px; }
+  .btn-sm { height: 26px; font-size: 0.75rem; padding: 0 8px; }
+
+  .segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-lg); gap: 2px; }
+  .segmented button { height: 26px; padding: 0 10px; border: 0; border-radius: calc(var(--radius) * 0.6); background: none; font: inherit; font-size: 0.75rem; color: var(--muted-foreground); cursor: pointer; }
+  .segmented .on { background: var(--foreground); color: var(--background); font-weight: 500; }
+
+  /* Cards because each product is a thing you look at, with its own state and its own two actions. */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .card { border-radius: var(--radius-xl); background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent); padding: 14px; display: flex; flex-direction: column; gap: 8px; }
+  .card.live { box-shadow: 0 0 0 2px var(--foreground); }
+  .card.archived { opacity: 0.7; }
+  .card-top { display: flex; align-items: flex-start; gap: 8px; }
+  .card h2 { margin: 0; font-size: 0.9375rem; font-weight: 500; }
+  .card .state { margin-left: auto; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; border: 1px solid var(--border); white-space: nowrap; }
+  .chip.live { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+  .chip.archived { color: var(--muted-foreground); }
+  .price { margin: 0; font-size: 1.0625rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .meta { margin: 0; font-size: 0.75rem; color: var(--muted-foreground); }
+  .desc { margin: 0; font-size: 0.8125rem; color: var(--muted-foreground); }
+  .card-actions { display: flex; gap: 6px; padding-top: 2px; margin-top: auto; }
+  .foot { display: flex; align-items: baseline; gap: 8px; color: var(--muted-foreground); font-size: 0.75rem; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Panel</div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Leads<span class="tag">pronto</span></div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2z"/></svg>Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav current" aria-current="page"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v3"/><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg>Productos</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11H3z"/></svg>Tienda</div>
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <div>
+        <h1>Productos</h1>
+        <p>Tu catálogo vive acá. El live sólo lo ofrece.</p>
+      </div>
+      <div class="right">
+        <div class="segmented" role="group" aria-label="Qué productos ver">
+          <button class="on" type="button">En catálogo</button>
+          <button type="button">Archivados</button>
+        </div>
+        <button class="btn btn-primary" type="button">Nuevo producto</button>
+      </div>
+    </header>
+
+    <div class="grid">
+      <article class="card live">
+        <div class="card-top">
+          <h2>Faja moldeadora alta</h2>
+          <span class="state chip live">Ofreciéndose</span>
+        </div>
+        <p class="price">$ 89.900 COP</p>
+        <p class="meta">24 unidades</p>
+        <p class="desc">Control suave, tallas S a XL</p>
+        <div class="card-actions">
+          <button class="btn btn-outline btn-sm" type="button">Dejar de ofrecer</button>
+          <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-top">
+          <h2>Vestido midi satinado</h2>
+          <span class="state chip">En catálogo</span>
+        </div>
+        <p class="price">$ 159.900 COP</p>
+        <p class="meta">6 unidades</p>
+        <p class="desc">Negro y vino</p>
+        <div class="card-actions">
+          <button class="btn btn-outline btn-sm" type="button">Ofrecer</button>
+          <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-top">
+          <h2>Blusa oversize en lino</h2>
+          <span class="state chip">En catálogo</span>
+        </div>
+        <p class="price">$ 89.900 COP</p>
+        <p class="meta">18 unidades</p>
+        <div class="card-actions">
+          <button class="btn btn-outline btn-sm" type="button">Ofrecer</button>
+          <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-top">
+          <h2>Jean mom fit tiro alto</h2>
+          <span class="state chip">En catálogo</span>
+        </div>
+        <p class="price">$ 139.900 COP</p>
+        <p class="meta">0 unidades · sin stock cargado</p>
+        <div class="card-actions">
+          <button class="btn btn-outline btn-sm" type="button">Ofrecer</button>
+          <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-top">
+          <h2>Peluche Sencillo</h2>
+          <span class="state chip">En catálogo</span>
+        </div>
+        <p class="price">$ 35.000 COP</p>
+        <p class="meta">40 unidades</p>
+        <div class="card-actions">
+          <button class="btn btn-outline btn-sm" type="button">Ofrecer</button>
+          <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+        </div>
+      </article>
+
+      <article class="card archived">
+        <div class="card-top">
+          <h2>Blazer largo oversize</h2>
+          <span class="state chip archived">Archivado</span>
+        </div>
+        <p class="price">$ 189.900 COP</p>
+        <p class="meta">3 unidades · archivado el 28 de noviembre</p>
+        <div class="card-actions">
+          <button class="btn btn-ghost btn-sm" type="button">Ver</button>
+        </div>
+      </article>
+    </div>
+
+    <p class="foot">6 productos · 1 archivado · la moneda la define tu tienda y no se edita acá</p>
+  </main>
+</div>
+</body>
+</html>
