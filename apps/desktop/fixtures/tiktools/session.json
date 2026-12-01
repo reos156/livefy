@@ -1,0 +1,1288 @@
+{
+  "source": {
+    "platform": "tiktools",
+    "transport": "websocket",
+    "endpoint": "wss://api.tik.tools",
+    "capturedAt": "2026-11-30T02:52:32.439Z",
+    "capturedWith": "scripts/tiktools-capture.mjs",
+    "sanitizedWith": "scripts/tiktools-fixtures.mjs",
+    "channel": "synthetic (real handle replaced)",
+    "note": "Real frames from a public live channel. Every identity value, CDN asset URL and at-sign mention was replaced by a stable synthetic value; comment text, emoji, emote runs, languages and ids of messages are untouched. The opaque encoded blobs the vendor ships under extras/rawTag are removed: decoding them exposed CDN avatar URLs and real secUid values that no key-name rule can see."
+  },
+  "roomId": "7711752005601594113",
+  "capturedCounts": {
+    "member": 282,
+    "roomUserSeq": 68,
+    "like": 52,
+    "chat": 26,
+    "social": 7,
+    "ping": 5,
+    "roomInfo": 1,
+    "aiSummary": 1,
+    "gameServerFeature": 1,
+    "hotRoom": 1,
+    "privilegeAdvance": 1
+  },
+  "keptCounts": {
+    "chat": 26,
+    "roomUserSeq": 2,
+    "member": 2,
+    "like": 2,
+    "social": 2,
+    "ping": 2,
+    "roomInfo": 1,
+    "aiSummary": 1,
+    "gameServerFeature": 1,
+    "hotRoom": 1,
+    "privilegeAdvance": 1
+  },
+  "frames": [
+    {
+      "receivedAt": "2026-11-30T02:52:32.439Z",
+      "event": "roomInfo",
+      "payload": {
+        "event": "roomInfo",
+        "roomId": "7711752005601594113",
+        "uniqueId": "synthetic_user_1",
+        "wsHost": "webcast-ws.eu.tiktok.com",
+        "connectedAt": "2026-11-30T02:52:32.509Z"
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.817Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007153881,
+          "msgId": "7713791605005830934",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "💗",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007079406,
+          "isHistory": true
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.818Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007153881,
+          "msgId": "7713791675793115910",
+          "type": "chat",
+          "user": {
+            "id": "100000000002",
+            "nickname": "Synthetic User 2",
+            "uniqueId": "synthetic_user_3",
+            "secUid": "MS4wLjABAAAA000002synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 1,
+            "level": 12,
+            "badges": [
+              {
+                "url": "https://example.invalid/avatar/synthetic.png",
+                "name": "12",
+                "colors": {
+                  "primary": "#993F7DF6"
+                }
+              }
+            ]
+          },
+          "comment": "@synthetic_mention_1",
+          "language": "un",
+          "messageUuid": "bb412921422a9ea2f261d97d67327396",
+          "replyToUser": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            }
+          },
+          "protoVersion": 3,
+          "createTime": 1796007086063,
+          "isHistory": true
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.818Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791700867058454",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "💗",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007110412,
+          "isHistory": true
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.818Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791887761722119",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "@ً",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "replyToUser": {
+            "id": "100000000002",
+            "nickname": "Synthetic User 2",
+            "uniqueId": "synthetic_user_3",
+            "secUid": "MS4wLjABAAAA000002synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            }
+          },
+          "protoVersion": 3,
+          "createTime": 1796007140456,
+          "isHistory": true
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.818Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791854399458070",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "💖",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007143093,
+          "isHistory": true
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.818Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791941951081223",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007151107,
+          "isHistory": true
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.843Z",
+      "event": "roomUserSeq",
+      "payload": {
+        "event": "roomUserSeq",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791980442452502",
+          "type": "roomUserSeq",
+          "totalViewers": 11600446,
+          "viewerCount": 5222,
+          "topViewers": [
+            {
+              "user": {
+                "id": "100000000004",
+                "nickname": "Synthetic User 4",
+                "uniqueId": "synthetic_user_5",
+                "secUid": "MS4wLjABAAAA000004synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 1,
+              "score": 9
+            },
+            {
+              "user": {
+                "id": "100000000005",
+                "nickname": "Synthetic User 5",
+                "uniqueId": "synthetic_user_6",
+                "secUid": "MS4wLjABAAAA000005synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 2,
+              "score": 5
+            },
+            {
+              "user": {
+                "id": "100000000006",
+                "nickname": "Synthetic User 6",
+                "uniqueId": "synthetic_user_7",
+                "secUid": "MS4wLjABAAAA000006synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 3,
+              "score": 3
+            },
+            {
+              "user": {
+                "id": "100000000007",
+                "nickname": "Synthetic User 7",
+                "uniqueId": "synthetic_user_8",
+                "secUid": "MS4wLjABAAAA000007synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 4,
+              "score": 3
+            },
+            {
+              "user": {
+                "id": "100000000008",
+                "nickname": "Synthetic User 8",
+                "uniqueId": "synthetic_user_9",
+                "secUid": "MS4wLjABAAAA000008synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 5,
+              "score": 2
+            }
+          ],
+          "createTime": 1796007152034
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.844Z",
+      "event": "member",
+      "payload": {
+        "event": "member",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791976395983668",
+          "type": "member",
+          "user": {
+            "id": "100000000009",
+            "nickname": "Synthetic User 9",
+            "uniqueId": "synthetic_user_10",
+            "secUid": "MS4wLjABAAAA000009synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "action": "join",
+          "actionCode": 5222,
+          "entrySource": "homepage_hot-live_cell",
+          "protoVersion": 3,
+          "createTime": 1796007151742
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.844Z",
+      "event": "member",
+      "payload": {
+        "event": "member",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791971902819086",
+          "type": "member",
+          "user": {
+            "id": "100000000010",
+            "nickname": "Synthetic User 10",
+            "uniqueId": "synthetic_user_11",
+            "secUid": "MS4wLjABAAAA000010synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 1
+          },
+          "action": "join",
+          "actionCode": 5222,
+          "entrySource": "homepage_follow-live_cover",
+          "entryAction": "click",
+          "protoVersion": 3,
+          "createTime": 1796007152872
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.849Z",
+      "event": "like",
+      "payload": {
+        "event": "like",
+        "data": {
+          "timestamp": 1796007153882,
+          "msgId": "7713791980681348148",
+          "type": "like",
+          "user": {
+            "id": "100000000012",
+            "nickname": "Synthetic User 12",
+            "uniqueId": "synthetic_user_13",
+            "secUid": "MS4wLjABAAAA000012synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 1
+          },
+          "likeCount": 15,
+          "totalLikes": 2441001,
+          "protoVersion": 3,
+          "createTime": 1796007152818
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.849Z",
+      "event": "aiSummary",
+      "payload": {
+        "event": "aiSummary",
+        "data": {
+          "timestamp": 1796007153883,
+          "msgId": "7713791339762303508",
+          "type": "aiSummary",
+          "summary": "default",
+          "scenarioKey": "web_enter_room_asr_summary",
+          "iconUrl": "https://example.invalid/avatar/synthetic.png",
+          "labelKey": "ttlive_AIsummary_viewer_label",
+          "displayDurationMs": 3000,
+          "protoVersion": 3,
+          "createTime": 1796007003540
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.849Z",
+      "event": "gameServerFeature",
+      "payload": {
+        "event": "gameServerFeature",
+        "data": {
+          "timestamp": 1796007153883,
+          "msgId": "7713732301566937870",
+          "type": "gameServerFeature",
+          "protoVersion": 3,
+          "createTime": 1795993257229
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:33.849Z",
+      "event": "hotRoom",
+      "payload": {
+        "event": "hotRoom",
+        "data": {
+          "timestamp": 1796007153883,
+          "msgId": "7713788727719608854",
+          "type": "hotRoom",
+          "hotKey": "revenue_high_traffic",
+          "protoVersion": 3
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:34.538Z",
+      "event": "roomUserSeq",
+      "payload": {
+        "event": "roomUserSeq",
+        "data": {
+          "timestamp": 1796007154615,
+          "msgId": "7713791989931655958",
+          "type": "roomUserSeq",
+          "totalViewers": 11600477,
+          "viewerCount": 5218,
+          "topViewers": [
+            {
+              "user": {
+                "id": "100000000004",
+                "nickname": "Synthetic User 4",
+                "uniqueId": "synthetic_user_5",
+                "secUid": "MS4wLjABAAAA000004synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 1,
+              "score": 9
+            },
+            {
+              "user": {
+                "id": "100000000005",
+                "nickname": "Synthetic User 5",
+                "uniqueId": "synthetic_user_6",
+                "secUid": "MS4wLjABAAAA000005synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 2,
+              "score": 5
+            },
+            {
+              "user": {
+                "id": "100000000006",
+                "nickname": "Synthetic User 6",
+                "uniqueId": "synthetic_user_7",
+                "secUid": "MS4wLjABAAAA000006synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 3,
+              "score": 3
+            },
+            {
+              "user": {
+                "id": "100000000007",
+                "nickname": "Synthetic User 7",
+                "uniqueId": "synthetic_user_8",
+                "secUid": "MS4wLjABAAAA000007synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 4,
+              "score": 3
+            },
+            {
+              "user": {
+                "id": "100000000008",
+                "nickname": "Synthetic User 8",
+                "uniqueId": "synthetic_user_9",
+                "secUid": "MS4wLjABAAAA000008synthetic",
+                "enigmaInfo": {
+                  "isEnigmaMaskOn": false
+                },
+                "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+                "profilePictureUrl": "https://example.invalid/avatar/synthetic.png"
+              },
+              "rank": 5,
+              "score": 2
+            }
+          ],
+          "createTime": 1796007154044
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:34.538Z",
+      "event": "like",
+      "payload": {
+        "event": "like",
+        "data": {
+          "timestamp": 1796007154615,
+          "msgId": "7713791982925284372",
+          "type": "like",
+          "user": {
+            "id": "100000000014",
+            "nickname": "Synthetic User 14",
+            "uniqueId": "synthetic_user_15",
+            "secUid": "MS4wLjABAAAA000014synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "likeCount": 15,
+          "totalLikes": 2441001,
+          "protoVersion": 3,
+          "createTime": 1796007153407
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:37.837Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007157918,
+          "msgId": "7713791966886939393",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007156373
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:50.406Z",
+      "event": "social",
+      "payload": {
+        "event": "social",
+        "data": {
+          "timestamp": 1796007170471,
+          "msgId": "7713792052454673153",
+          "type": "social",
+          "user": {
+            "id": "100000000052",
+            "nickname": "Synthetic User 52",
+            "uniqueId": "synthetic_user_53",
+            "secUid": "MS4wLjABAAAA000052synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "action": "share",
+          "createTime": 1796007168987
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:51.962Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007172045,
+          "msgId": "7713792025803557640",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007170506
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:56.159Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007176245,
+          "msgId": "7713792003749923606",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "🧡",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007175287
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:56.425Z",
+      "event": "ping",
+      "payload": {
+        "event": "ping"
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:52:57.036Z",
+      "event": "social",
+      "payload": {
+        "event": "social",
+        "data": {
+          "timestamp": 1796007177122,
+          "msgId": "7713792078422215432",
+          "type": "social",
+          "user": {
+            "id": "100000000052",
+            "nickname": "Synthetic User 52",
+            "uniqueId": "synthetic_user_53",
+            "secUid": "MS4wLjABAAAA000052synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "action": "share",
+          "createTime": 1796007175862
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:00.413Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007180484,
+          "msgId": "7713792071164873480",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007179074
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:05.366Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007185452,
+          "msgId": "7713792080469347090",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007184084
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:10.305Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007190388,
+          "msgId": "7713792105584642823",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007189170
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:21.424Z",
+      "event": "ping",
+      "payload": {
+        "event": "ping"
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:25.721Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007205806,
+          "msgId": "7713792146951801622",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "💓",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007205226
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:30.674Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007210760,
+          "msgId": "7713792197422762760",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007209982
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:35.694Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007215778,
+          "msgId": "7713792201549449991",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007214823
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:42.255Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007222341,
+          "msgId": "7713792254929980166",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever][sageclever][sageclever][sageclever][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][sageclever][sageclever]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007221050
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:54.585Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007234670,
+          "msgId": "7713792297426701064",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007233020
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:56.281Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007236365,
+          "msgId": "7713792250346048278",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "💓",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007235148
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:53:58.931Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007238992,
+          "msgId": "7713792317060958994",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007237713
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:03.554Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007243614,
+          "msgId": "7713792330599828231",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007242440
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:08.824Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007248909,
+          "msgId": "7713792364820581127",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007247719
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:10.477Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007250562,
+          "msgId": "7713792364820646663",
+          "type": "chat",
+          "user": {
+            "id": "100000000208",
+            "nickname": "Synthetic User 207",
+            "uniqueId": "synthetic_user_209",
+            "secUid": "MS4wLjABAAAA000208synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "apuraaaa",
+          "language": "es",
+          "messageUuid": "0cf2bca81714859eaa743fc00f2ef9a4",
+          "protoVersion": 3,
+          "createTime": 1796007249043
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:11.350Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007251434,
+          "msgId": "7713792380872903432",
+          "type": "chat",
+          "user": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "[rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss][rosiekisskiss]",
+          "language": "un",
+          "messageUuid": "5bffe06f9132e61141cee9c3008f612b",
+          "protoVersion": 3,
+          "createTime": 1796007250304
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:21.251Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007261335,
+          "msgId": "7713792404728040212",
+          "type": "chat",
+          "user": {
+            "id": "100000000224",
+            "nickname": "Synthetic User 223",
+            "uniqueId": "synthetic_user_225",
+            "secUid": "MS4wLjABAAAA000224synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 1,
+            "level": 16,
+            "badges": [
+              {
+                "url": "https://example.invalid/avatar/synthetic.png",
+                "name": "16",
+                "colors": {
+                  "primary": "#B3477EFF"
+                }
+              }
+            ]
+          },
+          "comment": "Good Morning weak 😍 Humans  🌎",
+          "language": "en",
+          "messageUuid": "029abcfaae788de436af68889cdcda96",
+          "protoVersion": 3,
+          "createTime": 1796007259577
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:26.158Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007266238,
+          "msgId": "7713792387642247958",
+          "type": "chat",
+          "user": {
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "uniqueId": "synthetic_user_2",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 0
+          },
+          "comment": "🧡",
+          "language": "un",
+          "messageUuid": "cdc5240d683447ab393a959dc9164c56",
+          "protoVersion": 3,
+          "createTime": 1796007265007
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:54:55.291Z",
+      "event": "chat",
+      "payload": {
+        "event": "chat",
+        "data": {
+          "timestamp": 1796007295375,
+          "msgId": "7713792534900394758",
+          "type": "chat",
+          "user": {
+            "id": "100000000294",
+            "nickname": "Synthetic User 293",
+            "uniqueId": "synthetic_user_295",
+            "secUid": "MS4wLjABAAAA000294synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "followStatus": 1
+          },
+          "comment": "@synthetic_mention_1",
+          "language": "un",
+          "messageUuid": "f50c614a62b0a2170c2b44b67f37efdc",
+          "replyToUser": {
+            "id": "100000000003",
+            "nickname": "Synthetic User 3",
+            "uniqueId": "synthetic_user_4",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            }
+          },
+          "protoVersion": 3,
+          "createTime": 1796007293972
+        }
+      }
+    },
+    {
+      "receivedAt": "2026-11-30T02:55:00.361Z",
+      "event": "privilegeAdvance",
+      "payload": {
+        "event": "privilegeAdvance",
+        "data": {
+          "timestamp": 1796007300444,
+          "msgId": "7713792609638154502",
+          "type": "privilegeAdvance",
+          "privilegeKey": "",
+          "action": "gift_broadcast_msg",
+          "bgUrls": [],
+          "protoVersion": 3,
+          "createTime": 1796007299394
+        }
+      }
+    }
+  ]
+}

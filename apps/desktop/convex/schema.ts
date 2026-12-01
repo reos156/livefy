@@ -1,5 +1,7 @@
 import { defineSchema, defineTable } from 'convex/server'
 import { v } from 'convex/values'
+import { liveConnection } from './lib/liveConnection'
+import { liveUser } from './lib/liveUser'
 
 // Clerk owns accounts, credentials and sessions; Convex owns application data and
 // authorization. `ownerId` is the server-validated `tokenIdentifier`, never a value
@@ -108,4 +110,187 @@ export default defineSchema({
   })
     .index('by_iso2', ['iso2'])
     .index('by_order', ['order']),
+
+  // R3.1 (issue #45): a TikTok LIVE is a row, not a socket. The socket is gone in minutes and the
+  // operator asks about the transmission hours later, so everything read from it is stored against
+  // this document and the comments and events below hang from it (S3).
+  lives: defineTable({
+    shopId: v.id('shops'),
+    // The vendor's room id, kept as a string because TikTok's ids exceed 2^53 — as a number two
+    // neighbouring rooms would round onto the same value — and because the dashboard already
+    // publishes this same value to the screen as `liveId`, which is a string there.
+    roomId: v.string(),
+    // The channel that was read, as declared on the shop's configuration.
+    channelHandle: v.string(),
+    // S5: the six connection states, imported from `lib/liveConnection` so the transmission and the
+    // panel projection cannot drift into different names. "Could not read" and "no comments" are
+    // one of these states plus an empty comment list, never a state of their own.
+    status: liveConnection,
+    startedAt: v.number(),
+    // Absent while the live is still being read, and absent on a transmission whose end was never
+    // observed: it means "nobody saw the end", not "it is still running now".
+    endedAt: v.optional(v.number()),
+    // Why the read stopped — the socket close code or the reason the vendor gave, kept as text
+    // because the wire reasons are not a set we own.
+    endReason: v.optional(v.string()),
+    // The last frame of any type. A live that stopped reporting is visible by comparing this with
+    // the clock, which is how a stalled socket is told apart from a quiet one without inventing a
+    // seventh state. Absent means no frame ever arrived beyond the handshake.
+    lastEventAt: v.optional(v.number()),
+    // The `roomInfo` snapshot: the handshake carries it once and the screenshot-worth facts (title,
+    // cover, owner, when it started and finished) are unrecoverable from TikTok afterwards. Absent
+    // means the handshake never carried it, so the live is modelled without its room metadata.
+    room: v.optional(
+      v.object({
+        title: v.string(),
+        coverUrl: v.optional(v.string()),
+        ownerHandle: v.optional(v.string()),
+        createTime: v.optional(v.number()),
+        finishTime: v.optional(v.number()),
+        durationSeconds: v.optional(v.number()),
+      }),
+    ),
+    // The last `roomUserSeq` reading. Optional because the vendor sends it on a cadence of its own
+    // and a live that was joined between two of them was observed with no viewer count at all.
+    viewers: v.optional(
+      v.object({
+        viewerCount: v.number(),
+        totalViewers: v.optional(v.number()),
+      }),
+    ),
+    // Counters per event type, kept live so a dashboard reads one document instead of scanning
+    // `liveEvents`. Absent means nothing was counted yet; a type that never happened stays at zero
+    // rather than being missing.
+    stats: v.optional(
+      v.object({
+        comments: v.number(),
+        gifts: v.number(),
+        likes: v.number(),
+        members: v.number(),
+        shares: v.number(),
+      }),
+    ),
+    // Why the read failed (transport error, rejected key, plan gate). Absent means this
+    // transmission did not fail — which is what keeps "no se pudo leer" distinct from "no hay
+    // comentarios" (S5): a failure is a row here, an empty comment list is not.
+    failure: v.optional(
+      v.object({
+        code: v.string(),
+        meaning: v.string(),
+        at: v.number(),
+      }),
+    ),
+  })
+    .index('by_shop_status', ['shopId', 'status'])
+    .index('by_room', ['roomId'])
+    .index('by_shop_started', ['shopId', 'startedAt']),
+
+  // The normalized `chat` event (S2): one row per comment said or read, carrying the shop and the
+  // transmission it belongs to (S3), so "the comments of the 3pm live" needs no join through a
+  // client-supplied string.
+  liveComments: defineTable({
+    shopId: v.id('shops'),
+    liveId: v.id('lives'),
+    // Our de-duplication key: the vendor re-delivers frames on reconnect, and this is the value the
+    // index below pairs with the transmission to make a second insert of the same comment cheap to
+    // detect.
+    messageUuid: v.string(),
+    // The vendor's own message id, kept beside ours because it is what the vendor recognises when a
+    // delivery has to be traced back. Absent on a frame that carried none.
+    tiktokMsgId: v.optional(v.string()),
+    // S12: the person who said it, under the same validator and the same name as on `liveEvents`.
+    // Required here on purpose — a comment without its author is a row that lies about who spoke.
+    user: liveUser,
+    comment: v.string(),
+    // The language the vendor tagged the text with. Absent means it sent none, which is not the
+    // same fact as an unknown language.
+    language: v.optional(v.string()),
+    // When the vendor says it was said, and when we received the frame. Both are kept because they
+    // differ by latency, and ordering the rail by one while debugging the other is impossible with
+    // only one of them.
+    sentAt: v.number(),
+    receivedAt: v.number(),
+    // S11/S12: who spoke. Required because this table is born with the field and has no rows to
+    // backfill, and because a comment row that does not say whether the shop or the audience said
+    // it is a lie once replies exist. `in` is the audience, `out` is the shop.
+    direction: v.union(v.literal('in'), v.literal('out')),
+    // What happened to an outbound comment: the send state, the vendor's id for what we sent, how it
+    // was confirmed and the failure code when there was one. Optional because a comment we only
+    // read has no send to describe — absent means "nobody tried to send this", not "the send
+    // failed".
+    delivery: v.optional(
+      v.object({
+        status: v.union(v.literal('sent'), v.literal('failed'), v.literal('pending')),
+        msgId: v.optional(v.string()),
+        confirmedVia: v.optional(v.string()),
+        code: v.optional(v.string()),
+      }),
+    ),
+    // Which publishing identity said it. Optional because an inbound comment was said by a person
+    // in the audience, not by an account of ours; absent on those means "not ours to name".
+    channelAccountId: v.optional(v.id('channelAccounts')),
+  })
+    .index('by_live_time', ['liveId', 'sentAt'])
+    .index('by_shop_time', ['shopId', 'sentAt'])
+    .index('by_message', ['liveId', 'messageUuid']),
+
+  // Everything that is not a comment (S2). The vendor's wire carries far more types than the issue
+  // named — gifts, likes, members, viewer sequences, keepalives — and dropping them at the socket
+  // would discard data we can no longer ask for once the live is over.
+  liveEvents: defineTable({
+    shopId: v.id('shops'),
+    liveId: v.id('lives'),
+    // The vendor's event type, stored as the string it arrived as rather than a union of the ones we
+    // know: an unmodelled type has to be recordable, or the promise of "recorded with its type"
+    // only holds for the types we already guessed.
+    type: v.string(),
+    // Position of the frame within the session, which is the only ordering the wire offers and the
+    // only way to replay a session in the order it happened.
+    sequence: v.number(),
+    tiktokMsgId: v.optional(v.string()),
+    // S12: the same validator as on a comment, optional here because half the captured types carry
+    // no person at all (viewer sequences, keepalives, privilege advances). Absent means the frame
+    // named nobody.
+    user: v.optional(liveUser),
+    eventAt: v.number(),
+    receivedAt: v.number(),
+    // The frame as it arrived, unmodelled on purpose: this is the field that makes a type we never
+    // normalized still readable later, and normalizing it here would defeat that.
+    payload: v.any(),
+  })
+    .index('by_live_type', ['liveId', 'type'])
+    .index('by_live_sequence', ['liveId', 'sequence']),
+
+  // S11: the identities a shop broadcasts as. One is used today, but the model already holds
+  // several so a second account is a row and not a migration, and so a comment can name which one
+  // said it. Nothing here sends yet — the scope excludes replying — but the shape is the one a send
+  // would need.
+  channelAccounts: defineTable({
+    shopId: v.id('shops'),
+    // The operator's own name for the identity, so two accounts of the same handle stay
+    // distinguishable in the panel.
+    label: v.string(),
+    // Handle and numeric id as read back from TikTok. Both optional because an identity is useful
+    // the moment its credential is sealed, before a read has confirmed who it is.
+    tiktokHandle: v.optional(v.string()),
+    tiktokUserId: v.optional(v.string()),
+    // The sealed TikTok session cookie: the `v1.<iv>.<ciphertext>` AES-GCM envelope
+    // `lib/tiktokQr.ts` produces, never the plaintext. It is a third-party secret, not ours: it
+    // authenticates as a real person's TikTok account, and enabling replies sends it to TikTools'
+    // servers to be used from their address. That is a trust boundary the operator accepts when
+    // replies are enabled, and it is why the value is sealed at rest here.
+    credentialSealed: v.string(),
+    sealedAt: v.number(),
+    // The identity's own lifecycle, distinct from a transmission's: an account that expired has to
+    // be reconnected, while one that was revoked must not be retried at all.
+    status: v.union(v.literal('active'), v.literal('expired'), v.literal('revoked')),
+    // Set when TikTok answers that this identity has been used too much, so the next attempt waits
+    // instead of burning the account. Absent means no cooldown is in force.
+    cooldownUntil: v.optional(v.number()),
+    // The last time it spoke or was read, which is what picks the identity to use and what makes a
+    // stale one visible. Absent means it was never used.
+    lastUsedAt: v.optional(v.number()),
+  })
+    .index('by_shop', ['shopId'])
+    .index('by_shop_status', ['shopId', 'status']),
 })

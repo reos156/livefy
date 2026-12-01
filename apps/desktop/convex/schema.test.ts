@@ -4,7 +4,16 @@ import schema from './schema'
 
 // The stored shape is the contract the screens and the migration read, so the test
 // asserts the field names a document may carry instead of the values it holds.
-function fieldNames(table: 'shops' | 'paymentMethods' | 'tiktokConnections') {
+function fieldNames(
+  table:
+    | 'shops'
+    | 'paymentMethods'
+    | 'tiktokConnections'
+    | 'lives'
+    | 'liveComments'
+    | 'liveEvents'
+    | 'channelAccounts',
+) {
   const { fields } = schema.tables[table].validator as unknown as { fields: Record<string, unknown> }
   return Object.keys(fields).sort()
 }
@@ -17,6 +26,10 @@ describe('Clerk-only application schema', () => {
       'categories',
       'paymentMethods',
       'dialCodes',
+      'lives',
+      'liveComments',
+      'liveEvents',
+      'channelAccounts',
     ])
   })
 })
@@ -90,8 +103,6 @@ describe('the re-read of the connection (T10)', () => {
 })
 
 describe('the attempt in flight (H2, QR flow)', () => {
-  // One row per shop, replaced by a new attempt and deleted when the attempt ends: the table is
-  // staging, so it holds the QR token, our ticket and the window, and nothing about the owner.
   it('stores the pending QR keyed by shop and indexed that way', () => {
     expect(fieldNames('tiktokConnections')).toEqual(['expiresAt', 'shopId', 'startedAt', 'ticket', 'token'])
     const { indexes } = schema.tables.tiktokConnections as unknown as {
@@ -99,5 +110,161 @@ describe('the attempt in flight (H2, QR flow)', () => {
     }
     expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_shop'])
     expect(indexes[0].fields).toEqual(['shopId'])
+  })
+})
+
+describe('reading a live (R3.1, issue #45)', () => {
+  // S3: a comment is never an orphan. The transmission carries the shop and the TikTok room, and
+  // both children hang from it, so "the comments of the 3pm live" is a question the database can
+  // answer without a join through a string a client supplied.
+  it('stores the transmission with its lifecycle, the room snapshot and its failure', () => {
+    expect(fieldNames('lives')).toEqual([
+      'channelHandle',
+      'endReason',
+      'endedAt',
+      'failure',
+      'lastEventAt',
+      'room',
+      'roomId',
+      'shopId',
+      'startedAt',
+      'stats',
+      'status',
+      'viewers',
+    ])
+    const { indexes } = schema.tables.lives as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual([
+      'by_shop_status',
+      'by_room',
+      'by_shop_started',
+    ])
+  })
+
+  // S5: the transmission publishes the same six connection states the panel already distinguishes,
+  // imported from one place so a seventh cannot appear on one side alone.
+  it('publishes exactly the six connection states the panel distinguishes', () => {
+    const { fields } = schema.tables.lives.validator as unknown as {
+      fields: { status: { kind: string; members: { value: string }[] } }
+    }
+    expect(fields.status.kind).toBe('union')
+    expect(fields.status.members.map(member => member.value)).toEqual([
+      'connected',
+      'reconnecting',
+      'offline',
+      'suspended-risk',
+      'disconnected',
+      'ended',
+    ])
+  })
+
+  it('stores the normalized chat as its own row, keyed for de-duplication and for the rail', () => {
+    expect(fieldNames('liveComments')).toEqual([
+      'channelAccountId',
+      'comment',
+      'delivery',
+      'direction',
+      'language',
+      'liveId',
+      'messageUuid',
+      'receivedAt',
+      'sentAt',
+      'shopId',
+      'tiktokMsgId',
+      'user',
+    ])
+    const { indexes } = schema.tables.liveComments as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual([
+      'by_live_time',
+      'by_shop_time',
+      'by_message',
+    ])
+    expect(indexes[2].fields).toEqual(['liveId', 'messageUuid'])
+  })
+
+  // S2: every other type is recorded with its type, so a payload we never modelled is still
+  // there to read later instead of being dropped at the socket.
+  it('records every other event by type, with the frame it arrived in', () => {
+    expect(fieldNames('liveEvents')).toEqual([
+      'eventAt',
+      'liveId',
+      'payload',
+      'receivedAt',
+      'sequence',
+      'shopId',
+      'tiktokMsgId',
+      'type',
+      'user',
+    ])
+    const { indexes } = schema.tables.liveEvents as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live_type', 'by_live_sequence'])
+  })
+
+  // The distinction the schema has to keep: a comment always has an author, an event does not —
+  // half the captured types carry no person at all (roomUserSeq, ping, privilegeAdvance). Both use
+  // the same validator under the same name, and the optionality says which is which.
+  it('requires a user on a comment and allows its absence on an event', () => {
+    const comment = schema.tables.liveComments.validator as unknown as {
+      fields: { user: { isOptional?: string } }
+    }
+    const event = schema.tables.liveEvents.validator as unknown as {
+      fields: { user: { isOptional?: string } }
+    }
+    // Convex encodes a required object field as `'required'`, not as an absent flag: the assertion
+    // reads the same meaning as "not optional" without depending on which of the two it prints.
+    expect(comment.fields.user.isOptional).toBe('required')
+    expect(event.fields.user.isOptional).toBe('optional')
+  })
+
+  // S11 + S12: a comment has to say whether the shop said it or heard it, and the table is born
+  // with the field already there, so there is nothing to backfill and no row can carry a silence
+  // where the speaker belongs. `delivery` stays optional because a comment that was only read has
+  // no send to describe — absence means "nobody tried to send this", not "sending failed".
+  it('requires the direction of a comment and lists who could have spoken', () => {
+    const { fields } = schema.tables.liveComments.validator as unknown as {
+      fields: Record<string, { kind: string; members: { value: string }[]; isOptional?: string }>
+    }
+    // Convex reports a required validator of union kind as `required` and only `v.optional()` as
+    // `optional`, so this is the absence of optionality, not a second way of spelling it.
+    expect(fields.direction.isOptional).toBe('required')
+    expect(fields.direction.kind).toBe('union')
+    expect(fields.direction.members.map(member => member.value)).toEqual(['in', 'out'])
+    expect(fields.delivery.isOptional).toBe('optional')
+  })
+})
+
+describe('the publishing identity a shop broadcasts as (S11)', () => {
+  // S11: the model has room for several identities per shop even while the operator uses one, so
+  // adding the second one later is a row and not a migration. The credential is stored sealed and
+  // the cooldown is what keeps two identities from being burned at once.
+  it('stores one row per shop identity, sealed, with its own lifecycle', () => {
+    expect(fieldNames('channelAccounts')).toEqual([
+      'cooldownUntil',
+      'credentialSealed',
+      'label',
+      'lastUsedAt',
+      'sealedAt',
+      'shopId',
+      'status',
+      'tiktokHandle',
+      'tiktokUserId',
+    ])
+    const { indexes } = schema.tables.channelAccounts as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_shop', 'by_shop_status'])
+  })
+
+  it('distinguishes a working identity from an expired and a revoked one', () => {
+    const { fields } = schema.tables.channelAccounts.validator as unknown as {
+      fields: { status: { kind: string; members: { value: string }[] } }
+    }
+    expect(fields.status.kind).toBe('union')
+    expect(fields.status.members.map(member => member.value)).toEqual(['active', 'expired', 'revoked'])
   })
 })

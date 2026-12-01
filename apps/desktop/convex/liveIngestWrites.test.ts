@@ -1,0 +1,641 @@
+// @vitest-environment node
+/// <reference types="vite/client" />
+import { describe, expect, it } from 'vitest'
+import { convexTest } from 'convex-test'
+import { makeFunctionReference } from 'convex/server'
+import schema from './schema'
+import type { Id } from './_generated/dataModel'
+
+const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
+
+// The writer is the only place the reading becomes data, so it is exercised through its own
+// mutation and through the tables it writes: no socket, no action, no network (S10).
+
+type UserArg = {
+  userId: string
+  handle: string
+  nickname: string
+  avatarUrl?: string
+  secUid?: string
+  isAnonymous: boolean
+  level?: number
+}
+
+type CommentArg = {
+  messageUuid: string
+  tiktokMsgId?: string
+  user: UserArg
+  text: string
+  language?: string
+  sentAt: number
+  receivedAt: number
+}
+
+type EventArg = {
+  type: string
+  tiktokMsgId?: string
+  user?: UserArg
+  eventAt: number
+  receivedAt: number
+  payload: unknown
+}
+
+type Status = 'connected' | 'reconnecting' | 'offline' | 'suspended-risk' | 'disconnected' | 'ended'
+
+type BatchArgs = {
+  shopId: Id<'shops'>
+  liveId: Id<'lives'>
+  status: Status
+  sequenceStart: number
+  comments: CommentArg[]
+  events: EventArg[]
+  viewers?: { viewerCount: number; totalViewers?: number }
+  lastEventAt?: number
+  endedAt?: number
+  endReason?: string
+  failure?: { code: string; meaning: string; at: number }
+}
+
+type BatchResult = {
+  insertedComments: number
+  duplicateComments: number
+  insertedEvents: number
+  nextSequence: number
+}
+
+const ingestBatch = makeFunctionReference<'mutation', BatchArgs, BatchResult>('liveIngestWrites:ingestBatch')
+const recordFailure = makeFunctionReference<
+  'mutation',
+  { liveId: Id<'lives'>; status: Status; code: string; meaning: string; at: number },
+  null
+>('liveIngestWrites:recordFailure')
+
+const openTransmission = makeFunctionReference<
+  'mutation',
+  { shopId: Id<'shops'>; channelHandle: string; roomId: string; now: number },
+  Id<'lives'>
+>('liveIngestWrites:openTransmission')
+
+const stopReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
+  'liveIngestWrites:stopReading',
+)
+const isReading = makeFunctionReference<'query', { liveId: Id<'lives'> }, boolean>('liveIngestWrites:isReading')
+
+const shopRow = {
+  ownerId: 'https://fixture.clerk.accounts.dev|user_first',
+  name: 'Tienda Uno',
+  description: 'Ropa urbana',
+  categorySlugs: ['ropa-y-accesorios'],
+  paymentMethodSlugs: ['nequi'],
+  paymentData: [{ slug: 'nequi', value: '3001234567' }],
+  whatsapp: { dialCode: '+57', number: '3001234567' },
+  wizardCompletedAt: 1,
+  updatedAt: 1,
+}
+
+const user: UserArg = { userId: '100000000001', handle: 'synthetic_user_2', nickname: 'Synthetic User 2', isAnonymous: false }
+
+const commentOf = (messageUuid: string, text: string, sentAt = 1_796_000_000_000): CommentArg => ({
+  messageUuid,
+  tiktokMsgId: `77${messageUuid.slice(0, 6)}`,
+  user,
+  text,
+  language: 'un',
+  sentAt,
+  receivedAt: sentAt + 40,
+})
+
+const eventOf = (type: string, eventAt = 1_796_000_000_000): EventArg => ({
+  type,
+  eventAt,
+  receivedAt: eventAt + 40,
+  payload: { event: type, data: { type, action: type === 'social' ? 'share' : undefined } },
+})
+
+// A `roomUserSeq` frame as the vendor sends it: the audience count lives in `payload.data`, and it
+// is the only place a transmission's `viewers` may come from (T4c).
+const roomUserSeqOf = (viewerCount: unknown, totalViewers?: unknown, eventAt = 1_796_000_000_000): EventArg => ({
+  type: 'roomUserSeq',
+  eventAt,
+  receivedAt: eventAt + 40,
+  payload: {
+    event: 'roomUserSeq',
+    data: {
+      type: 'roomUserSeq',
+      viewerCount,
+      ...(totalViewers === undefined ? {} : { totalViewers }),
+    },
+  },
+})
+
+async function seeded() {
+  const t = convexTest(schema, modules)
+  const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+  const liveId = await t.run(async ctx =>
+    ctx.db.insert('lives', {
+      shopId,
+      roomId: '7711752005601594113',
+      channelHandle: 'synthetic_user_1',
+      status: 'connected' as const,
+      startedAt: 1_796_000_000_000,
+    }),
+  )
+  return { t, shopId, liveId }
+}
+
+const batchFor = (shopId: Id<'shops'>, liveId: Id<'lives'>, overrides: Partial<BatchArgs> = {}): BatchArgs => ({
+  shopId,
+  liveId,
+  status: 'connected',
+  sequenceStart: 1,
+  comments: [],
+  events: [],
+  ...overrides,
+})
+
+type Test = ReturnType<typeof convexTest>
+
+// Read back through the tables, ordered by the values the writer stored: the sequence is the
+// order the wire sent, so sorting by it here is how a reader replays the session.
+const commentsOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx =>
+    (await ctx.db.query('liveComments').collect())
+      .filter(row => row.liveId === liveId)
+      .sort((left, right) => left.sentAt - right.sentAt),
+  )
+
+const eventsOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx =>
+    (await ctx.db.query('liveEvents').collect())
+      .filter(row => row.liveId === liveId)
+      .sort((left, right) => left.sequence - right.sequence),
+  )
+
+const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
+
+const livesOf = (t: Test) => t.run(async ctx => ctx.db.query('lives').collect())
+
+const ROOM_ID = '7711752005601594113'
+
+// The transmission a previous attempt left behind: ended, with a counted reading and a failure on
+// it. Everything a reopen must and must not touch is already here.
+const endedLiveRow = (shopId: Id<'shops'>) => ({
+  shopId,
+  roomId: ROOM_ID,
+  channelHandle: 'synthetic_user_0',
+  status: 'ended' as const,
+  startedAt: 1_795_000_000_000,
+  endedAt: 1_795_000_009_000,
+  endReason: 'STREAM_END',
+  lastEventAt: 1_795_000_008_000,
+  viewers: { viewerCount: 12 },
+  stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
+  failure: { code: 'STREAM_END', meaning: 'the live finished', at: 1_795_000_009_000 },
+})
+
+describe('ingestBatch — what the reading becomes', () => {
+  it('stores every comment linked to the shop and the transmission, and counts the batch', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    const result = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        comments: [commentOf('uuid-1', 'hola'), commentOf('uuid-2', '💗')],
+        events: [eventOf('like'), eventOf('gift')],
+        lastEventAt: 1_796_000_000_100,
+        viewers: { viewerCount: 5222, totalViewers: 11_600_446 },
+      }),
+    )
+
+    expect(result).toEqual({ insertedComments: 2, duplicateComments: 0, insertedEvents: 2, nextSequence: 3 })
+
+    const stored = await commentsOf(t, liveId)
+    expect(stored).toHaveLength(2)
+    for (const row of stored) {
+      expect(row.shopId).toBe(shopId)
+      expect(row.liveId).toBe(liveId)
+      // S3: the comment is reachable from the shop and from the transmission, never by a string.
+      expect(row.direction).toBe('in')
+      expect(row.user).toEqual({ ...user })
+    }
+    expect(stored.map(row => row.comment)).toEqual(['hola', '💗'])
+    expect(stored.map(row => row.messageUuid)).toEqual(['uuid-1', 'uuid-2'])
+  })
+
+  it('stores every event under its own type with a sequence that orders them', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [eventOf('member'), eventOf('social'), eventOf('roomUserSeq'), eventOf('aiSummary')],
+      }),
+    )
+
+    const stored = await eventsOf(t, liveId)
+    expect(stored.map(row => row.type)).toEqual(['member', 'social', 'roomUserSeq', 'aiSummary'])
+    expect(stored.map(row => row.sequence)).toEqual([1, 2, 3, 4])
+    // The envelope is kept as it arrived: that is what makes an unmodelled type readable later.
+    expect(stored[0].payload).toEqual({ event: 'member', data: { type: 'member' } })
+  })
+})
+
+describe('ingestBatch — a reconnect replays frames', () => {
+  it('inserts nothing twice and counts the duplicate instead of throwing', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const batch = batchFor(shopId, liveId, { comments: [commentOf('uuid-1', 'hola'), commentOf('uuid-2', '💗')] })
+
+    const first = await t.mutation(ingestBatch, batch)
+    const replay = await t.mutation(ingestBatch, batch)
+
+    expect(first).toMatchObject({ insertedComments: 2, duplicateComments: 0 })
+    expect(replay).toEqual({ insertedComments: 0, duplicateComments: 2, insertedEvents: 0, nextSequence: 1 })
+
+    const stored = await commentsOf(t, liveId)
+    expect(stored).toHaveLength(2)
+    // The copy is a no-op, never an overwrite: the row still holds what the first frame said.
+    expect(stored.map(row => row.comment)).toEqual(['hola', '💗'])
+  })
+
+  it('does not count a replayed comment twice in stats', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const batch = batchFor(shopId, liveId, { comments: [commentOf('uuid-1', 'hola')] })
+
+    await t.mutation(ingestBatch, batch)
+    await t.mutation(ingestBatch, batch)
+
+    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 1 })
+  })
+
+  // The capture records the defect a plain uuid check would ship: `fixtures/tiktools/session.json`
+  // carries 26 chats under 6 `messageUuid` values, because the wire reuses the uuid and tells the
+  // comments apart by when they were said. Dropping the second comment under the same uuid would
+  // lose 20 of 26 real comments, so identity is the frame — uuid, sentAt and text — and the index
+  // only narrows the candidates.
+  it('keeps two different comments that the wire gave the same message uuid', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const batch = batchFor(shopId, liveId, {
+      comments: [commentOf('uuid-1', '💗', 1_796_000_070_000), commentOf('uuid-1', '💖', 1_796_000_140_000)],
+    })
+
+    const result = await t.mutation(ingestBatch, batch)
+
+    expect(result).toEqual({ insertedComments: 2, duplicateComments: 0, insertedEvents: 0, nextSequence: 1 })
+    expect((await commentsOf(t, liveId)).map(row => row.comment)).toEqual(['💗', '💖'])
+    // Replaying that same batch is still a no-op, both copies included.
+    expect(await t.mutation(ingestBatch, batch)).toMatchObject({ insertedComments: 0, duplicateComments: 2 })
+    expect(await commentsOf(t, liveId)).toHaveLength(2)
+  })
+})
+
+describe('ingestBatch — the sequence continues across batches', () => {
+  it('returns where the next batch starts and keeps numbering from there', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    const first = await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [eventOf('like'), eventOf('gift')] }))
+    expect(first.nextSequence).toBe(3)
+
+    const second = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { sequenceStart: first.nextSequence, events: [eventOf('member')] }),
+    )
+    expect(second.nextSequence).toBe(4)
+
+    expect((await eventsOf(t, liveId)).map(row => row.sequence)).toEqual([1, 2, 3])
+  })
+
+  // A window reschedules itself with the same arguments, so a resumed window cannot know which
+  // sequence the previous one ended on. `sequenceStart` is therefore a floor: the writer keeps the
+  // sequence the identity of the frame by continuing past whatever this transmission already holds.
+  it('continues past the stored sequence when the requested start has already been used', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [eventOf('like'), eventOf('gift')] }))
+
+    const resumed = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { sequenceStart: 0, events: [eventOf('member')] }),
+    )
+
+    expect(resumed.nextSequence).toBe(4)
+    expect((await eventsOf(t, liveId)).map(row => row.sequence)).toEqual([1, 2, 3])
+  })
+})
+
+describe('ingestBatch — the transmission a dashboard reads', () => {
+  it('accumulates the counters of every batch by the type of what it carried', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        comments: [commentOf('uuid-1', 'hola')],
+        events: [eventOf('like'), eventOf('member')],
+      }),
+    )
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        sequenceStart: 3,
+        comments: [commentOf('uuid-2', '💗'), commentOf('uuid-3', 'bien')],
+        events: [eventOf('like'), eventOf('gift'), eventOf('social'), eventOf('roomUserSeq')],
+      }),
+    )
+
+    expect((await liveOf(t, liveId))?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 1 })
+  })
+
+  it('writes the state it is given and never clears a field the caller did not send', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        status: 'ended',
+        endedAt: 1_796_000_009_000,
+        endReason: 'STREAM_END',
+        lastEventAt: 1_796_000_008_000,
+        viewers: { viewerCount: 12 },
+      }),
+    )
+    const ended = await liveOf(t, liveId)
+    expect(ended).toMatchObject({
+      status: 'ended',
+      endedAt: 1_796_000_009_000,
+      endReason: 'STREAM_END',
+      lastEventAt: 1_796_000_008_000,
+      viewers: { viewerCount: 12 },
+    })
+
+    // The next batch only says how the reading continued: the end it never observed stays written.
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { status: 'reconnecting', sequenceStart: 1 }))
+    const after = await liveOf(t, liveId)
+    expect(after).toMatchObject({
+      status: 'reconnecting',
+      endedAt: 1_796_000_009_000,
+      endReason: 'STREAM_END',
+      lastEventAt: 1_796_000_008_000,
+      viewers: { viewerCount: 12 },
+    })
+    expect(after).not.toHaveProperty('failure')
+  })
+
+  it('refuses a batch addressed to another shop’s transmission', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const otherShop = await t.run(async ctx => ctx.db.insert('shops', { ...shopRow, name: 'Tienda Dos' }))
+
+    await expect(
+      t.mutation(ingestBatch, batchFor(otherShop, liveId, { comments: [commentOf('uuid-1', 'hola')] })),
+    ).rejects.toThrow()
+    expect(await commentsOf(t, liveId)).toHaveLength(0)
+    expect(shopId).not.toBe(otherShop)
+  })
+})
+
+describe('openTransmission — the birth of a transmission', () => {
+  it('creates one transmission for the shop and the room, not yet claiming to be connected', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+
+    const liveId = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: ROOM_ID,
+      now: 1_796_000_000_000,
+    })
+
+    const lives = await livesOf(t)
+    expect(lives).toHaveLength(1)
+    expect(lives[0]._id).toBe(liveId)
+    // S5: the socket has not said anything yet, so the transmission is a reading being attempted —
+    // `reconnecting` — and the handshake is what will make it `connected`.
+    expect(lives[0]).toMatchObject({
+      shopId,
+      roomId: ROOM_ID,
+      channelHandle: 'synthetic_user_1',
+      status: 'reconnecting',
+      startedAt: 1_796_000_000_000,
+    })
+    expect(lives[0]).not.toHaveProperty('endedAt')
+    expect(lives[0]).not.toHaveProperty('failure')
+  })
+
+  it('is idempotent: two windows racing for the same shop and room share one transmission', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const args = { shopId, channelHandle: 'synthetic_user_1', roomId: ROOM_ID, now: 1_796_000_000_000 }
+
+    const first = await t.mutation(openTransmission, args)
+    const second = await t.mutation(openTransmission, { ...args, now: 1_796_000_060_000 })
+
+    expect(second).toBe(first)
+    expect(await livesOf(t)).toHaveLength(1)
+  })
+
+  it('reopens an ended transmission without inheriting the death of the previous attempt', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const previous = await t.run(async ctx => ctx.db.insert('lives', endedLiveRow(shopId)))
+    await t.run(async ctx =>
+      ctx.db.insert('liveComments', {
+        shopId,
+        liveId: previous,
+        direction: 'in' as const,
+        messageUuid: 'uuid-1',
+        user,
+        comment: 'hola',
+        sentAt: 1_795_000_000_500,
+        receivedAt: 1_795_000_000_540,
+      }),
+    )
+
+    const reopened = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: ROOM_ID,
+      now: 1_796_000_000_000,
+    })
+
+    expect(reopened).toBe(previous)
+    expect(await livesOf(t)).toHaveLength(1)
+
+    const live = await liveOf(t, previous)
+    expect(live?.status).toBe('reconnecting')
+    expect(live?.channelHandle).toBe('synthetic_user_1')
+    // The end of the previous attempt is not this attempt's end (S5): it is cleared, not inherited.
+    expect(live).not.toHaveProperty('endedAt')
+    expect(live).not.toHaveProperty('endReason')
+    expect(live).not.toHaveProperty('failure')
+    // The reading is reopened, not rewritten: the birth time, what was counted and what was
+    // observed stay exactly as they were.
+    expect(live?.startedAt).toBe(1_795_000_000_000)
+    expect(live?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 })
+    expect(live?.viewers).toEqual({ viewerCount: 12 })
+    expect(live?.lastEventAt).toBe(1_795_000_008_000)
+    expect(await commentsOf(t, previous)).toHaveLength(1)
+  })
+
+  // The index is on `roomId` alone, so two shops reading the same room would collide into one
+  // transmission if the shop were not part of the answer.
+  it('keeps two shops apart when they read the same room', async () => {
+    const t = convexTest(schema, modules)
+    const first = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const second = await t.run(async ctx => ctx.db.insert('shops', { ...shopRow, name: 'Tienda Dos' }))
+    const base = { channelHandle: 'synthetic_user_1', roomId: ROOM_ID, now: 1_796_000_000_000 }
+
+    const firstLive = await t.mutation(openTransmission, { ...base, shopId: first })
+    const secondLive = await t.mutation(openTransmission, { ...base, shopId: second })
+
+    expect(secondLive).not.toBe(firstLive)
+    expect(await livesOf(t)).toHaveLength(2)
+    // Each shop keeps its own on a second open, which is what proves the filter chose the row.
+    expect(await t.mutation(openTransmission, { ...base, shopId: first })).toBe(firstLive)
+    expect(await t.mutation(openTransmission, { ...base, shopId: second })).toBe(secondLive)
+    expect((await liveOf(t, secondLive))?.shopId).toBe(second)
+  })
+})
+
+describe('stopReading — the operator stopped the reading', () => {
+  it('marks the transmission disconnected and says why, and calls it no failure', async () => {
+    const { t, liveId } = await seeded()
+
+    const result = await t.mutation(stopReading, { liveId, at: 1_796_000_009_000 })
+
+    expect(result).toBeNull()
+    const live = await liveOf(t, liveId)
+    // A deliberate stop is a state, not an error (S5): `failure` stays absent.
+    expect(live).toMatchObject({
+      status: 'disconnected',
+      endedAt: 1_796_000_009_000,
+      endReason: 'STOPPED',
+    })
+    expect(live).not.toHaveProperty('failure')
+  })
+
+  it('records nothing when the transmission is already gone', async () => {
+    const { t, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.delete(liveId))
+
+    await expect(t.mutation(stopReading, { liveId, at: 1_796_000_009_000 })).resolves.toBeNull()
+  })
+})
+
+describe('ingestBatch — the audience comes from the reading (T4c)', () => {
+  it('patches viewers from the last roomUserSeq of the batch and ignores the caller’s guess', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [roomUserSeqOf(10, 100), roomUserSeqOf(5_222, 11_600_446)],
+        // The argument stays for compatibility; a value the wire did not report is not written.
+        viewers: { viewerCount: 1 },
+      }),
+    )
+
+    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+  })
+
+  it('keeps the last observed audience when a later batch observed none', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(5_222, 11_600_446)] }))
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { sequenceStart: 2, events: [eventOf('like')] }))
+
+    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+  })
+
+  it('keeps the count without a total when the frame carried no finite one', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(7, 'many')] }))
+
+    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 7 })
+  })
+
+  // A viewer sequence without a usable count says nothing about the audience: inventing a number
+  // would make the transmission assert what the wire never said.
+  it('does not invent a count from a frame that carried none', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(undefined, 100)] }))
+
+    expect(await liveOf(t, liveId)).not.toHaveProperty('viewers')
+  })
+})
+
+describe('recordFailure — the read that could not happen', () => {
+  it('patches the status and the failure, and nothing else', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        status: 'connected',
+        comments: [commentOf('uuid-1', 'hola')],
+        lastEventAt: 1_796_000_000_100,
+      }),
+    )
+    const before = await liveOf(t, liveId)
+
+    await t.mutation(recordFailure, {
+      liveId,
+      status: 'suspended-risk',
+      code: 'not-configured',
+      meaning: 'TIKTOOLS_API_KEY is not set on this deployment',
+      at: 1_796_000_002_000,
+    })
+
+    const after = await liveOf(t, liveId)
+    expect(after).toMatchObject({
+      status: 'suspended-risk',
+      failure: {
+        code: 'not-configured',
+        meaning: 'TIKTOOLS_API_KEY is not set on this deployment',
+        at: 1_796_000_002_000,
+      },
+    })
+    // A failure is a fact about the read, not a rewrite of the transmission: the comments it did
+    // read, their counters and its timestamps stay exactly as they were.
+    expect(after?.stats).toEqual(before?.stats)
+    expect(after?.lastEventAt).toBe(before?.lastEventAt)
+    expect(after?.endedAt).toBe(before?.endedAt)
+    expect(await commentsOf(t, liveId)).toHaveLength(1)
+  })
+})
+describe('isReading — the question every continuation asks', () => {
+  it('says yes while the transmission is being read and no once it was stopped', async () => {
+    const { t, liveId } = await seeded()
+
+    expect(await t.query(isReading, { liveId })).toBe(true)
+
+    await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+
+    // A scheduled window asks this before rescheduling itself; "no" is what ends the chain.
+    expect(await t.query(isReading, { liveId })).toBe(false)
+  })
+
+  it('says no for a transmission that no longer exists', async () => {
+    const { t, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.delete(liveId))
+
+    expect(await t.query(isReading, { liveId })).toBe(false)
+  })
+})
+
+describe('a stopped reading stays stopped', () => {
+  it('records the late frame but never turns a deliberate stop back into a connection', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+
+    // A window that was already in flight arrives with a frame after the operator stopped. The
+    // comment was said, so it is stored; the transmission is not reopened by it.
+    const result = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { status: 'connected', comments: [commentOf('uuid-late', 'llego tarde')] }),
+    )
+
+    expect(result.insertedComments).toBe(1)
+    const after = await liveOf(t, liveId)
+    expect(after?.status).toBe('disconnected')
+    expect(after?.endReason).toBe('STOPPED')
+  })
+})
