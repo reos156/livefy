@@ -45,3 +45,17 @@ Dirección de diseño elegida: `design/lista-del-live/02-dos-carriles-oferta-fij
 - L9 — Toda la feature entregada. Evidencia observada por el padre: `bunx vitest run` completo en `apps/desktop` → 50 archivos, **1229 tests**, exit 0; `bun run typecheck` → exit 0; `convex/` 477 tests. Deploy a `polite-parrot-887`: tabla `lineupItems` con sus dos índices, funciones listas en 2,05 s. Espejo a Windows aplicado — `package.json` y `bun.lock` viajaron, así que **Windows necesita `bun install`** por `@dnd-kit/core`, `@dnd-kit/sortable` y el `sheet` del registro.
 - L10 — Cortes: `f9ced60` backend de la lista, `377bd5f` el tablero con arrastre y hoja, `871df07` la columna, `8665442` documento, contrato y diseño. Rama `feat/productos-columna`: **24 commits, 9599 líneas autoradas** — tres features (P1, P2, P3) en una sola rama por decisión del humano (L6 de `catalogo-productos.md`). Es la revisión más grande del proyecto y conviene cortarla al publicar, no al revisar.
 - L11 — Lo que ninguna prueba automática cubre, y por eso la aceptación es del humano: el arrastre real (jsdom no tiene layout; se probó el mapeo de destinos y el camino de teclado), el resaltado del destino, el reflujo a 1100 px, la hoja sobre el tablero y el recorrido completo con un live de verdad.
+- L12 — Humano, textual, con captura del tablero sin live: «En el catalogo no tiene sentido estas restricciones justamente en el catalogo preparamos la lista de los productos para el live: No hay un live en curso, así que nada se puede ofrecer: la oferta se fija arriba de este carril durante un live. Sin live no hay lista: el catálogo sigue disponible para administrar tus productos.» Reabre S1: se entregó «sin live no hay lista», y la lista es justamente lo que se prepara **antes** del live desde el catálogo.
+
+**S8 — La lista se prepara sin live; la oferta no.** Corregido en L12:
+1. Con o sin live, el catálogo permite sumar y quitar productos de la lista, y «Enviar todos» funciona. Armar la lista es preparación, no transmisión.
+2. Sin live, la lista es la **lista preparada de la tienda** y la pantalla la muestra entera: es la que el próximo live va a usar.
+3. Cuando un live empieza, la lista preparada pasa a ser la de ese live; cuando el live termina, la lista se vacía (S1, decisión L4 del humano). Consecuencia asumida: cada live se arma de nuevo, y la pantalla lo dice en vez de sorprender.
+4. **Ofrecer sigue exigiendo live.** Lo que no se puede sin transmisión es poner un producto al aire, no elegirlo.
+5. El modelo cambia por necesidad: las filas pasan a tener `shopId` —una fila preparada no tiene live del cual deducir la tienda— y `liveId` opcional (ausente = preparada). Se revierte la decisión L8 sobre no guardar la tienda, y por el mismo motivo que la fundaba: la tienda ya no es deducible del live en ese estado.
+
+| ID | Tarea | Specs | Ruta | Commit |
+|----|-------|-------|------|--------|
+| L6 | Backend: lista preparada (`shopId` + `liveId` opcional), adopción al empezar el live, limpieza al terminar | S8 | writer | — |
+| L7 | Tablero: sumar/quitar/enviar todos habilitados sin live, con los textos al día | S8 | writer | — |
+
