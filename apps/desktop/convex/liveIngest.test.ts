@@ -64,6 +64,13 @@ const append = makeFunctionReference<'mutation', AppendArgs, AppendResult>('live
 // B (issue #60): the end of the live, said by the renderer once main reports the vendor announced
 // it. It takes the transmission and nothing else — the shop comes from the identity.
 const finish = makeFunctionReference<'mutation', { liveId: Id<'lives'> }, null>('liveIngest:finish')
+// R3.7 (issue #69): the platform withdrew comments, so they are marked and never deleted. Same rule
+// as its neighbours — the transmission is the caller's, the shop is never an argument.
+const withdraw = makeFunctionReference<
+  'mutation',
+  { liveId: Id<'lives'>; deletedIds: string[] },
+  { withdrawn: number }
+>('liveIngest:withdraw')
 
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
@@ -397,5 +404,106 @@ describe('liveIngest.append — the batch is written under the caller’s shop',
     }
     expect(await commentsOf(t, liveId)).toHaveLength(0)
     expect(firstShop).not.toBe(secondShop)
+  })
+})
+
+describe('liveIngest.withdraw — a comment the platform withdrew is marked, not deleted', () => {
+  // R3.7 (issue #69): TikTok retracts a comment and the rail must stop showing it. What it must not
+  // do is erase the fact that the comment existed and that the platform withdrew it, so the write
+  // is a timestamp on the row and every other field stays as it was read.
+  it('marks the stored comment and leaves the row in place', async () => {
+    const { t, liveId } = await seeded()
+    await t.withIdentity(first).mutation(append, {
+      liveId,
+      n: 1,
+      comments: [commentOf('uuid-1', 'hola'), commentOf('uuid-2', 'sigue ahí')],
+      events: [],
+    })
+    const asked = Date.now()
+
+    expect(await t.withIdentity(first).mutation(withdraw, { liveId, deletedIds: ['uuid-1'] })).toEqual({
+      withdrawn: 1,
+    })
+
+    const stored = await commentsOf(t, liveId)
+    // The row is still the row: two comments, both with their text, and only one marked.
+    expect(stored.map(row => row.comment)).toEqual(['hola', 'sigue ahí'])
+    expect(stored[0].deletedAt).toBeGreaterThanOrEqual(asked)
+    expect(stored[1].deletedAt).toBeUndefined()
+    // Nothing else about the transmission moved: a withdrawal is not a write about the reading.
+    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 2 })
+  })
+
+  // A comment deleted before we stored it, or said before this transmission started, is not an
+  // error the reading has to survive: it is a deletion of something we never had.
+  it('answers zero for an id it never stored, and throws nothing', async () => {
+    const { t, liveId } = await seeded()
+    await t.withIdentity(first).mutation(append, {
+      liveId,
+      n: 1,
+      comments: [commentOf('uuid-1', 'hola')],
+      events: [],
+    })
+
+    expect(await t.withIdentity(first).mutation(withdraw, { liveId, deletedIds: ['no-existe'] })).toEqual({
+      withdrawn: 0,
+    })
+    expect((await commentsOf(t, liveId)).map(row => row.deletedAt)).toEqual([undefined])
+  })
+
+  // The same rule `finish` and `append` keep: the shop is the identity's, so another shop's
+  // transmission is refused instead of being marked by somebody who cannot read it.
+  it('refuses another shop’s transmission with live-not-found and marks nothing', async () => {
+    const { t, liveId } = await seeded()
+    await t.withIdentity(first).mutation(append, {
+      liveId,
+      n: 1,
+      comments: [commentOf('uuid-1', 'hola')],
+      events: [],
+    })
+
+    expect(await rejection(() => t.withIdentity(second).mutation(withdraw, { liveId, deletedIds: ['uuid-1'] }))).toEqual({
+      code: 'live-not-found',
+    })
+    expect((await commentsOf(t, liveId)).map(row => row.deletedAt)).toEqual([undefined])
+  })
+
+  // The vendor re-delivers frames, so the same deletion can arrive twice — in one batch or in two.
+  // It is marked once, and the answer counts what was actually marked.
+  it('marks the same id once when it arrives twice', async () => {
+    const { t, liveId } = await seeded()
+    await t.withIdentity(first).mutation(append, {
+      liveId,
+      n: 1,
+      comments: [commentOf('uuid-1', 'hola')],
+      events: [],
+    })
+
+    expect(await t.withIdentity(first).mutation(withdraw, { liveId, deletedIds: ['uuid-1', 'uuid-1'] })).toEqual({
+      withdrawn: 1,
+    })
+    const markedAt = (await commentsOf(t, liveId))[0].deletedAt
+    expect(await t.withIdentity(first).mutation(withdraw, { liveId, deletedIds: ['uuid-1'] })).toEqual({
+      withdrawn: 0,
+    })
+    // The timestamp of the first withdrawal stands: the row records when the platform retracted it.
+    expect((await commentsOf(t, liveId))[0].deletedAt).toBe(markedAt)
+  })
+
+  // The documented correlation is the comment's `messageUuid`, and the vendor's own message id is
+  // the fallback for a row stored from a frame that carried no uuid (see `withdraw` in liveIngest).
+  it('falls back to the vendor’s own message id when no uuid matches', async () => {
+    const { t, liveId } = await seeded()
+    await t.withIdentity(first).mutation(append, {
+      liveId,
+      n: 1,
+      comments: [{ ...commentOf('uuid-1', 'hola'), tiktokMsgId: '7648470148944628496' }],
+      events: [],
+    })
+
+    expect(
+      await t.withIdentity(first).mutation(withdraw, { liveId, deletedIds: ['7648470148944628496'] }),
+    ).toEqual({ withdrawn: 1 })
+    expect((await commentsOf(t, liveId))[0].deletedAt).toEqual(expect.any(Number))
   })
 })

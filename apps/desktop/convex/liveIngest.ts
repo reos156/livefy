@@ -2,7 +2,7 @@ import { makeFunctionReference } from 'convex/server'
 import { ConvexError, v } from 'convex/values'
 import { mutation } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
-import type { Id } from './_generated/dataModel'
+import type { Doc, Id } from './_generated/dataModel'
 import { requireUser } from './lib/requireUser'
 import { batchResultShape, ingestComment, ingestEvent, writeBatch } from './liveIngestWrites'
 
@@ -13,9 +13,10 @@ import { batchResultShape, ingestComment, ingestEvent, writeBatch } from './live
 // `writeBatch` from `liveIngestWrites`, the same body the internal producer path runs.
 //
 // Two functions, and neither takes a shop, an owner or a channel:
-//   `open`   creates (or reopens) the transmission of the caller's own channel and room.
-//   `append` writes one batch of the reading into a transmission of the caller's own shop.
-//   `finish` closes that transmission when the vendor says the live is over.
+//   `open`     creates (or reopens) the transmission of the caller's own channel and room.
+//   `append`   writes one batch of the reading into a transmission of the caller's own shop.
+//   `finish`   closes that transmission when the vendor says the live is over.
+//   `withdraw` marks the comments the platform withdrew (`imDelete`), keeping their rows.
 // Not one of them decides its shop from an argument, which is what keeps a renderer from reaching
 // another shop's live.
 
@@ -139,5 +140,77 @@ export const finish = mutation({
 
     await ctx.db.patch(over.liveId, { status: 'ended', endedAt: Date.now(), endReason: 'STREAM_END' })
     return null
+  },
+})
+/**
+ * Marks the comments the platform withdrew (R3.7, issue #69). The vendor announces a deletion with
+ * `imDelete`, the renderer hands the ids over once the batch that carried them is stored, and this
+ * is where the mark is written.
+ *
+ * The correlation is documented, not captured: https://tik.tools/docs (read 2026-12-01) describes
+ * `imDelete` as `{ event: 'imDelete', data: { deletedMsgId, protoVersion: 3 } }`, where
+ * `deletedMsgId` is the "TikTok message id of the chat that was deleted", and describes the chat's
+ * own `messageUuid` as the value that event "correlates back" to. So the uuid is matched first, and
+ * the vendor's message id (`tiktokMsgId`) is the fallback for a row stored from a frame that carried
+ * no uuid of its own.
+ *
+ * DEBT, registered in the issue and not resolved here: no session so far produced a deletion, so
+ * there is no real capture of this frame. The first one has to be captured as a fixture and the
+ * constructed frame in `src/lib/ingest-bridge.test.ts` replaced with it.
+ *
+ * Two things it deliberately does not do. It never deletes the row: `deletedAt` marks the comment
+ * that stands, because the fact that it existed and that the platform took it down is the record an
+ * operator asks about afterwards. And an id that matches nothing is not an error — that is a
+ * deletion of something we never stored, a comment said before this transmission started reading —
+ * so the answer counts what was actually marked and never throws for a miss. A deletion re-delivered
+ * by a reconnect marks nothing the second time and answers zero.
+ */
+export const withdraw = mutation({
+  args: { liveId: v.id('lives'), deletedIds: v.array(v.string()) },
+  returns: v.object({ withdrawn: v.number() }),
+  handler: async (ctx, asked) => {
+    const shop = await shopOf(ctx)
+
+    const live = await ctx.db.get(asked.liveId)
+    // The same isolation `append` and `finish` keep: another shop's transmission is refused instead
+    // of being marked by somebody who cannot read it.
+    if (live === null || live.shopId !== shop._id) throw new ConvexError({ code: 'live-not-found' })
+
+    // `tiktokMsgId` has no index of its own, so the transmission's comments are read once, the first
+    // time an id matches no uuid, and reused for the ids after it. A withdrawal is rare and a burst
+    // holds a handful of ids; the marks written below do not change what this scan selects.
+    let byMsgId: Doc<'liveComments'>[] | null = null
+
+    let withdrawn = 0
+    for (const deletedId of asked.deletedIds) {
+      const byUuid = await ctx.db
+        .query('liveComments')
+        .withIndex('by_message', q => q.eq('liveId', asked.liveId).eq('messageUuid', deletedId))
+        .collect()
+      let candidates = byUuid
+      if (candidates.length === 0) {
+        byMsgId ??= await ctx.db
+          .query('liveComments')
+          .withIndex('by_live_time', q => q.eq('liveId', asked.liveId))
+          .collect()
+        candidates = byMsgId.filter(row => row.tiktokMsgId === deletedId)
+      }
+
+      const at = Date.now()
+      // Every row carrying that uuid is marked, not the newest of them: the wire has been seen
+      // reusing a uuid across several chats (`writeBatch` says so), the deletion names nothing but
+      // the id, and a comment the platform retracted must not stay on screen because another
+      // comment happened to share its key. Over-marking is the reversible error of the two — the
+      // rows are still there, unmarked only by a future write that knows better.
+      for (const row of candidates) {
+        // Already marked: a re-delivered deletion is not a second withdrawal, and it does not
+        // re-stamp the moment the platform retracted the comment.
+        if (row.deletedAt !== undefined) continue
+        await ctx.db.patch(row._id, { deletedAt: at })
+        withdrawn += 1
+      }
+    }
+
+    return { withdrawn }
   },
 })

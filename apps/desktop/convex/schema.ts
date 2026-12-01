@@ -210,6 +210,12 @@ export default defineSchema({
     // only one of them.
     sentAt: v.number(),
     receivedAt: v.number(),
+    // R3.7 (issue #69): the platform withdrew this comment — TikTok moderation, its own author or a
+    // report — and the rail stops showing it. Absent means the comment stands; a timestamp means the
+    // platform retracted it. The row is kept on purpose: deleting it would erase the fact that the
+    // comment existed and that the platform took it down, which is the record an operator asks for
+    // afterwards. Whatever hides a marked row reads this field; nothing writes a deletion of a row.
+    deletedAt: v.optional(v.number()),
     // S11/S12: who spoke. Required because this table is born with the field and has no rows to
     // backfill, and because a comment row that does not say whether the shop or the audience said
     // it is a lie once replies exist. `in` is the audience, `out` is the shop.

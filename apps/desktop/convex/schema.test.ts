@@ -163,6 +163,7 @@ describe('reading a live (R3.1, issue #45)', () => {
     expect(fieldNames('liveComments')).toEqual([
       'channelAccountId',
       'comment',
+      'deletedAt',
       'delivery',
       'direction',
       'language',
@@ -183,6 +184,16 @@ describe('reading a live (R3.1, issue #45)', () => {
       'by_message',
     ])
     expect(indexes[2].fields).toEqual(['liveId', 'messageUuid'])
+  })
+
+  // R3.7 (issue #69): a comment the platform withdrew is kept and marked, never deleted, so the
+  // field has to be optional — every row written before this change stands and carries no mark.
+  it('marks a withdrawn comment with an optional timestamp instead of dropping the row', () => {
+    const { fields } = schema.tables.liveComments.validator as unknown as {
+      fields: Record<string, { isOptional?: string } | undefined>
+    }
+
+    expect(fields.deletedAt?.isOptional).toBe('optional')
   })
 
   // S2: every other type is recorded with its type, so a payload we never modelled is still

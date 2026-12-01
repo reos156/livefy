@@ -35,6 +35,11 @@ const liveView = v.object({
   failure: v.optional(failure),
   // The reading's own counter, so the header can show a total even when the last page does not hold
   // every row. Absent stats means nothing was counted yet, which renders as zero rather than empty.
+  //
+  // R3.7 (issue #69): this is the reading's counter of what it stored, and a withdrawal is not an
+  // un-saying — the comment was read, so it stays counted here even though `comments` above no
+  // longer draws it. The two disagree on purpose: one number says how much was read, the other
+  // what the platform still stands behind, and neither is a count of the stored rows.
   comments: v.number(),
 })
 
@@ -129,7 +134,13 @@ export const feed = query({
     // The rail is the audience: a comment the shop sent is not one it needs to read back (`out`).
     // Only inbound rows can exist today — nothing in this scope sends — but the filter is here so a
     // reply feature adds rows without this query starting to render them.
-    const inbound = rows.filter(row => row.direction === 'in')
+    //
+    // R3.7 (issue #69): a comment the platform withdrew (`deletedAt` set) is not drawn either. The
+    // row stays in the table — marked, not deleted — and this is the one place that decides it is
+    // no longer part of the conversation the rail shows. The filter comes before the page is cut,
+    // so a marked row does not count towards `hasMore` below: it is not going to be drawn, so it is
+    // not part of what the page describes.
+    const inbound = rows.filter(row => row.direction === 'in' && row.deletedAt === undefined)
     const page = inbound.slice(0, LIMIT).reverse()
 
     // The same page of every interaction type, read through the index that narrows to one type of
