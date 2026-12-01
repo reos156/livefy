@@ -439,7 +439,7 @@ describe('catálogo — los archivados', () => {
 describe('catálogo — crear', () => {
   // L9: the create action keeps its behaviour and moves into the master list's header, where it is
   // the primary action next to the view switch.
-  it('tiene «Nuevo producto» como acción primaria de la cabecera de la lista', () => {
+  it('tiene «Nuevo» como acción primaria de la cabecera de la lista', () => {
     state.catalogue = catalogue()
     renderScreen()
 
@@ -449,7 +449,7 @@ describe('catálogo — crear', () => {
     expect(within(pane).getByText('2 en catálogo')).toBeTruthy()
     expect(within(pane).getByRole('group', { name: 'Qué productos ver' })).toBeTruthy()
 
-    const create = within(pane).getByRole('button', { name: 'Nuevo producto' })
+    const create = within(pane).getByRole('button', { name: 'Nuevo' })
     // The primary variant, not a link or a ghost: it is the action of the list.
     expect(create.className).toContain('bg-primary')
 
@@ -464,7 +464,7 @@ describe('catálogo — crear', () => {
     state.catalogue = catalogue()
     renderScreen()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Nuevo producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Nuevo' }))
     const form = detail('Nuevo producto')
     expect((within(form).getByLabelText('Nombre') as HTMLInputElement).value).toBe('')
     expect(plain(form.textContent)).toContain('no se ofrece')

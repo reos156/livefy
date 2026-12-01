@@ -269,7 +269,7 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
                 producto» next to it would ask for what is on screen twice. */}
             <Button size="sm" className="ml-auto" disabled={creating} onClick={startCreate}>
               <PlusIcon aria-hidden="true" />
-              Nuevo producto
+              Nuevo
             </Button>
           </div>
 
@@ -321,10 +321,9 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           : <section id={DETAIL_ID} aria-labelledby={DETAIL_TITLE_ID} className="flex min-w-0 flex-col gap-3">
             <div className="flex items-start gap-2">
               <div className="min-w-0">
+                {/* The price and the count are not repeated here: they are the first two fields of
+                    the form below, and a heading that repeats them is read twice for one fact. */}
                 <h2 id={DETAIL_TITLE_ID} className="text-base leading-snug font-medium break-words">{detailTitle}</h2>
-                {chosen !== null && <p className="text-xs text-muted-foreground tabular-nums">
-                  {priceText(chosen.priceMinor, chosen.currency)}{' · '}{formatQuantity(chosen.quantity)}
-                </p>}
               </div>
               {/* L8: the state is information. It sits beside the name as a label, and the screen
                   offers nothing to change it. */}
