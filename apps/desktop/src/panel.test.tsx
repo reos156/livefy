@@ -3,6 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DashboardStats, LiveStatusView } from './lib/shop-api'
 import type { LiveFeed } from './lib/live-feed'
+import type { ProductInput, ProductView } from './lib/product-api'
+// The column's failure copy, imported as the value it is: the refusal test pins the sentence the
+// operator reads to the map that produces it, so a code added to the backend cannot silently read
+// as a generic fallback.
+import { productMessage } from './lib/product-api'
 
 const state = vi.hoisted(() => ({
   stats: undefined as DashboardStats | undefined,
@@ -40,6 +45,20 @@ const state = vi.hoisted(() => ({
   // transmissions it opened and `appends` keeps the batches, so a test can read what was written.
   opens: 0,
   appends: [] as { liveId: string; n: number; comments: unknown[]; events: unknown[] }[],
+  // P1 (issue #74): what `products:list` answers. `undefined` is the state before the query has
+  // answered — the column has to wait for it, never paint an empty catalogue. The default is a
+  // loaded, empty catalogue so the rest of this suite reads the panel without a waiting state.
+  products: [] as ProductView[] | undefined,
+  // The three writes the column makes, recorded the way the rail records its own: a test proves the
+  // control asked, not that a deployment ran it. Each stub also mutates `products` the way the
+  // mutation would, so the next render reads the effect instead of a stale list.
+  creates: [] as ProductInput[],
+  activations: [] as string[],
+  deactivations: [] as string[],
+  // The refusal the next catalogue write answers with, or `null` for a write that goes through.
+  productRejection: null as null | { on: 'create' | 'activate' | 'deactivate'; code: string },
+  // Holds a create open so the pending state can be read while it is in flight.
+  holdProduct: null as Promise<void> | null,
 }))
 
 // A local wall-clock time, built from its own components so the rail's `HH:mm` reads the same in any
@@ -80,6 +99,9 @@ vi.mock('convex/react', () => {
     const [symbol] = Object.getOwnPropertySymbols(ref)
     return (ref as Record<symbol, string>)[symbol]
   }
+  // The payload a refusal arrives with: the `{ data: { code } }` shape a `ConvexError` carries across
+  // the boundary. P1 (issue #74) throws it from the catalogue's writes so the column's copy is read.
+  const refused = (code: string) => Object.assign(new Error('rejected'), { data: { code } })
   return {
     useQuery: (ref: object) => {
       const name = referenced(ref)
@@ -92,6 +114,7 @@ vi.mock('convex/react', () => {
       }
       if (name === 'config:liveGate') return { allowUnverifiedChannel: state.allowUnverified }
       if (name === 'liveFeed:feed') return state.feed
+      if (name === 'products:list') return state.products
       return state.stats
     },
     // Issue #59: the power control's write. It records the call instead of ending anything, because
@@ -103,6 +126,34 @@ vi.mock('convex/react', () => {
       if (name === 'lives:stopReading') {
         state.stopReads += 1
         return { stopped: true }
+      }
+      // P1 (issue #74): the catalogue's writes. Each records the call, then answers like the backend
+      // does — a created product is inactive, an activation steps the previous offer down, a
+      // deactivation leaves the shop offering nothing — over the same state `products:list` returns.
+      if (name === 'products:create') {
+        state.creates.push(args as unknown as ProductInput)
+        if (state.productRejection?.on === 'create') throw refused(state.productRejection.code)
+        if (state.holdProduct) await state.holdProduct
+        const input = args as unknown as ProductInput
+        const created: ProductView = { productId: `p-created-${state.creates.length}`, active: false, ...input }
+        state.products = [...(state.products ?? []), created]
+        return created
+      }
+      if (name === 'products:activate') {
+        const { productId } = args as unknown as { productId: string }
+        state.activations.push(productId)
+        if (state.productRejection?.on === 'activate') throw refused(state.productRejection.code)
+        // S6: exactly one active product afterwards, which is the transition the backend makes in
+        // one transaction.
+        state.products = (state.products ?? []).map(row => ({ ...row, active: row.productId === productId }))
+        return state.products.find(row => row.productId === productId) ?? null
+      }
+      if (name === 'products:deactivate') {
+        const { productId } = args as unknown as { productId: string }
+        state.deactivations.push(productId)
+        if (state.productRejection?.on === 'deactivate') throw refused(state.productRejection.code)
+        state.products = (state.products ?? []).map(row => ({ ...row, active: false }))
+        return state.products.find(row => row.productId === productId) ?? null
       }
       // T6: the renderer's two writes. `open` answers the transmission id and `append` records the
       // batch, so a test reads exactly what the bridge would have sent to the deployment.
@@ -168,6 +219,12 @@ afterEach(() => {
     stopReads: 0,
     opens: 0,
     appends: [],
+    products: [] as ProductView[] | undefined,
+    creates: [],
+    activations: [],
+    deactivations: [],
+    productRejection: null,
+    holdProduct: null,
   })
   document.documentElement.classList.remove('dark')
   delete window.livefyLive
@@ -1850,7 +1907,7 @@ describe('panel — sections without boxes', () => {
     // radius. The two list placeholders lose both: they are an outline on the panel now.
     for (const [title, keepsFill] of [
       ['Ningún live conectado', true],
-      ['Arrastrá un producto acá', false],
+      ['Nada se está ofreciendo', false],
       ['Sin leads todavía', false],
     ] as const) {
       const box = screen.getByText(title).closest('.border-dashed') as HTMLElement | null
@@ -1924,5 +1981,198 @@ describe('panel — the re-read of the connection on open', () => {
     fireEvent.click(button)
     await act(async () => {})
     expect(bridge.api.mount).not.toHaveBeenCalled()
+  })
+})
+
+// P1 (issue #74), T5: the column stops being a placeholder. What is proven here is the column's own
+// promise — the waiting state before the query answers, the ficha, the support list, the radio that
+// changes the offer, the empty states that say the consequence, and the failure that keeps what the
+// operator typed. The visual result is the human's to accept (S10).
+describe('panel — the products column', () => {
+  /** The catalogue a shop has once it uses the column: one offer and two to offer. */
+  function catalogue(): ProductView[] {
+    return [
+      {
+        productId: 'p1',
+        name: 'Vestido midi satinado',
+        description: 'Negro y vino · tallas S a XL',
+        priceMinor: 15_990_000,
+        currency: 'COP',
+        active: true,
+      },
+      { productId: 'p2', name: 'Blusa oversize en lino', description: '', priceMinor: 8_990_000, currency: 'COP', active: false },
+      { productId: 'p3', name: 'Jean mom fit tiro alto', description: '', priceMinor: 13_990_000, currency: 'COP', active: false },
+    ]
+  }
+
+  function ficha(): HTMLElement | null {
+    return screen.queryByRole('group', { name: 'Producto que se está ofreciendo' })
+  }
+
+  function otherProducts(): HTMLElement {
+    return screen.getByRole('list', { name: 'Otros productos' })
+  }
+
+  it('waits for the catalogue instead of painting an empty one', () => {
+    state.stats = stats
+    // S1: `undefined` is not empty. Nothing has answered yet.
+    state.products = undefined
+    render(<Panel onEditStore={() => {}} />)
+
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Cargando tu catálogo')
+    expect(screen.getByText('Buscando tu catálogo…')).toBeTruthy()
+    // Not an empty catalogue, and not invented rows either.
+    expect(screen.queryByText('Nada se está ofreciendo')).toBeNull()
+    expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
+    expect(screen.queryAllByRole('radio')).toHaveLength(0)
+  })
+
+  it('shows the active product as a ficha and the rest as a support list, without repeating it', () => {
+    state.stats = stats
+    state.products = catalogue()
+    render(<Panel onEditStore={() => {}} />)
+
+    const card = ficha() as HTMLElement
+    expect(card).toBeTruthy()
+    // S3: name, price as the operator reads it, the detail, the «En vivo» mark and the two actions.
+    expect(within(card).getByText('Vestido midi satinado')).toBeTruthy()
+    expect(within(card).getByText(/159\.900/)).toBeTruthy()
+    expect(within(card).getByText('Negro y vino · tallas S a XL')).toBeTruthy()
+    expect(within(card).getByText('En vivo')).toBeTruthy()
+    expect(within(card).getByRole('button', { name: 'Dejar de ofrecer' })).toBeTruthy()
+    expect(within(card).getByRole('button', { name: 'Editar' })).toBeTruthy()
+    // S2: the ficha carries the checked radio of the offer group.
+    expect((within(card).getByRole('radio', { name: 'Activo' }) as HTMLInputElement).checked).toBe(true)
+
+    // S4: the heading with the count, and one row per remaining product with name and price.
+    const heading = screen.getByRole('heading', { name: 'Otros productos' })
+    expect((heading.parentElement as HTMLElement).textContent).toContain('2')
+    const list = otherProducts()
+    expect(within(list).getAllByRole('listitem')).toHaveLength(2)
+    expect(within(list).getByText('Blusa oversize en lino')).toBeTruthy()
+    expect(within(list).getByText(/89\.900/)).toBeTruthy()
+    // The active product is not repeated in the list.
+    expect(screen.getAllByText('Vestido midi satinado')).toHaveLength(1)
+  })
+
+  it('changes the offer from one radio group with a radio per product', async () => {
+    state.stats = stats
+    state.products = catalogue()
+    render(<Panel onEditStore={() => {}} />)
+
+    // S2: one group, one radio per product, so a catalogue too long to drag through still changes.
+    expect(screen.getByRole('group', { name: 'Producto activo' })).toBeTruthy()
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[]
+    expect(radios).toHaveLength(3)
+    expect(radios.filter(radio => radio.checked)).toHaveLength(1)
+    // Native radios are what gives the group its single tab stop and arrow navigation, and nothing
+    // here takes them out of the keyboard order.
+    for (const radio of radios) expect(radio.getAttribute('tabindex')).toBeNull()
+
+    fireEvent.click(screen.getByRole('radio', { name: /Blusa oversize en lino/ }))
+    await act(async () => {})
+
+    expect(state.activations).toEqual(['p2'])
+    const card = ficha() as HTMLElement
+    expect(within(card).getByText('Blusa oversize en lino')).toBeTruthy()
+    expect((within(card).getByRole('radio', { name: 'Activo' }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('leaves the empty ficha after «Dejar de ofrecer», keeping every product', async () => {
+    state.stats = stats
+    state.products = catalogue()
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dejar de ofrecer' }))
+    await act(async () => {})
+
+    expect(state.deactivations).toEqual(['p1'])
+    // S5: the ficha gives its place to the consequence of offering nothing.
+    expect(ficha()).toBeNull()
+    expect(screen.getByText('Nada se está ofreciendo')).toBeTruthy()
+    expect(screen.getByText('Un live sin producto activo no avisa a los leads de ningún cambio.')).toBeTruthy()
+    // Nothing left the catalogue: the three products are still there to offer.
+    expect(within(otherProducts()).getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  it('says what an empty catalogue costs, with the copy of the feature', () => {
+    state.stats = stats
+    state.products = []
+    render(<Panel onEditStore={() => {}} />)
+
+    expect(screen.getByText('Nada se está ofreciendo')).toBeTruthy()
+    expect(screen.getByText('Un live sin producto activo no avisa a los leads de ningún cambio.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Crear el primer producto' })).toBeTruthy()
+    expect(screen.getByText('Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.')).toBeTruthy()
+    // No product is drawn as if it existed.
+    expect(screen.queryAllByRole('radio')).toHaveLength(0)
+  })
+
+  it('creates a product from the column, in the units the backend stores', async () => {
+    state.stats = stats
+    state.products = []
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
+    fireEvent.change(screen.getByLabelText('Descripción'), { target: { value: 'Blanca · tallas S a L' } })
+    fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    await act(async () => {})
+
+    // S7: the wire carries integer minor units, never a decimal.
+    expect(state.creates).toEqual([
+      { name: 'Camisa de lino', description: 'Blanca · tallas S a L', priceMinor: 8_990_000, currency: 'COP' },
+    ])
+    // A created product is not the offer: creating never changes what is being offered.
+    expect(within(otherProducts()).getByText('Camisa de lino')).toBeTruthy()
+    expect((screen.getByRole('radio', { name: /Camisa de lino/ }) as HTMLInputElement).checked).toBe(false)
+    // The form closed, and the column is the catalogue again.
+    expect(screen.queryByLabelText('Nombre')).toBeNull()
+  })
+
+  it('keeps the save spinning and disabled while the product is being created', async () => {
+    state.stats = stats
+    state.products = []
+    let release: () => void = () => {}
+    state.holdProduct = new Promise<void>(resolve => { release = resolve })
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
+    fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    await act(async () => {})
+
+    // The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop anywhere.
+    const saving = screen.getByRole('button', { name: /Guardando/ }) as HTMLButtonElement
+    expect(saving.disabled).toBe(true)
+    expect(saving.querySelector('[data-slot="spinner"]')).toBeTruthy()
+
+    release()
+    await act(async () => {})
+    expect(screen.queryByLabelText('Nombre')).toBeNull()
+  })
+
+  it('surfaces a refused save with its sentence and keeps what was typed', async () => {
+    state.stats = stats
+    state.products = []
+    state.productRejection = { on: 'create', code: 'product-name-required' }
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
+    fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    await act(async () => {})
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain(productMessage('product-name-required'))
+    // Retrying is safe once the field is fixed, and the sentence has to say so.
+    expect(alert.textContent).toMatch(/volvé a intentar/i)
+    // Nothing was written, and the input is still the operator's.
+    expect(state.products).toEqual([])
+    expect((screen.getByLabelText('Nombre') as HTMLInputElement).value).toBe('Camisa de lino')
+    expect((screen.getByLabelText('Precio') as HTMLInputElement).value).toBe('89.900')
   })
 })

@@ -327,6 +327,46 @@ ancho de la columna, el operador lee el chat completo usando el scroll de la pá
 trata como defecto. Se probaron 0,5 (ilegible) y 0,9 (sin mejora) antes de este valor.
 Audio del live: **aceptado 2026-11-26** por el mismo operador en la app de Windows.
 
+## Columna Productos del panel (P1, issue #74)
+
+La columna 2 del panel dejó de ser un recuadro de relleno: lee el catálogo propio de la tienda
+desde Convex (`products:list`, sin argumentos: la tienda sale de la identidad) y lo presenta como
+la dirección 02 de `design/productos-columna`.
+
+| Aspecto | Contrato |
+| --- | --- |
+| Ficha | El producto en oferta es una `Card` con «En vivo», su radio marcado y la etiqueta «Activo», nombre, precio formateado, detalle y las acciones «Dejar de ofrecer» y «Editar». No se repite en la lista. |
+| Lista de respaldo | «Otros productos» con el conteo y una fila por producto con nombre y precio; cada fila lleva su propio radio. |
+| La oferta | Un solo grupo de radios nativos `producto-activo`: un tab stop, flechas dentro del grupo y una selección. Elegir un radio llama a `products:activate`; el atajo de arrastrar no está implementado todavía. |
+| Alta y edición | Formulario en línea en la propia columna (nombre, descripción, precio en pesos y moneda declarada). Envía unidades menores enteras: 89.900 COP viaja como `8990000`. El botón usa `Button` + `Spinner` + `disabled`. |
+| Estados vacíos | Ficha vacía: «Nada se está ofreciendo», «Un live sin producto activo no avisa a los leads de ningún cambio.» y «Crear el primer producto». Catálogo vacío: «Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.» |
+| Espera y errores | `undefined` es espera (`Spinner` con `role="status"`), nunca catálogo vacío ni filas inventadas. Un rechazo pinta `Alert` con la frase del código y conserva lo cargado; las frases dicen si reintentar es seguro. |
+| Reparto | Sin superficie, borde ni radio propios: solo la hairline bajo su rótulo, y el ancho de apertura de 320 px. La `Card` de la ficha es contenido de la columna, no la columna. |
+
+Las cinco transiciones (`list`, `create`, `update`, `activate`, `deactivate`) viven en
+`convex/products.ts` y la columna las referencia con `makeFunctionReference`. Desplegar Convex en el
+entorno que se vaya a ejercitar antes de probar la columna (`bunx convex dev` en desarrollo): el
+espejo de archivos a Windows no despliega funciones, y una función ausente falla como un defecto
+de código.
+
+### Matriz de aceptación de la columna Productos (pendiente)
+
+Requiere ejecutar la app (DevTools de Electron, no el navegador) y la aceptación del humano (S10).
+Los tests de Vitest/jsdom prueban composición y comportamiento, nunca layout ni aceptación. Ningún
+caso está aceptado todavía.
+
+| Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
+| --- | --- | --- | --- | --- |
+| Panel, columna Productos con ficha y lista (320 px de apertura) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, columna Productos en su ancho mínimo (240 px, separador arrastrado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, espera de `products:list` (Spinner, sin catálogo vacío) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, catálogo vacío (ficha vacía y copia del catálogo) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, «Dejar de ofrecer» (ficha vacía con el catálogo intacto en la lista) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, formulario de alta abierto y guardando (`Spinner` y botón deshabilitado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, alta rechazada (mensaje mapeado y campos conservados) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, oferta cambiada con `Tab` y flechas dentro del grupo de radios | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, layout de una columna bajo 1100 CSS px con la columna Productos completa | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+
 ## Historial H1.1/H1.2 (no describe los proveedores actuales)
 
 La base H1.1/H1.2 combina una ventana Electron aislada, una vista previa de acceso en React y un contrato de autenticación correo/contraseña y sesión activado en Convex DEV. La interfaz de registro/inicio de sesión, la recogida de credenciales en el renderizador y el empaquetado no están implementados. Los controles de acceso siguen deshabilitados; inicializar el proveedor no representa una autenticación correcta.
