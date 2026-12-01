@@ -115,6 +115,17 @@ describe('products — what a refused write is told with', () => {
     expect(productMessage('product-archived')).toMatch(/reintentar no lo recupera/i)
   })
 
+  // S9.1 (L13): the backend refuses an offer when no transmission is reading, and the operator needs
+  // that in their own words — including that asking again right now changes nothing.
+  it('translates the refusal of an offer with no live behind it', () => {
+    const message = productMessage('product-live-required')
+    expect(message).toMatch(/live conectado y leyendo/i)
+    expect(message).toMatch(/reintentar ahora no/i)
+    // It travels like every other code: the payload becomes the sentence, never the fallback.
+    const cause = Object.assign(new Error('rejected'), { data: { code: 'product-live-required' } })
+    expect(productFailure(cause)).toBe(message)
+  })
+
   it('turns a rejection payload into the sentence of its code', () => {
     const cause = Object.assign(new Error('rejected'), {
       data: { code: 'product-field-too-long', field: 'name' },

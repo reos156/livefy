@@ -70,6 +70,9 @@ export type ProductCode =
   | 'product-quantity-invalid'
   | 'product-not-found'
   | 'product-archived'
+  // S9.1 (L13): the offer requires a live whose transmission is reading, so a write that asks for
+  // one outside it is refused before anything is stored.
+  | 'product-live-required'
 
 // `code` stays a plain string because the value arrives from the network; the lookup narrows it back
 // to the closed set at runtime.
@@ -86,6 +89,10 @@ const copy: Record<ProductCode, string> = {
   'product-quantity-invalid': 'Ingresá la cantidad como un número entero de cero a 100000. Lo demás que cargaste sigue acá.',
   'product-not-found': 'Ese producto ya no está en tu catálogo, así que no se guardó nada. Volvé a abrir la ficha: reintentar el mismo guardado no lo va a recuperar.',
   'product-archived': 'Ese producto está archivado, así que no se puede editar ni ofrecer. Creá uno nuevo: reintentar no lo recupera.',
+  // The offer does not depend on the product but on the transmission, so the sentence names the live
+  // and not the row: nothing is wrong with the product, and retrying before a live reads changes
+  // nothing either.
+  'product-live-required': 'No hay un live conectado y leyendo, así que el producto no se ofreció y tu catálogo quedó igual. Ofrecer se activa durante un live: reintentar ahora no lo cambia.',
 }
 
 /** The sentence one refusal is told with. */

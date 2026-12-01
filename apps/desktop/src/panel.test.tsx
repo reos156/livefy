@@ -2088,10 +2088,8 @@ describe('panel — the products column', () => {
     expect(screen.queryAllByRole('radio')).toHaveLength(0)
   })
 
-  it('shows the active product as a ficha and the rest as a support list, without repeating it', () => {
-    state.stats = stats
-    state.products = catalogue()
-    render(<Panel onEditStore={() => {}} />)
+  it('shows the active product as a ficha and the rest as a support list, without repeating it', async () => {
+    await readingPanel()
 
     const card = ficha() as HTMLElement
     expect(card).toBeTruthy()
@@ -2116,10 +2114,82 @@ describe('panel — the products column', () => {
     expect(screen.getAllByText('Vestido midi satinado')).toHaveLength(1)
   })
 
-  it('changes the offer from one radio group with a radio per product', async () => {
+  // S9.3 (L13), the human's words: «mientras no haya un live no puede haber un producto ofreciendose».
+  // The column gates the offer with the same signal that gates «Crear», so a product stored as active
+  // without a live is read as what the domain now enforces: in the catalogue, not being offered.
+  it('paints no «En vivo» and disables both offer controls while no live is reading', () => {
     state.stats = stats
     state.products = catalogue()
     render(<Panel onEditStore={() => {}} />)
+
+    const card = ficha() as HTMLElement
+    expect(within(card).queryByText('En vivo')).toBeNull()
+    expect(within(card).getByText('En catálogo')).toBeTruthy()
+
+    // Both offer controls stay on screen — hiding them would hide the step the operator is looking
+    // for — disabled, and each points at the reason that is readable beside them, because a disabled
+    // control cannot be focused to read a tooltip.
+    const stop = within(card).getByRole('button', { name: 'Dejar de ofrecer' }) as HTMLButtonElement
+    expect(stop.disabled).toBe(true)
+    const reasonId = stop.getAttribute('aria-describedby')
+    expect(reasonId).toBeTruthy()
+    expect(document.getElementById(reasonId as string)?.textContent)
+      .toContain('Ofrecer se activa cuando hay un live conectado y leyendo')
+
+    const radio = within(card).getByRole('radio', { name: 'Activo' }) as HTMLInputElement
+    expect(radio.disabled).toBe(true)
+    // Nothing is being offered, so the group shows no selection at all.
+    expect(radio.checked).toBe(false)
+    expect(radio.getAttribute('aria-describedby')).toBe(reasonId)
+
+    // The support list obeys the same rule: every radio is disabled and points at the same sentence.
+    const radios = screen.getAllByRole('radio') as HTMLInputElement[]
+    expect(radios).toHaveLength(3)
+    for (const each of radios) {
+      expect(each.disabled).toBe(true)
+      expect(each.checked).toBe(false)
+      expect(each.getAttribute('aria-describedby')).toBe(reasonId)
+    }
+  })
+
+  // S9.3: the radio is the only way the offer changes, so a radio that the backend would refuse must
+  // not write anything — not even optimistically.
+  it('does not activate when another product’s radio is chosen without a live reading', async () => {
+    state.stats = stats
+    state.products = catalogue()
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('radio', { name: /Blusa oversize en lino/ }))
+    await act(async () => {})
+
+    expect(state.activations).toEqual([])
+    // The ficha is where it was: the refusal never happened because the write never happened.
+    expect(within(ficha() as HTMLElement).getByText('Vestido midi satinado')).toBeTruthy()
+    expect(state.products?.find(product => product.active)?.productId).toBe('p1')
+  })
+
+  // The other half of S9.3: while a live reads, the offer is real, the ficha says so and its
+  // «Dejar de ofrecer» does what the domain now allows.
+  it('shows the offer as «En vivo» and stops it while a live is reading', async () => {
+    await readingPanel()
+
+    const card = ficha() as HTMLElement
+    expect(within(card).getByText('En vivo')).toBeTruthy()
+    // Nothing to explain while the live is on: the reason left the screen with the gate.
+    expect(screen.queryByText(/Ofrecer se activa cuando hay un live conectado y leyendo/)).toBeNull()
+    expect((within(card).getByRole('radio', { name: 'Activo' }) as HTMLInputElement).checked).toBe(true)
+
+    const stop = within(card).getByRole('button', { name: 'Dejar de ofrecer' }) as HTMLButtonElement
+    expect(stop.disabled).toBe(false)
+    fireEvent.click(stop)
+    await act(async () => {})
+
+    expect(state.deactivations).toEqual(['p1'])
+    expect(ficha()).toBeNull()
+  })
+
+  it('changes the offer from one radio group with a radio per product', async () => {
+    await readingPanel()
 
     // S2: one group, one radio per product, so a catalogue too long to drag through still changes.
     expect(screen.getByRole('group', { name: 'Producto activo' })).toBeTruthy()
@@ -2140,9 +2210,7 @@ describe('panel — the products column', () => {
   })
 
   it('leaves the empty ficha after «Dejar de ofrecer», keeping every product', async () => {
-    state.stats = stats
-    state.products = catalogue()
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel()
 
     fireEvent.click(screen.getByRole('button', { name: 'Dejar de ofrecer' }))
     await act(async () => {})
@@ -2236,6 +2304,31 @@ describe('panel — the products column', () => {
     expect(state.products).toEqual([])
     expect((screen.getByLabelText('Nombre') as HTMLInputElement).value).toBe('Camisa de lino')
     expect((screen.getByLabelText('Precio') as HTMLInputElement).value).toBe('89.900')
+  })
+
+  // S9.1–S9.3: the backend refuses an offer that has no live behind it, and the column translates
+  // that code like every other refusal — the sentence, and the operator's place on the screen kept.
+  it('tells a product-live-required refusal and keeps the column usable', async () => {
+    state.productRejection = { on: 'activate', code: 'product-live-required' }
+    await readingPanel()
+
+    fireEvent.click(screen.getByRole('radio', { name: /Blusa oversize en lino/ }))
+    await act(async () => {})
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain(productMessage('product-live-required'))
+    // The sentence says whether asking again is safe, in the operator's words.
+    expect(alert.textContent).toMatch(/live conectado y leyendo/i)
+    expect(alert.textContent).toMatch(/reintentar ahora no/i)
+
+    // Nothing was written and the offer did not move: the ficha is where it was, with its actions.
+    expect(within(ficha() as HTMLElement).getByText('Vestido midi satinado')).toBeTruthy()
+    expect(state.products?.find(product => product.active)?.productId).toBe('p1')
+    expect(within(ficha() as HTMLElement).getByRole('button', { name: 'Dejar de ofrecer' })).toBeTruthy()
+
+    // The screen stays usable: the refusal is not a dead end, and editing still opens.
+    fireEvent.click(within(ficha() as HTMLElement).getByRole('button', { name: 'Editar' }))
+    expect(screen.getByRole('form', { name: 'Editar producto' })).toBeTruthy()
   })
 
   // S11: the currency is the shop's, so the form states it as a datum and offers no way to edit it.

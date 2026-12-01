@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery } from 'convex/react'
+import { cn } from 'cn'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -20,6 +21,7 @@ import {
   productFailure,
   productFunctions,
   productMessage,
+  productStateLabel,
   quantityFromText,
   quantityText,
   type ProductInput,
@@ -60,6 +62,13 @@ const CREATE_GATE_ID = 'product-create-gate'
 const CREATE_GATE = 'Los productos se administran en el catálogo. Crear desde acá se activa cuando hay un live conectado y leyendo.'
 const CREATE_GATE_ACTION = 'Ir al catálogo'
 
+// S9.3 (L13), the human's words: «mientras no haya un live no puede haber un producto ofreciendose».
+// The offer obeys the same reading the create gate obeys, and an offer control the backend would
+// refuse is disabled with its reason as text in the column — never a tooltip, because a disabled
+// control cannot be focused. The sentence also says what the ficha is showing meanwhile.
+const OFFER_GATE_ID = 'product-offer-gate'
+const OFFER_GATE = 'Ofrecer se activa cuando hay un live conectado y leyendo. Sin un live, ningún producto se está ofreciendo.'
+
 // The offer group. Every radio of the column shares this name, which is what makes the browser treat
 // them as one group: one tab stop, arrow keys inside it, and one selection (S2).
 const OFFER_GROUP = 'producto-activo'
@@ -91,6 +100,14 @@ export function ProductsColumn({ live, onOpenProducts }: {
   const update = useMutation(productFunctions.update)
   const activate = useMutation(productFunctions.activate)
   const deactivate = useMutation(productFunctions.deactivate)
+
+  // S6: `live.ingest.status.state` is the reading's own state as the main process reports it — it turns
+  // `reading` when the socket is open and frames are arriving — so it is the field that means
+  // «connected and reading». A surface that is merely mounted (`live.status`) is prepared, not reading,
+  // and a reading still `connecting`, `reconnecting` or `paused` is not one either.
+  // S9.3: it is one signal for the whole transmission, so the quick create and the offer read the same
+  // fact instead of two ideas of what a live is.
+  const reading = live.ingest.status.state === 'reading'
 
   // The open form: creating when the product is `null`, editing that product otherwise. `null` is the
   // catalogue with no form, which is the column's resting state.
@@ -133,12 +150,19 @@ export function ProductsColumn({ live, onOpenProducts }: {
   }
 
   async function choose(product: ProductView) {
+    // S9.3: without a live reading nothing is offered, which is the same signal that disables the
+    // radio. The guard is here as well as on the control so a radio reached some other way cannot ask
+    // the backend for a refusal it already knows.
+    if (!reading) return
     // Choosing the radio that is already checked is not a write nobody asked for.
     if (product.active) return
     await attempt('offer', () => activate({ productId: product.productId }))
   }
 
   async function stopOffering(product: ProductView) {
+    // The other half of the same rule: an offer that cannot exist without a live is not ended from
+    // here either, and «Dejar de ofrecer» carries the reason on screen.
+    if (!reading) return
     await attempt('offer', () => deactivate({ productId: product.productId }))
   }
 
@@ -149,11 +173,6 @@ export function ProductsColumn({ live, onOpenProducts }: {
     ? (products ?? [])
     : products.filter(product => product.productId !== active.productId)
   const busy = pending !== null
-  // S6: `live.ingest.status.state` is the reading's own state as the main process reports it — it turns
-  // `reading` when the socket is open and frames are arriving — so it is the field that means
-  // «connected and reading». A surface that is merely mounted (`live.status`) is prepared, not reading,
-  // and a reading still `connecting`, `reconnecting` or `paused` is not one either.
-  const reading = live.ingest.status.state === 'reading'
 
   return <Column
     id="column-products"
@@ -211,6 +230,11 @@ export function ProductsColumn({ live, onOpenProducts }: {
           }}
         />}
 
+        {/* S9.3 (L13): what the offer would need, stated once in the column so the ficha's radio, its
+            «Dejar de ofrecer» and every radio of the list can point at it. It appears only when there
+            is an offer to explain. */}
+        {!reading && products.length > 0 && <p id={OFFER_GATE_ID} className="text-xs text-pretty text-muted-foreground">{OFFER_GATE}</p>}
+
         {/* S2: one group for the whole column. The ficha carries the checked radio and every support
             row carries its own, so the offer changes from the keyboard as well as from the pointer. */}
         <fieldset className="m-0 flex min-h-0 min-w-0 flex-col gap-2.5 border-0 p-0">
@@ -230,6 +254,7 @@ export function ProductsColumn({ live, onOpenProducts }: {
             : <ActiveProduct
               product={active}
               busy={busy}
+              reading={reading}
               onChoose={product => { void choose(product) }}
               onStop={product => { void stopOffering(product) }}
               onEdit={product => {
@@ -248,6 +273,7 @@ export function ProductsColumn({ live, onOpenProducts }: {
               {others.map(product => <ProductRow
                 key={product.productId}
                 product={product}
+                reading={reading}
                 onChoose={row => { void choose(row) }}
               />)}
             </ul>
@@ -262,24 +288,34 @@ export function ProductsColumn({ live, onOpenProducts }: {
 /**
  * The product on offer: name, price, detail, the «En vivo» mark and its two actions (S3). It is a Card
  * because it is the object the column is about — the one thing here that is not a row in a list — and
- * it carries the checked radio of the offer group.
+ * it carries the checked radio of the offer group. S9.3: it is also the one that says when there is no
+ * offer, so an active row with no live reads as «En catálogo» and its two offer controls are inert.
  */
-function ActiveProduct({ product, busy, onChoose, onStop, onEdit }: {
+function ActiveProduct({ product, busy, reading, onChoose, onStop, onEdit }: {
   product: ProductView
   busy: boolean
+  // Whether a live is connected and reading: the offer exists only then, and so does its mark.
+  reading: boolean
   onChoose: (product: ProductView) => void
   onStop: (product: ProductView) => void
   onEdit: (product: ProductView) => void
 }) {
   return <Card role="group" aria-label="Producto que se está ofreciendo" size="sm" className="gap-2 px-3">
     <div className="flex items-center gap-2">
-      <Badge className="h-5 px-2 text-[0.6875rem]">En vivo</Badge>
-      <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[0.6875rem] font-medium">
+      {/* S9.3: «En vivo» is a fact about the transmission, not about the row, so without a live the
+          card states the state the domain enforces — the product is in the catalogue — instead of
+          painting an offer nobody is making. The same words the catalogue reads (S3). */}
+      {reading
+        ? <Badge className="h-5 px-2 text-[0.6875rem]">En vivo</Badge>
+        : <Badge variant="outline" className="h-5 px-2 text-[0.6875rem]">{productStateLabel('catalogued')}</Badge>}
+      <label className={cn('ml-auto flex items-center gap-1.5 text-[0.6875rem] font-medium', reading ? 'cursor-pointer' : 'cursor-not-allowed')}>
         <input
           type="radio"
           name={OFFER_GROUP}
           value={product.productId}
-          checked
+          checked={reading}
+          disabled={!reading}
+          aria-describedby={reading ? undefined : OFFER_GATE_ID}
           onChange={() => onChoose(product)}
           className="size-3.5 shrink-0 accent-foreground"
         />
@@ -293,23 +329,39 @@ function ActiveProduct({ product, busy, onChoose, onStop, onEdit }: {
     {/* The detail is optional in the catalogue, so an empty one is not a line with nothing in it. */}
     {product.description.length > 0 && <p className="text-xs text-pretty break-words text-muted-foreground">{product.description}</p>}
     <div className="flex flex-wrap gap-1.5 pt-0.5">
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => onStop(product)}>Dejar de ofrecer</Button>
+      {/* S9.3: the offer controls stay on screen and say why they are inert. «Editar» is not one of
+          them: a product is edited in the catalogue with or without a live. */}
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={busy || !reading}
+        aria-describedby={reading ? undefined : OFFER_GATE_ID}
+        onClick={() => onStop(product)}
+      >Dejar de ofrecer</Button>
       <Button variant="ghost" size="sm" disabled={busy} onClick={() => onEdit(product)}>Editar</Button>
     </div>
   </Card>
 }
 
 /** One product that is not on offer: its radio, its name and its price (S4). */
-function ProductRow({ product, onChoose }: { product: ProductView; onChoose: (product: ProductView) => void }) {
+function ProductRow({ product, reading, onChoose }: {
+  product: ProductView
+  reading: boolean
+  onChoose: (product: ProductView) => void
+}) {
   return <li className="border-b border-border last:border-b-0">
     {/* Native radio: the group's tab stop, the arrow navigation and the pressed state are the browser's,
-        and the label makes the whole row the target without taking the control out of the keyboard. */}
-    <label className="flex cursor-pointer items-center gap-2 py-2 hover:bg-muted">
+        and the label makes the whole row the target without taking the control out of the keyboard.
+        S9.3: without a live reading the row's radio is disabled and points at the sentence that says
+        why — the offer cannot start outside a live. */}
+    <label className={cn('flex items-center gap-2 py-2', reading ? 'cursor-pointer hover:bg-muted' : 'cursor-not-allowed')}>
       <input
         type="radio"
         name={OFFER_GROUP}
         value={product.productId}
         checked={false}
+        disabled={!reading}
+        aria-describedby={reading ? undefined : OFFER_GATE_ID}
         onChange={() => onChoose(product)}
         className="size-3.5 shrink-0 accent-foreground"
       />
