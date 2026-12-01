@@ -46,35 +46,7 @@ Shipping files is not deploying a backend. The `convex/` functions reach an envi
 - **A merged scope is cleaned up and everything realigns to `main`.** Deleting the PR branch on GitHub is not proof it happened: a stale remote ref once reported a delete that had not occurred, and a local branch outlives its merge silently. After the merge, delete the remote branch with `git -C <absolute worktree path> push <named-https-remote> --delete <branch>`, delete the local one, and align local `main` to the updated `https-origin/main` with a fast-forward (`git -C <absolute worktree path> merge --ff-only https-origin/main`), never a `reset --hard`; then cut the next scope from that aligned `main`. Read back the branch list and confirm only `main` remains, so a merged scope leaves no half-alive branch behind.
 - **One branch per scope, delivered as one pull request.** Cut each scope from an updated remote `main` (`git switch -c <type>/<scope> https-origin/main`), deliver it as its own PR, and merge it — once the human approves — before starting the next scope. The access milestone shipped as one branch with 78 commits and roughly 17k changed lines; that shape is acceptable only to close an already-verified milestone and never as the default, because a diff of that size is approved rather than reviewed and a rollback stops being surgical. Keep a branch short-lived, never stack dependent branches (schema → wizard → dashboard is a sequence of merges, not a chain of branches), and keep a work unit that lands on a high-risk item in its own commit so a reviewer can take it alone. A scope may span several units when it closes in days and stays reviewable. Reuse the sequential worktree and switch branches; open a separate worktree only for scopes that truly run in parallel.
 
-## TikTools and Convex — operational premises
-
-Facts paid for with a real live, a real deployment or a leaked credential. They are premises, not suggestions: they repeat because someone had to discover them.
-
-### What the vendor actually sends
-- **`messageUuid` is not unique per comment.** A 445-frame capture carried 26 chats under 6 uuids. Identity is `(messageUuid, sentAt, text)`; keying on the uuid alone silently drops real comments.
-- **The payload disagrees with the documentation.** Chat avatars arrive as `avatarUrl` where the docs say `profilePictureUrl`, and anonymity arrives as `isAnonymous` on gifts but as `enigmaInfo.isEnigmaMaskOn` on chat.
-- **`ping` is a keepalive, not an event.** Stored, it inflates every count.
-- **Gift frames name people in `senderUserId`, `receiverUserId` and `anchorUserId`** — real ids an anchored key pattern does not catch.
-- **`extras` and `rawTag` are opaque hex.** Decoding the 70 blobs of one capture produced 26 CDN avatar URLs and 8 real `secUid` values. A text scan of the JSON sees none of it; a sanitizer must decode before it verifies.
-- **The wire carries more types than the docs list** — 11 in one session against the five an issue named. Record what arrives under its own type instead of enumerating the ones you expect.
-
-### Ticketing a socket
-- **`POST /authentication/jwt` works on BASIC** and answers `{ status_code: 0, data: { token } }`.
-- **`allowed_creators` is mandatory in practice.** A JWT minted without it is account-wide for an hour; with it, another channel closes `4403 JWT does not allow access to @other`. Pair it with `max_websockets: 1`.
-- **`expire_after` is honoured** (300 s requested, 300 s granted; default 3600) and there is **no mid-socket renewal**: a new token means a new connection.
-- **`jwtKey` on the relayed edge delivers the same stream as `apiKey`** — same `roomInfo`, same event types.
-
-### What costs quota
-- **Event volume does not consume requests.** 2 000+ stored events moved the dashboard's total to 78. WebSocket *connections* are what the plan meters: 300 per day and 20 concurrent on BASIC.
-- Therefore **a window that reconnects every 240 s costs 15 connections per live-hour**, and one socket per live costs one. Measure with a continuous live, never with open/close/restart cycles.
-
-### Convex and the runtime
-- **`bunx convex env list` prints VALUES**, not just names. One run exposed the Clerk `JWT_PRIVATE_KEY` in a session transcript. Never run it here: use `bunx convex env get <NAME>` for a single variable.
-- **`convex run --inline-query`** is the read-only way to inspect a deployment; keep `take()` small, because a transaction that reads more than 16 MB fails with `Too many bytes read`.
-- **`ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron -e "…"`** answers runtime questions about the packaged Electron without a display. That is how `node:sqlite` was verified (Electron 41 / Node 24, WAL included).
-- **Development is `polite-parrot-887`; production is a different deployment** and stays untouched until a release deploy is asked for.
-
-### Git and GitHub, learned the hard way
+## Git and GitHub — learned the hard way
 - **Deleting a pull request's base branch closes the child PR.** Retarget the child to `main` first, then delete the base.
 - **Only `Closes #N` closes an issue on merge.** A Spanish equivalent in the PR body reads well and closes nothing.
 
