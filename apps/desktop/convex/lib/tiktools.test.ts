@@ -1,6 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest'
-import { TIKTOOLS_API, checkLive, resolveLiveRoom } from './tiktools'
+import { describe, expect, it, vi } from 'vitest'
+import { TIKTOOLS_API, checkLive, mintSocketTicket, resolveLiveRoom } from './tiktools'
 import type { TikToolsTransport } from './tiktools'
 
 // Every answer this module gives is decided through the transport it is handed, so no case here
@@ -288,6 +288,166 @@ describe('tiktools.resolveLiveRoom — the room to read', () => {
       const { transport } = stub(reply)
       const result = await resolve(transport)
       expect(states.has(result.state)).toBe(true)
+    }
+  })
+})
+
+// T1 (issue #60): the main process holds the socket and never sees the master key, so the only
+// thing it can be handed is a ticket the deployment minted. `mintSocketTicket` is that request
+// (https://tik.tools/docs, read 2026-12-01):
+//   POST https://api.tik.tools/authentication/jwt
+//   x-api-key: <key>, Content-Type: application/json
+//   { uniqueId, allowed_creators, max_websockets, expire_after }
+//     -> { "status_code": 0, "data": { "token": "eyJ..." } }
+// `allowed_creators` is not an option here: a JWT without it is account-wide, which reads every
+// channel of the account in one token and spends the shared plan quota on a single live.
+const JWT_API = 'https://api.tik.tools/authentication/jwt'
+const EXPIRE_AFTER = 3600
+// An opaque JWT: this module carries it and never decodes its claims, so its shape is irrelevant.
+const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJ1bmlxdWVJZCI6Im11bmRva2F3YWlpLmNvbCJ9.c2lnbmF0dXJl'
+const ticket = (token: unknown = TOKEN) => ({ status_code: 0, data: { token } })
+
+function mint(
+  transport: TikToolsTransport,
+  overrides: { key?: string | undefined; handle?: string; expireAfter?: number } = {},
+) {
+  return mintSocketTicket({ key: KEY, handle: HANDLE, expireAfter: EXPIRE_AFTER, fetchImpl: transport, ...overrides })
+}
+
+describe('tiktools.mintSocketTicket — the exact request the vendor documents', () => {
+  it('asks for a token scoped to the channel, to one socket and to a lifetime, and answers it', async () => {
+    // The expiry is the one this process computed, so a fixed clock is what makes it readable.
+    vi.useFakeTimers()
+    vi.setSystemTime(1_700_000_000_000)
+    try {
+      const { transport, requests } = stub({ body: ticket() })
+
+      expect(await mint(transport)).toEqual({ state: 'minted', token: TOKEN, expiresAt: 1_700_000_000_000 + 3_600_000 })
+
+      expect(JWT_API).toBe('https://api.tik.tools/authentication/jwt')
+      expect(requests).toHaveLength(1)
+      expect(requests[0].url).toBe('https://api.tik.tools/authentication/jwt')
+      expect(requests[0].init.method).toBe('POST')
+      expect(requests[0].init.headers['x-api-key']).toBe(KEY)
+      expect(requests[0].init.headers['Content-Type']).toBe('application/json')
+      expect(JSON.parse(requests[0].init.body)).toEqual({
+        uniqueId: HANDLE,
+        allowed_creators: [HANDLE],
+        max_websockets: 1,
+        expire_after: EXPIRE_AFTER,
+      })
+      // The secret never rides in the body or the URL: only the header carries it.
+      expect(requests[0].init.body).not.toContain(KEY)
+      expect(requests[0].url).not.toContain(KEY)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks about the bare username, in both the channel field and the allowed creator', async () => {
+    const { transport, requests } = stub({ body: ticket() })
+
+    await mint(transport, { handle: '  @MundoKawaii.col ' })
+
+    const body = JSON.parse(requests[0].init.body)
+    expect(body.uniqueId).toBe('MundoKawaii.col')
+    expect(body.allowed_creators).toEqual(['MundoKawaii.col'])
+  })
+
+  // The whole point of the ticket: one channel, one socket. An answer from the vendor cannot make
+  // this module leave `allowed_creators` out, because such a token is the account's, not the live's.
+  it('never mints without allowed_creators, for any handle', async () => {
+    for (const handle of ['uno', '@dos', '  tres  ', 'con.espacios']) {
+      const { transport, requests } = stub({ body: ticket() })
+
+      await mint(transport, { handle })
+
+      const body = JSON.parse(requests[0].init.body)
+      expect(Array.isArray(body.allowed_creators)).toBe(true)
+      expect(body.allowed_creators).toHaveLength(1)
+      expect(body.max_websockets).toBe(1)
+    }
+  })
+})
+
+describe('tiktools.mintSocketTicket — a ticket it could not mint', () => {
+  it('answers not-configured for a missing or blank key, without a request', async () => {
+    for (const key of [undefined, '', '   ']) {
+      const { transport, requests } = stub({ body: ticket() })
+      expect(await mint(transport, { key })).toEqual({ state: 'unknown', reason: 'not-configured' })
+      expect(requests).toHaveLength(0)
+    }
+  })
+
+  it('answers unauthorized for 401, 403 and status_code -1', async () => {
+    for (const status of [401, 403]) {
+      const { transport } = stub({ status, body: { message: 'no' } })
+      expect(await mint(transport)).toEqual({ state: 'unknown', reason: 'unauthorized' })
+    }
+    const { transport } = stub({ body: { status_code: -1, error: 'Invalid API key' } })
+    expect(await mint(transport)).toEqual({ state: 'unknown', reason: 'unauthorized' })
+  })
+
+  it('answers failed when the transport rejects', async () => {
+    const { transport } = stub({ rejects: true })
+    expect(await mint(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  it('answers failed for a refused request', async () => {
+    for (const status of [400, 429, 500, 503]) {
+      const { transport } = stub({ status, body: { error: 'server_error' } })
+      expect(await mint(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+
+  it('answers failed for a body that is not JSON', async () => {
+    const { transport } = stub({ jsonThrows: true })
+    expect(await mint(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  // A ticket without a token is not a ticket: half of one sent to the main process is a socket that
+  // opens with nothing to authenticate it.
+  it('answers failed when the answer carries no usable token', async () => {
+    for (const body of [
+      { status_code: 0 },
+      { status_code: 0, data: {} },
+      { status_code: 0, data: null },
+      { status_code: 0, data: { token: '' } },
+      { status_code: 0, data: { token: '   ' } },
+      { status_code: 0, data: { token: 42 } },
+      { status_code: 0, data: { token: null } },
+      { status_code: 0, data: 'data.token' },
+      { status_code: 7, data: { token: TOKEN } },
+    ]) {
+      const { transport } = stub({ body })
+      expect(await mint(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+
+  it('answers failed for an empty handle, without asking about nobody', async () => {
+    const { transport, requests } = stub({ body: ticket() })
+
+    expect(await mint(transport, { handle: '   ' })).toEqual({ state: 'unknown', reason: 'failed' })
+    expect(requests).toHaveLength(0)
+  })
+
+  // The caller hands the ticket to the main process and never wraps it: every refusal resolves.
+  it('never throws, whatever the answer looks like', async () => {
+    const hostile: Reply[] = [
+      { rejects: true },
+      { jsonThrows: true },
+      { body: null },
+      { body: 'nope' },
+      { body: [] },
+      { body: { status_code: 'zero', data: { token: TOKEN } } },
+      { body: { data: { token: TOKEN } } },
+      { status: 500, body: { error: 'server_error' } },
+    ]
+    for (const reply of hostile) {
+      const { transport } = stub(reply)
+      const result = await mint(transport)
+      expect(['minted', 'unknown']).toContain(result.state)
+      if (result.state === 'minted') expect(result.token).toBe(TOKEN)
     }
   })
 })

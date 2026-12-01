@@ -520,3 +520,146 @@ describe('lives.stopReading — the power control closes the capture', () => {
     expect(after?.stats?.comments).toBe(3)
   })
 })
+
+// T1 (issue #60): the socket moves to Electron's main process, which must never hold the master key.
+// What crosses to it is a ticket the deployment minted for the caller's own channel, one socket and
+// an hour; the key is read here and is never returned, logged, stored or scheduled.
+const mintTicket = makeFunctionReference<
+  'action',
+  Record<string, never>,
+  { uniqueId: string; token: string; expiresAt: number }
+>('lives:mintTicket')
+
+const JWT_URL = 'https://api.tik.tools/authentication/jwt'
+// The vendor's documented answer (https://tik.tools/docs, read 2026-12-01): the token is opaque.
+const TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJ1bmlxdWVJZCI6ImJhbGVzcGkuaW1wb3J0MSJ9.c2lnbmF0dXJl'
+const mintedTicket = (token = TOKEN) => ({ status_code: 0, data: { token } })
+
+describe('lives.mintTicket — the caller is derived from the token', () => {
+  it('rejects an anonymous caller without asking the vendor', async () => {
+    const t = convexTest(schema, modules)
+    const calls = serve({ body: mintedTicket() })
+
+    await expect(t.action(mintTicket, {})).rejects.toThrow('Unauthorized')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers shop-not-found for a caller whose own shop does not exist, without asking', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: mintedTicket() })
+
+    expect(await rejection(() => t.withIdentity(first).action(mintTicket, {}))).toEqual({ code: 'shop-not-found' })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers shop-channel-missing for a shop that declares no channel, without asking', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier))
+    const calls = serve({ body: mintedTicket() })
+
+    expect(await rejection(() => t.withIdentity(first).action(mintTicket, {}))).toEqual({
+      code: 'shop-channel-missing',
+    })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('lives.mintTicket — the ticket is scoped to this shop’s channel', () => {
+  it('asks for the stored channel, one socket and an hour, and answers the token with its expiry', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: mintedTicket() })
+
+    const before = Date.now()
+    const result = await t.withIdentity(first).action(mintTicket, {})
+    const after = Date.now()
+
+    // The vendor's JWT endpoint, with the deployment key in the header and never in the body.
+    expect(calls).toHaveLength(1)
+    expect(calls[0].url).toBe(JWT_URL)
+    expect(calls[0].method).toBe('POST')
+    expect(calls[0].headers['x-api-key']).toBe(KEY)
+    expect(JSON.parse(calls[0].body)).toEqual({
+      uniqueId: 'balespi.import1',
+      allowed_creators: ['balespi.import1'],
+      max_websockets: 1,
+      expire_after: 3600,
+    })
+    expect(calls[0].body).not.toContain(KEY)
+
+    // The main process opens the socket with the bare username and this token, so both travel and
+    // the expiry is the lifetime this deployment asked for, measured from now.
+    expect(result.uniqueId).toBe('balespi.import1')
+    expect(result.token).toBe(TOKEN)
+    expect(result.expiresAt).toBeGreaterThanOrEqual(before + 3_600_000)
+    expect(result.expiresAt).toBeLessThanOrEqual(after + 3_600_000)
+  })
+
+  // The ticket is the caller's, and the only secret that reaches them is the scoped token: the key
+  // stays in the deployment.
+  it('returns the ticket and nothing else, never the key or the vendor’s raw answer', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    serve({ body: mintedTicket() })
+
+    const result = await t.withIdentity(first).action(mintTicket, {})
+
+    expect(Object.keys(result).sort()).toEqual(['expiresAt', 'token', 'uniqueId'])
+    expect(JSON.stringify(result)).not.toContain(KEY)
+  })
+
+  // S1/S7: no argument names a handle, so a client has nothing to send and the ticket can never be
+  // minted for a channel that is not this shop's.
+  it('accepts no handle from the caller', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: mintedTicket() })
+
+    const withHandle = { handle: 'otra.cuenta' } as unknown as Record<string, never>
+    await expect(t.withIdentity(first).action(mintTicket, withHandle)).rejects.toThrow()
+    expect(calls).toHaveLength(0)
+  })
+
+  // Two shops mint two tickets for their own channels: the handle is never shared between them.
+  it('mints each shop’s ticket for its own channel', async () => {
+    const t: Test = convexTest(schema, modules)
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(second.tokenIdentifier, 'otra.cuenta')))
+    const bodies: unknown[] = []
+    vi.stubGlobal('fetch', async (_url: string, init?: { body?: string }) => {
+      bodies.push(JSON.parse(init?.body ?? '{}'))
+      return { ok: true, status: 200, json: async () => mintedTicket() }
+    })
+
+    expect((await t.withIdentity(first).action(mintTicket, {})).uniqueId).toBe('balespi.import1')
+    expect((await t.withIdentity(second).action(mintTicket, {})).uniqueId).toBe('otra.cuenta')
+
+    expect((bodies[0] as { allowed_creators: string[] }).allowed_creators).toEqual(['balespi.import1'])
+    expect((bodies[1] as { allowed_creators: string[] }).allowed_creators).toEqual(['otra.cuenta'])
+  })
+})
+
+// A refusal from the vendor is a closed code and nothing else: half a ticket — a token without a
+// lifetime, or a lifetime without a token — would be a socket the main process cannot trust.
+describe('lives.mintTicket — a ticket the vendor would not mint', () => {
+  it('answers ticket-unavailable for every refusal, and never half a ticket', async () => {
+    const replies: Reply[] = [
+      { body: { status_code: -1, error: 'Invalid API key' } },
+      { status: 401, body: { message: 'no' } },
+      { status: 500, body: { error: 'server_error' } },
+      { body: { status_code: 0, data: {} } },
+      { down: true },
+    ]
+    for (const reply of replies) {
+      const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+      serve(reply)
+
+      expect(await rejection(() => t.withIdentity(first).action(mintTicket, {}))).toEqual({ code: 'ticket-unavailable' })
+    }
+  })
+
+  it('answers ticket-unavailable for a deployment with no key, without asking', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    delete process.env.TIKTOOLS_API_KEY
+    const calls = serve({ body: mintedTicket() })
+
+    expect(await rejection(() => t.withIdentity(first).action(mintTicket, {}))).toEqual({ code: 'ticket-unavailable' })
+    expect(calls).toHaveLength(0)
+  })
+})

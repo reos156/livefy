@@ -1,0 +1,337 @@
+// @vitest-environment node
+/// <reference types="vite/client" />
+import { describe, expect, it } from 'vitest'
+import { convexTest } from 'convex-test'
+import { makeFunctionReference } from 'convex/server'
+import schema from './schema'
+import type { Id } from './_generated/dataModel'
+
+const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
+
+// T3 (issue #60): with the socket in Electron's main process, the renderer is what writes. The
+// public half of that write is this module, and its whole contract is that the shop comes from the
+// identity and never from the client: a batch is filed under the caller's shop or it is refused.
+//
+// The references are declared here because `_generated/api.d.ts` only gains `liveIngest` on a
+// codegen/deploy run, and this change must not deploy.
+
+type UserArg = {
+  userId: string
+  handle: string
+  nickname: string
+  avatarUrl?: string
+  secUid?: string
+  isAnonymous: boolean
+  level?: number
+}
+
+type CommentArg = {
+  messageUuid: string
+  tiktokMsgId?: string
+  user: UserArg
+  text: string
+  language?: string
+  sentAt: number
+  receivedAt: number
+}
+
+type EventArg = {
+  type: string
+  tiktokMsgId?: string
+  user?: UserArg
+  eventAt: number
+  receivedAt: number
+  payload: unknown
+}
+
+type AppendArgs = {
+  liveId: Id<'lives'>
+  // The outbox numbers a live's batches 1, 2, 3…; it is the only order the client can state.
+  n: number
+  comments: CommentArg[]
+  events: EventArg[]
+}
+
+type AppendResult = {
+  insertedComments: number
+  duplicateComments: number
+  insertedEvents: number
+  nextSequence: number
+}
+
+const open = makeFunctionReference<'mutation', { roomId: string }, Id<'lives'>>('liveIngest:open')
+const append = makeFunctionReference<'mutation', AppendArgs, AppendResult>('liveIngest:append')
+
+const ISSUER = 'https://fixture.clerk.accounts.dev'
+const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
+const first = operator('user_first')
+const second = operator('user_second')
+
+const ROOM = '7665123456789012345'
+
+const shopRow = (ownerId: string, handle?: string) => ({
+  ownerId,
+  name: 'Tienda Uno',
+  description: 'Ropa urbana',
+  categorySlugs: ['ropa-y-accesorios'],
+  paymentMethodSlugs: ['nequi'],
+  paymentData: [{ slug: 'nequi', value: '3001234567' }],
+  whatsapp: { dialCode: '+57', number: '3001234567' },
+  ...(handle === undefined ? {} : { tiktokBotHandle: handle }),
+  wizardCompletedAt: 1,
+  updatedAt: 1,
+})
+
+const user: UserArg = { userId: '100000000001', handle: 'synthetic_user_2', nickname: 'Synthetic User 2', isAnonymous: false }
+
+const commentOf = (messageUuid: string, text: string, sentAt = 1_796_000_000_000): CommentArg => ({
+  messageUuid,
+  tiktokMsgId: `77${messageUuid.slice(0, 6)}`,
+  user,
+  text,
+  language: 'un',
+  sentAt,
+  receivedAt: sentAt + 40,
+})
+
+const eventOf = (type: string, eventAt = 1_796_000_000_000): EventArg => ({
+  type,
+  eventAt,
+  receivedAt: eventAt + 40,
+  payload: { event: type, data: { type, action: type === 'social' ? 'share' : undefined } },
+})
+
+// A `roomUserSeq` frame as the vendor sends it: the audience count lives in `payload.data`, and it
+// is the only place a transmission's `viewers` may come from (T4c). Asserting it here proves the
+// public path derives the audience exactly as the internal writer does.
+const roomUserSeqOf = (viewerCount: number, totalViewers?: number, eventAt = 1_796_000_000_000): EventArg => ({
+  type: 'roomUserSeq',
+  eventAt,
+  receivedAt: eventAt + 40,
+  payload: {
+    event: 'roomUserSeq',
+    data: { type: 'roomUserSeq', viewerCount, ...(totalViewers === undefined ? {} : { totalViewers }) },
+  },
+})
+
+type Test = ReturnType<typeof convexTest>
+
+// Two shops with a channel each, and one transmission on the first shop's channel: everything an
+// isolation case needs to try to reach the other shop's rows.
+async function seeded() {
+  const t = convexTest(schema, modules)
+  const firstShop = await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+  const secondShop = await t.run(async ctx => ctx.db.insert('shops', shopRow(second.tokenIdentifier, 'otra.cuenta')))
+  const liveId = await t.run(async ctx =>
+    ctx.db.insert('lives', {
+      shopId: firstShop,
+      roomId: ROOM,
+      channelHandle: 'balespi.import1',
+      // A reading being attempted, which is what `open` produces before any frame arrives.
+      status: 'reconnecting' as const,
+      startedAt: 1_796_000_000_000,
+    }),
+  )
+  return { t, firstShop, secondShop, liveId }
+}
+
+const livesOf = (t: Test) => t.run(async ctx => ctx.db.query('lives').collect())
+
+const commentsOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx =>
+    (await ctx.db.query('liveComments').collect())
+      .filter(row => row.liveId === liveId)
+      .sort((left, right) => left.sentAt - right.sentAt),
+  )
+
+const eventsOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx =>
+    (await ctx.db.query('liveEvents').collect())
+      .filter(row => row.liveId === liveId)
+      .sort((left, right) => left.sequence - right.sequence),
+  )
+
+const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
+
+// The code the screen paints: a refusal is a rejection with a payload, never a silent answer.
+async function rejection(run: () => Promise<unknown>) {
+  try {
+    await run()
+  } catch (error) {
+    return (error as { data?: unknown }).data
+  }
+  throw new Error('the backend accepted a call it had to refuse')
+}
+
+describe('liveIngest.open — the transmission belongs to the caller', () => {
+  it('refuses an anonymous caller and opens nothing', async () => {
+    const t = convexTest(schema, modules)
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+
+    await expect(t.mutation(open, { roomId: ROOM })).rejects.toThrow(/Unauthorized|not authenticated/i)
+    expect(await livesOf(t)).toHaveLength(0)
+  })
+
+  it('answers shop-not-found for a caller whose own shop does not exist', async () => {
+    const t = convexTest(schema, modules)
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(second.tokenIdentifier, 'otra.cuenta')))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(open, { roomId: ROOM }))).toEqual({
+      code: 'shop-not-found',
+    })
+    expect(await livesOf(t)).toHaveLength(0)
+  })
+
+  it('answers shop-channel-missing for a shop that declares no channel', async () => {
+    const t = convexTest(schema, modules)
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier)))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(open, { roomId: ROOM }))).toEqual({
+      code: 'shop-channel-missing',
+    })
+    expect(await livesOf(t)).toHaveLength(0)
+  })
+
+  it('opens the transmission of the caller’s shop and its stored channel', async () => {
+    const { t, firstShop } = await seeded()
+
+    const liveId = await t.withIdentity(first).mutation(open, { roomId: ROOM })
+
+    const live = await liveOf(t, liveId)
+    expect(live).toMatchObject({
+      shopId: firstShop,
+      roomId: ROOM,
+      // The channel is the shop's own, never one the caller sent.
+      channelHandle: 'balespi.import1',
+      // A reading being attempted: the first batch is what will say it is connected.
+      status: 'reconnecting',
+    })
+    expect(typeof live?.startedAt).toBe('number')
+  })
+
+  // S1/S7: the channel is read from the shop row, so there is no argument a client could use to
+  // open a transmission on somebody else's live.
+  it('accepts no channel from the caller', async () => {
+    const { t } = await seeded()
+
+    const withChannel = { roomId: ROOM, channelHandle: 'otra.cuenta' }
+    await expect(t.withIdentity(first).mutation(open, withChannel)).rejects.toThrow()
+    // The seeded transmission is the only one: the refused call opened nothing.
+    expect(await livesOf(t)).toHaveLength(1)
+  })
+
+  // Two shops can watch the same room — it is the vendor's id, not ours — and each keeps its own
+  // transmission with its own channel, because `openTransmission` filters by shop.
+  it('gives two shops watching the same room two transmissions', async () => {
+    const { t, firstShop, secondShop, liveId } = await seeded()
+
+    const firstLive = await t.withIdentity(first).mutation(open, { roomId: ROOM })
+    const secondLive = await t.withIdentity(second).mutation(open, { roomId: ROOM })
+
+    // The first shop reopens the transmission it already had for that room — one live, one row —
+    // and the second gets its own, because the room id is the vendor's and not the identity.
+    expect(firstLive).toBe(liveId)
+    expect(secondLive).not.toBe(firstLive)
+    expect(await livesOf(t)).toHaveLength(2)
+    expect((await liveOf(t, firstLive))?.shopId).toBe(firstShop)
+    expect((await liveOf(t, firstLive))?.channelHandle).toBe('balespi.import1')
+    expect((await liveOf(t, secondLive))?.shopId).toBe(secondShop)
+    expect((await liveOf(t, secondLive))?.channelHandle).toBe('otra.cuenta')
+    // Both are the same room, and that is not what tells them apart (S3).
+    expect((await liveOf(t, secondLive))?.roomId).toBe(ROOM)
+  })
+})
+
+describe('liveIngest.append — the batch is written under the caller’s shop', () => {
+  it('writes the comments and the events, and moves the transmission to connected', async () => {
+    const { t, liveId } = await seeded()
+
+    const result = await t.withIdentity(first).mutation(append, {
+      liveId,
+      n: 1,
+      comments: [commentOf('uuid-1', 'hola'), commentOf('uuid-2', '💗')],
+      events: [eventOf('like'), eventOf('gift'), roomUserSeqOf(5_222, 11_600_446)],
+    })
+
+    expect(result).toEqual({ insertedComments: 2, duplicateComments: 0, insertedEvents: 3, nextSequence: 4 })
+
+    const stored = await commentsOf(t, liveId)
+    expect(stored.map(row => row.comment)).toEqual(['hola', '💗'])
+    expect(stored.map(row => row.messageUuid)).toEqual(['uuid-1', 'uuid-2'])
+    expect(stored.map(row => row.direction)).toEqual(['in', 'in'])
+
+    expect((await eventsOf(t, liveId)).map(row => row.type)).toEqual(['like', 'gift', 'roomUserSeq'])
+
+    // The same write as the internal batch: the counters by type, the audience from the frame the
+    // wire sent, and the status a delivering socket reports.
+    const live = await liveOf(t, liveId)
+    expect(live).toMatchObject({
+      status: 'connected',
+      stats: { comments: 2, gifts: 1, likes: 1, members: 0, shares: 0 },
+      viewers: { viewerCount: 5_222, totalViewers: 11_600_446 },
+    })
+  })
+
+  it('refuses another shop’s transmission with live-not-found and writes nothing', async () => {
+    const { t, liveId } = await seeded()
+
+    expect(
+      await rejection(() =>
+        t.withIdentity(second).mutation(append, {
+          liveId,
+          n: 1,
+          comments: [commentOf('uuid-1', 'no es mía')],
+          events: [eventOf('like')],
+        }),
+      ),
+    ).toEqual({ code: 'live-not-found' })
+
+    expect(await commentsOf(t, liveId)).toHaveLength(0)
+    expect(await eventsOf(t, liveId)).toHaveLength(0)
+    // The transmission it tried to write to is untouched: no counters, no status.
+    expect(await liveOf(t, liveId)).toMatchObject({ status: 'reconnecting' })
+  })
+
+  it('refuses a transmission that does not exist', async () => {
+    const { t, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.delete(liveId))
+
+    expect(
+      await rejection(() => t.withIdentity(first).mutation(append, { liveId, n: 1, comments: [], events: [] })),
+    ).toEqual({ code: 'live-not-found' })
+  })
+
+  // The replay the outbox makes possible: the same batch sent twice inserts nothing twice, because
+  // it is the internal writer's de-duplication and not a second version of it.
+  it('inserts nothing twice when the same batch is replayed', async () => {
+    const { t, liveId } = await seeded()
+    const batch = { liveId, n: 1, comments: [commentOf('uuid-1', 'hola'), commentOf('uuid-2', '💗')], events: [] }
+
+    const written = await t.withIdentity(first).mutation(append, batch)
+    const replay = await t.withIdentity(first).mutation(append, batch)
+
+    expect(written).toEqual({ insertedComments: 2, duplicateComments: 0, insertedEvents: 0, nextSequence: 1 })
+    expect(replay).toEqual({ insertedComments: 0, duplicateComments: 2, insertedEvents: 0, nextSequence: 1 })
+    expect(await commentsOf(t, liveId)).toHaveLength(2)
+    // A duplicate is not a comment that was said twice, so it does not move the counter (S5).
+    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 2 })
+  })
+
+  // Nothing but the transmission and its own data crosses from the client: the shop is the
+  // identity's and the channel is the shop's.
+  it('accepts no shop, owner or channel from the client', async () => {
+    const { t, firstShop, secondShop, liveId } = await seeded()
+
+    for (const extra of [
+      { shopId: secondShop },
+      { channelHandle: 'otra.cuenta' },
+      { ownerId: second.tokenIdentifier },
+    ]) {
+      await expect(
+        t.withIdentity(first).mutation(append, { liveId, n: 1, comments: [], events: [], ...extra }),
+      ).rejects.toThrow()
+    }
+    expect(await commentsOf(t, liveId)).toHaveLength(0)
+    expect(firstShop).not.toBe(secondShop)
+  })
+})

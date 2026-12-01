@@ -4,7 +4,7 @@ import { action, internalQuery, mutation } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import { requireUser } from './lib/requireUser'
 import { liveConnection, type LiveConnectionState } from './lib/liveConnection'
-import { checkLive, resolveLiveRoom } from './lib/tiktools'
+import { checkLive, mintSocketTicket, resolveLiveRoom, username } from './lib/tiktools'
 import type { TikToolsTransport } from './lib/tiktools'
 
 // T9 (issue #49): before the panel mounts TikTok's page it asks whether the shop's account is
@@ -103,6 +103,59 @@ export const checkStatus = action({
       handle: shop.handle,
       fetchImpl: liveTransport,
     })
+  },
+})
+
+/**
+ * How long the ticket the main process holds is good for (T1, issue #60). It is the vendor's own
+ * default, and the main process is expected to reconnect with a fresh one before it expires: the
+ * socket has no way to renew itself, so the lifetime is the reconnect interval.
+ */
+export const TICKET_SECONDS = 3600
+
+// The ticket the socket needs, as the main process receives it: the channel the token is scoped to,
+// the token itself, and when the deployment expects it to be useless.
+const ticketView = v.object({ uniqueId: v.string(), token: v.string(), expiresAt: v.number() })
+
+/**
+ * Mints the ticket Electron's main process opens the socket with (T1, issue #60). The socket moved
+ * there to spend one vendor connection per live instead of sixty, and the reason the ticket exists
+ * is that the alternative — handing the renderer the master key — is not one: the key stays in the
+ * deployment.
+ *
+ * Takes no arguments, like every other public function here: the shop and the channel come from the
+ * authenticated identity and the stored row, so no client can mint a ticket for somebody else's
+ * channel. The token is returned to this caller and reached from nowhere else: it is never logged,
+ * never stored, never scheduled and never carried by an error.
+ */
+export const mintTicket = action({
+  args: {},
+  returns: ticketView,
+  handler: async ctx => {
+    const ownerId = await requireUser(ctx)
+
+    // The same lookup and the same refusals `checkStatus` makes: there is no shop to read, or no
+    // channel to read it with.
+    const shop = await ctx.runQuery(shopForOwnerRef, { ownerId })
+    if (shop === null) throw new ConvexError({ code: 'shop-not-found' })
+    if (shop.handle === null) throw new ConvexError({ code: 'shop-channel-missing' })
+
+    // The key is read here and only here. Everything the vendor answers travels back as the scoped
+    // token or as one closed code.
+    const ticket = await mintSocketTicket({
+      key: process.env.TIKTOOLS_API_KEY,
+      handle: shop.handle,
+      expireAfter: TICKET_SECONDS,
+      fetchImpl: liveTransport,
+    })
+
+    // A refusal is a closed code and nothing else (S5): an answer with a token but no lifetime, or
+    // a lifetime but no token, would be a socket the main process cannot reconnect against.
+    if (ticket.state !== 'minted') throw new ConvexError({ code: 'ticket-unavailable' })
+
+    // The bare username is the one the ticket was minted for, so the socket URL and the token's
+    // `allowed_creators` cannot disagree.
+    return { uniqueId: username(shop.handle), token: ticket.token, expiresAt: ticket.expiresAt }
   },
 })
 

@@ -45,7 +45,11 @@ function configured(value: string | undefined): value is string {
 // The vendor takes usernames without the arroba, and a stored handle may keep one. The request
 // carries the stored casing; only the comparison below ignores it, because TikTok's casing is
 // not guaranteed and the handle is recorded exactly as TikTok reported it.
-function username(handle: string): string {
+//
+// Exported because the ticket action answers the same bare username the ticket was minted for: the
+// socket URL and the `allowed_creators` claim cannot be allowed to disagree, so both come from one
+// definition.
+export function username(handle: string): string {
   return handle.trim().replace(/^@/, '')
 }
 
@@ -221,4 +225,100 @@ export async function resolveLiveRoom(args: {
   const roomId = roomOf(row.room_id)
   if (roomId === null) return cannotRead('failed')
   return { state: 'live', roomId }
+}
+
+/**
+ * The third thing this deployment asks the vendor for (T1, issue #60): a ticket the main process
+ * can hold a socket with, so the master key never leaves the deployment. The contract, read at
+ * https://tik.tools/docs on 2026-12-01:
+ *
+ *   POST https://api.tik.tools/authentication/jwt
+ *   x-api-key: <key>, Content-Type: application/json
+ *   { uniqueId, allowed_creators: [handle], max_websockets: 1, expire_after: <seconds> }
+ *     -> { "status_code": 0, "data": { "token": "eyJ..." } }
+ *
+ * `allowed_creators` and `max_websockets` are not options here. A JWT without `allowed_creators` is
+ * account-wide — every channel of the account readable with one token — and the plan's socket quota
+ * is shared by every client, so a ticket that is not scoped to this channel and this one socket is
+ * exactly the thing this function exists to prevent.
+ */
+export const TIKTOOLS_JWT_API = 'https://api.tik.tools/authentication/jwt'
+
+/**
+ * What the ticket request answered. `minted` is the token and the expiry this deployment computed;
+ * `unknown` names why there is no ticket and carries no half of one, because a token without a
+ * lifetime is a socket the main process cannot schedule a reconnect for.
+ */
+export type SocketTicket =
+  | { state: 'minted'; token: string; expiresAt: number }
+  | { state: 'unknown'; reason: 'not-configured' | 'unauthorized' | 'failed' }
+
+function unminted(reason: 'not-configured' | 'unauthorized' | 'failed'): SocketTicket {
+  return { state: 'unknown', reason }
+}
+
+/**
+ * Asks the vendor for a ticket scoped to `handle`, one socket and `expireAfter` seconds. It never
+ * throws: the action turns any refusal into one closed code, so an outage is a live that cannot be
+ * read and not a failed request.
+ */
+export async function mintSocketTicket(args: {
+  key: string | undefined
+  handle: string
+  expireAfter: number
+  fetchImpl: TikToolsTransport
+}): Promise<SocketTicket> {
+  const { key, handle, expireAfter, fetchImpl } = args
+  // No key means no ticket worth asking for: the deployment is missing a secret, not the account.
+  if (!configured(key)) return unminted('not-configured')
+
+  const uniqueId = username(handle)
+  // An empty handle names nobody, and a ticket minted for nobody would be a socket to nowhere.
+  if (uniqueId === '') return unminted('failed')
+
+  let response: { ok: boolean; status: number; json: () => Promise<unknown> }
+  try {
+    response = await fetchImpl(TIKTOOLS_JWT_API, {
+      method: 'POST',
+      headers: { 'x-api-key': key.trim(), 'Content-Type': 'application/json' },
+      // One channel and one socket, always. There is no path through this function that mints an
+      // account-wide ticket: `allowed_creators` carries this handle and nothing else.
+      body: JSON.stringify({
+        uniqueId,
+        allowed_creators: [uniqueId],
+        max_websockets: 1,
+        expire_after: expireAfter,
+      }),
+    })
+  } catch {
+    // A rejected transport is an outage of ours or of theirs, never a statement about the channel.
+    return unminted('failed')
+  }
+
+  // An invalid or an expired key is the refusal named apart from the rest: it is a deployment
+  // problem the operator can report, and it answers `status_code: -1` in the body too.
+  if (response.status === 401 || response.status === 403) return unminted('unauthorized')
+  if (!response.ok) return unminted('failed')
+
+  let payload: Json
+  try {
+    payload = objectOf(await response.json())
+  } catch {
+    return unminted('failed')
+  }
+
+  if (payload.status_code === -1) return unminted('unauthorized')
+  // The documented success code is 0. Any other number is a refusal, and a body without one is read
+  // through the token it carries.
+  if (typeof payload.status_code === 'number' && payload.status_code !== 0) return unminted('failed')
+
+  const data = objectOf(payload.data)
+  const token = typeof data.token === 'string' ? data.token.trim() : ''
+  // No token is no ticket. Sending half of one to the main process would open a socket the vendor
+  // refuses, which looks like a broken live instead of a missing ticket.
+  if (token === '') return unminted('failed')
+
+  // The token's own `exp` is inside the opaque JWT and this module does not decode it: the lifetime
+  // the deployment requested is the one it can schedule a reconnect against.
+  return { state: 'minted', token, expiresAt: Date.now() + expireAfter * 1000 }
 }
