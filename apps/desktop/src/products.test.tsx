@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatPrice,
+  priceText,
   formatQuantity,
   pesosText,
   priceMinorFromPesos,
@@ -28,6 +29,14 @@ describe('products — the price the operator reads', () => {
   // A price with cents is not rounded away: the operator reads what is stored.
   it('keeps the cents when the amount has them', () => {
     expect(plain(formatPrice(8_990_050, 'COP'))).toBe('$ 89.900,50')
+  })
+
+  // The symbol alone is not the money: `$` is COP, MXN and USD at once, so every price the screens
+  // show carries its code at the end (S11).
+  it('ends the price with the currency code', () => {
+    expect(plain(priceText(2_500_000, 'COP'))).toBe('$ 25.000 COP')
+    expect(plain(priceText(2_500_000, 'MXN'))).not.toBe(plain(priceText(2_500_000, 'COP')))
+    expect(plain(priceText(2_500_000, 'COP'))).toMatch(/ COP$/)
   })
 
   // S7: the form states pesos and the wire carries integers in minor units.

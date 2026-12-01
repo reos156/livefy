@@ -90,6 +90,16 @@ export function formatPrice(priceMinor: number, currency: string): string {
   }).format(priceMinor / 100)
 }
 
+/**
+ * A price as the screens show it: the formatted amount plus the currency code at the end. The symbol
+ * alone is not the amount — `$` is COP, MXN and USD at once — and a price whose money cannot be read
+ * from it is a number pretending to be money. The code travels with the product, never with the shop,
+ * because a product keeps the currency it was created in.
+ */
+export function priceText(priceMinor: number, currency: string): string {
+  return `${formatPrice(priceMinor, currency)} ${currency}`
+}
+
 // Pesos as the operator types them in Colombian notation: `.` groups thousands and `,` separates
 // cents. Both are strict on purpose — a misread price is worse than a refusal, so `8990.50` (a dot
 // doing a comma's job) is refused instead of being taken as a different amount.

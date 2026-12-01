@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Column } from './column'
 import {
-  formatPrice,
+  priceText,
   formatQuantity,
   pesosText,
   priceMinorFromPesos,
@@ -251,7 +251,7 @@ function ActiveProduct({ product, busy, onChoose, onStop, onEdit }: {
       </label>
     </div>
     <h3 className="text-base leading-snug font-medium break-words">{product.name}</h3>
-    <p className="text-xl font-medium tabular-nums">{formatPrice(product.priceMinor, product.currency)}</p>
+    <p className="text-xl font-medium tabular-nums">{priceText(product.priceMinor, product.currency)}</p>
     {/* S12: the ficha says how many units are on hand, beside the price it is worth. */}
     <p className="text-xs text-muted-foreground tabular-nums">En stock: {formatQuantity(product.quantity)}</p>
     {/* The detail is optional in the catalogue, so an empty one is not a line with nothing in it. */}
@@ -278,7 +278,7 @@ function ProductRow({ product, onChoose }: { product: ProductView; onChoose: (pr
         className="size-3.5 shrink-0 accent-foreground"
       />
       <span className="min-w-0 flex-1 truncate text-[0.8125rem]">{product.name}</span>
-      <span className="shrink-0 text-[0.8125rem] tabular-nums">{formatPrice(product.priceMinor, product.currency)}</span>
+      <span className="shrink-0 text-[0.8125rem] tabular-nums">{priceText(product.priceMinor, product.currency)}</span>
     </label>
   </li>
 }
