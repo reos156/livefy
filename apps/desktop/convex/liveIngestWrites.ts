@@ -199,12 +199,20 @@ export const ingestBatch = internalMutation({
     // is kept — `batch.viewers` only fills in when no frame spoke, which is the compatibility path
     // the argument is kept for.
     const viewers = viewersFrom(batch.events) ?? batch.viewers
-    // A reading the operator stopped stays stopped. A window that was already scheduled can still
-    // arrive with frames and would otherwise patch `connected` over a deliberate `disconnected`,
-    // which made `stopReading` a decoration: the chain of windows revived itself within one window
-    // and no one could end a reading. The stop wins until `openTransmission` reopens the
-    // transmission on purpose, because a person's decision outranks a frame that arrived late.
-    const nextStatus: LiveConnectionState = live.status === 'disconnected' ? 'disconnected' : batch.status
+    // A transmission that has ended stays ended. A window that was already scheduled can still
+    // arrive with frames and would otherwise patch `connected` over a `disconnected` the operator
+    // chose, an `ended` a finished stream wrote, or an `offline` a room that is gone produced — and
+    // reviving the row also revived its window chain, because `isReading` answered yes again. This
+    // is how a reading outlived its live and how a superseded channel came back.
+    //
+    // Only a terminal ending wins over a running status. The reverse is allowed: a batch carrying a
+    // terminal status is how a live ends in the first place. `openTransmission` reopens a row with a
+    // direct patch, so a deliberate reopen is never blocked by this.
+    const TERMINAL_STATUSES: LiveConnectionState[] = ['offline', 'ended', 'disconnected']
+    const nextStatus: LiveConnectionState =
+      TERMINAL_STATUSES.includes(live.status) && !TERMINAL_STATUSES.includes(batch.status)
+        ? live.status
+        : batch.status
 
     await ctx.db.patch(batch.liveId, {
       status: nextStatus,
@@ -232,6 +240,28 @@ export const isReading = internalQuery({
     const live = await ctx.db.get(asked.liveId)
     // A transmission that no longer exists has nothing left to read.
     return live !== null && live.status !== 'disconnected'
+  },
+})
+
+/**
+ * Closes a transmission that belongs to a live nobody is watching any more — the shop changed
+ * channel, or the same channel started a new live. It is neither a failure nor a stop, so it writes
+ * its own reason: `SUPERSEDED`. Closing it is what stops its window chain, because `isReading`
+ * answers no from then on.
+ */
+export const supersedeReading = internalMutation({
+  args: { liveId: v.id('lives'), at: v.number() },
+  returns: v.null(),
+  handler: async (ctx, superseded) => {
+    const live = await ctx.db.get(superseded.liveId)
+    if (live === null) return null
+
+    await ctx.db.patch(superseded.liveId, {
+      status: 'ended',
+      endedAt: superseded.at,
+      endReason: 'SUPERSEDED',
+    })
+    return null
   },
 })
 

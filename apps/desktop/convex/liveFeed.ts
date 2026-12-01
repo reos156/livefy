@@ -1,6 +1,8 @@
 import { ConvexError, v } from 'convex/values'
 import { query } from './_generated/server'
 import { liveConnection } from './lib/liveConnection'
+import { liveUser } from './lib/liveUser'
+import { projectEvent, type TimelineItem } from './lib/liveTimeline'
 import { requireUser } from './lib/requireUser'
 
 // T1 (issue #58, R3.3): one answer for the comments rail. It takes no arguments at all, which is
@@ -15,6 +17,10 @@ import { requireUser } from './lib/requireUser'
 // The rail's page. It is the newest page, not the first: the operator asked about the live that is
 // happening now, and the oldest comments of a long live are the ones nobody scrolls back to.
 const LIMIT = 40
+
+// T3 (issue #59, R3.4): the interaction types the timeline draws. Everything else the vendor sends
+// is stored raw and skipped — that list is open-ended, this one is not.
+const INTERACTION_TYPES = ['gift', 'member', 'like'] as const
 
 const failure = v.object({ code: v.string(), meaning: v.string(), at: v.number() })
 
@@ -46,16 +52,51 @@ const commentView = v.object({
   language: v.optional(v.string()),
 })
 
+// The timeline's four shapes, one per kind `lib/liveTimeline` projects. `user` is nullable because a
+// frame can name nobody, and a gift, a join or a like still happened.
+const timelineUser = v.union(v.null(), liveUser)
+
+const timelineItem = v.union(
+  v.object({
+    kind: v.literal('comment'),
+    id: v.string(),
+    at: v.number(),
+    user: timelineUser,
+    text: v.string(),
+    language: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal('gift'),
+    id: v.string(),
+    at: v.number(),
+    user: timelineUser,
+    giftName: v.string(),
+    diamondCount: v.optional(v.number()),
+    repeatCount: v.number(),
+  }),
+  v.object({ kind: v.literal('member'), id: v.string(), at: v.number(), user: timelineUser }),
+  v.object({
+    kind: v.literal('like'),
+    id: v.string(),
+    at: v.number(),
+    user: timelineUser,
+    likeCount: v.optional(v.number()),
+    totalLikes: v.optional(v.number()),
+  }),
+)
+
 /**
  * The newest transmission of the calling shop, with its most recent inbound comments in the order
  * the rail renders and scrolls them — ascending by `sentAt`, so appending a new one is appending at
- * the end.
+ * the end — and one `timeline` that mixes those comments with the gifts, joins and likes of the
+ * same transmission, also ascending by time (S1).
  */
 export const feed = query({
   args: {},
   returns: v.object({
     live: v.union(v.null(), liveView),
     comments: v.array(commentView),
+    timeline: v.array(timelineItem),
     hasMore: v.boolean(),
   }),
   handler: async ctx => {
@@ -76,7 +117,7 @@ export const feed = query({
 
     // A shop that never had a transmission has no comments to show either, and no page to continue:
     // the rail says there is no live and stops there.
-    if (live === null) return { live: null, comments: [], hasMore: false }
+    if (live === null) return { live: null, comments: [], timeline: [], hasMore: false }
 
     // One row beyond the page is what answers `hasMore` without a count of the whole table.
     const rows = await ctx.db
@@ -90,6 +131,41 @@ export const feed = query({
     // reply feature adds rows without this query starting to render them.
     const inbound = rows.filter(row => row.direction === 'in')
     const page = inbound.slice(0, LIMIT).reverse()
+
+    // The same page of every interaction type, read through the index that narrows to one type of
+    // one transmission. One row beyond the page per source, so truncation is observable without a
+    // count of the table — and the extra row is not drawn.
+    const perType = await Promise.all(
+      INTERACTION_TYPES.map(type =>
+        ctx.db
+          .query('liveEvents')
+          .withIndex('by_live_type', q => q.eq('liveId', live._id).eq('type', type))
+          .order('desc')
+          .take(LIMIT + 1),
+      ),
+    )
+    const eventsTruncated = perType.some(source => source.length > LIMIT)
+
+    // A frame whose kind has no fact the rail can draw projects to `null` and is dropped here, which
+    // is where S5 is enforced: an unmodelled type can neither crash the query nor reach the rail.
+    const eventItems = perType
+      .flatMap(source => source.slice(0, LIMIT))
+      .map(event => projectEvent({ id: event._id, type: event.type, payload: event.payload, eventAt: event.eventAt }))
+      .filter((item): item is TimelineItem => item !== null)
+
+    const commentItems: TimelineItem[] = page.map(row => ({
+      kind: 'comment',
+      id: row._id,
+      at: row.sentAt,
+      user: row.user,
+      text: row.comment,
+      ...(row.language === undefined ? {} : { language: row.language }),
+    }))
+
+    // Ascending, then the newest `LIMIT` of the merged window: the rail renders the end of the
+    // thread, so the row it holds is the last one and appending a new one is still appending.
+    const timeline = [...commentItems, ...eventItems].sort((a, b) => a.at - b.at).slice(-LIMIT)
+
     return {
       live: {
         liveId: live.roomId,
@@ -110,9 +186,12 @@ export const feed = query({
         sentAt: row.sentAt,
         ...(row.language === undefined ? {} : { language: row.language }),
       })),
+      timeline,
       // Counted after the filter: a page can hold fewer inbound rows than were fetched, and
-      // `hasMore` has to describe what the rail will actually show.
-      hasMore: inbound.length > LIMIT,
+      // `hasMore` has to describe what the rail will actually show. A source cut at the page — the
+      // comments or any interaction type — is what makes it true; the merge itself dropping older
+      // rows of a full window is not a truncation of anything we read.
+      hasMore: inbound.length > LIMIT || eventsTruncated,
     }
   },
 })

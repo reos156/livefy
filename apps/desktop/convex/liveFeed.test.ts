@@ -35,7 +35,17 @@ type FeedLive = {
   comments: number
 }
 
-type Feed = { live: FeedLive | null; comments: FeedComment[]; hasMore: boolean }
+type Feed = { live: FeedLive | null; comments: FeedComment[]; timeline: FeedRow[]; hasMore: boolean }
+
+// The timeline row, as the query returns it: the four shapes of `lib/liveTimeline`'s union, with the
+// person flattened to what the rail draws.
+type FeedUser = { userId: string; handle: string; nickname: string; avatarUrl?: string; secUid?: string; isAnonymous: boolean; level?: number }
+
+type FeedRow =
+  | { kind: 'comment'; id: string; at: number; user: FeedUser | null; text: string; language?: string }
+  | { kind: 'gift'; id: string; at: number; user: FeedUser | null; giftName: string; diamondCount?: number; repeatCount: number }
+  | { kind: 'member'; id: string; at: number; user: FeedUser | null }
+  | { kind: 'like'; id: string; at: number; user: FeedUser | null; likeCount?: number; totalLikes?: number }
 
 const feed = makeFunctionReference<'query', Record<string, never>, Feed>('liveFeed:feed')
 
@@ -104,6 +114,10 @@ const user = (handle: string) => ({
   isAnonymous: false,
 })
 
+// The person inside an interaction frame, in the vendor's own field names: `payload.data.user` is the
+// raw object, and the projection reads it through the same `normalizeUser` a comment goes through.
+const giftUser = { id: 'uid-gifter', uniqueId: 'gifter', nickname: 'Gifter', isAnonymous: false }
+
 const commentRow = (
   shopId: Id<'shops'>,
   liveId: Id<'lives'>,
@@ -123,6 +137,28 @@ const commentRow = (
 
 async function said(t: Test, row: ReturnType<typeof commentRow>) {
   await t.run(async ctx => ctx.db.insert('liveComments', row))
+}
+
+// One stored non-comment frame, as the reading leaves it: the payload is the vendor envelope itself
+// (`{ event, data }`), unmodelled on purpose, which is what the projection reads.
+const eventRow = (
+  shopId: Id<'shops'>,
+  liveId: Id<'lives'>,
+  type: string,
+  eventAt: number,
+  data: Record<string, unknown> = {},
+) => ({
+  shopId,
+  liveId,
+  type,
+  sequence: eventAt,
+  eventAt,
+  receivedAt: eventAt + 5,
+  payload: { event: type, data },
+})
+
+async function happened(t: Test, row: ReturnType<typeof eventRow>) {
+  await t.run(async ctx => ctx.db.insert('liveEvents', row))
 }
 
 // The code the screen paints: a refusal is a rejection with a payload, never a silent answer.
@@ -151,7 +187,7 @@ describe('liveFeed.feed — a shop that never had a transmission', () => {
   it('answers no live, no comments and no more, without inventing a transmission', async () => {
     const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
 
-    expect(await t.withIdentity(first).query(feed, {})).toEqual({ live: null, comments: [], hasMore: false })
+    expect(await t.withIdentity(first).query(feed, {})).toEqual({ live: null, comments: [], timeline: [], hasMore: false })
   })
 })
 
@@ -270,6 +306,111 @@ describe('liveFeed.feed — two shops, two readings', () => {
     expect(theirs.comments.map(comment => comment.text)).toEqual(['suyo'])
   })
 })
+describe('feed — the timeline, one thread ordered by time (S1)', () => {
+  it('interleaves a gift and the comments around it by their own times', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await said(t, commentRow(shopId, liveId, 100, { text: 'primero' }))
+    await happened(t, eventRow(shopId, liveId, 'gift', 200, { giftName: 'Rosa', diamondCount: 1, repeatCount: 3, user: giftUser }))
+    await said(t, commentRow(shopId, liveId, 300, { text: 'tercero' }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline.map(row => row.kind)).toEqual(['comment', 'gift', 'comment'])
+    expect(answer.timeline.map(row => row.at)).toEqual([100, 200, 300])
+    expect(answer.timeline[1]).toMatchObject({ kind: 'gift', giftName: 'Rosa', diamondCount: 1, repeatCount: 3 })
+    // The comment half of the timeline is the same comment the rail already draws.
+    expect(answer.timeline[0]).toMatchObject({ kind: 'comment', text: 'primero', at: 100 })
+  })
+
+  it('carries a member, a like and an unmodelled type out of the same transmission', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await happened(t, eventRow(shopId, liveId, 'member', 100, { action: 'join', user: giftUser }))
+    await happened(t, eventRow(shopId, liveId, 'like', 200, { likeCount: 4, totalLikes: 90, user: giftUser }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline).toMatchObject([
+      { kind: 'member', at: 100, user: { handle: 'gifter' } },
+      { kind: 'like', at: 200, likeCount: 4, totalLikes: 90 },
+    ])
+    // A frame that names nobody is still a row: the person is null, not a row that lies about who.
+    const personless = await (async () => {
+      await happened(t, eventRow(shopId, liveId, 'like', 300, { likeCount: 1 }))
+      return await t.withIdentity(first).query(feed, {})
+    })()
+    expect(personless.timeline[2]).toEqual({ kind: 'like', id: expect.any(String), at: 300, user: null, likeCount: 1 })
+  })
+})
+
+describe('feed — the timeline skips what it cannot draw (S5)', () => {
+  it('never shows an unmodelled type, however many arrived', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await happened(t, eventRow(shopId, liveId, 'privilegeAdvance', 100, { action: 3 }))
+    await happened(t, eventRow(shopId, liveId, 'gift', 200, { giftName: 'Rosa', repeatCount: 1, user: giftUser }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline).toHaveLength(1)
+    expect(answer.timeline[0].kind).toBe('gift')
+  })
+
+  it('drops a gift without a name and keeps the ones that have it', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await happened(t, eventRow(shopId, liveId, 'gift', 100, { diamondCount: 5, repeatCount: 1, user: giftUser }))
+    await happened(t, eventRow(shopId, liveId, 'gift', 200, { giftName: 'Rosa', repeatCount: 1, user: giftUser }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline.map(row => row.kind)).toEqual(['gift'])
+    expect(answer.timeline[0].at).toBe(200)
+  })
+
+  it('says there is more when any source was cut at the page, and not before', async () => {
+    const withEvents = async (total: number) => {
+      const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+      const liveId = await transmission(t, liveRow(shopId, 1_000))
+      for (let index = 1; index <= total; index += 1) {
+        await happened(t, eventRow(shopId, liveId, 'like', index, { likeCount: 1, user: giftUser }))
+      }
+      return await t.withIdentity(first).query(feed, {})
+    }
+
+    const fortyOne = await withEvents(41)
+
+    expect(fortyOne.timeline).toHaveLength(40)
+    expect(fortyOne.timeline[0].at).toBe(2)
+    expect(fortyOne.timeline[39].at).toBe(41)
+    expect(fortyOne.hasMore).toBe(true)
+
+    const forty = await withEvents(40)
+
+    expect(forty.timeline).toHaveLength(40)
+    expect(forty.hasMore).toBe(false)
+  })
+})
+
+describe('feed — two shops stay isolated for the timeline as well (S6)', () => {
+  it('answers each shop only its own transmission’s rows', async () => {
+    const t: Test = convexTest(schema, modules)
+    const mineId = await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+    const theirsId = await t.run(async ctx => ctx.db.insert('shops', shopRow(second.tokenIdentifier, 'otra.cuenta')))
+    const myLiveId = await transmission(t, liveRow(mineId, 1_000, { roomId: 'room-mine' }))
+    const theirLiveId = await transmission(t, liveRow(theirsId, 1_000, { roomId: 'room-theirs' }))
+    await happened(t, eventRow(mineId, myLiveId, 'gift', 100, { giftName: 'Mío', repeatCount: 1, user: giftUser }))
+    await happened(t, eventRow(theirsId, theirLiveId, 'gift', 200, { giftName: 'Suyo', repeatCount: 1, user: giftUser }))
+
+    const mine = await t.withIdentity(first).query(feed, {})
+    const theirs = await t.withIdentity(second).query(feed, {})
+
+    expect(mine.timeline).toMatchObject([{ kind: 'gift', giftName: 'Mío', at: 100 }])
+    expect(theirs.timeline).toMatchObject([{ kind: 'gift', giftName: 'Suyo', at: 200 }])
+  })
+})
+
 describe('feed — the shop cannot be named by a caller (S6)', () => {
   // The query declares `args: {}`, so the shop comes from the identity and nothing else. This test
   // is what fails if someone later adds an optional id "just in case": the validator would accept

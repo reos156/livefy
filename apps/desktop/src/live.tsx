@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon, CircleCheckIcon, MessageSquareIcon, PowerIcon, RadioIcon, TriangleAlertIcon } from 'lucide-react'
-import { useMutation, useQuery } from 'convex/react'
+import { useAction, useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { clockOf, initialOf, liveFeedFunctions, railStateOf, type LiveFeedComment } from './lib/live-feed'
+import { clockOf, initialOf, liveFeedFunctions, nameOf, railStateOf, timelineRows, type RailRow, type RailUser } from './lib/live-feed'
 import { useLiveSurface } from './lib/live-surface'
 import { liveStatusMessage } from './lib/shop-api'
 import type { LiveConnection, LiveStatusView } from './lib/shop-api'
@@ -90,6 +90,11 @@ export function useLiveControl(
 ) {
   const live = useLiveSurface()
   const { status } = live
+  // The capture follows the power control: opening the live starts the reading of the shop's own
+  // channel, and closing it stops the reading. Anything else would leave the rail collecting
+  // comments for a viewer nobody has open.
+  const startReading = useAction(liveFeedFunctions.startReading)
+  const stopReading = useMutation(liveFeedFunctions.stopReading)
   // S1: the channel arrives from the shop record. There is no setter, because no path in
   // this screen may name a different live than the one the shop declares (S6: the operator's
   // own TikTok account never takes part either).
@@ -113,8 +118,8 @@ export function useLiveControl(
   // open is a channel main will accept.
   const canOpen = live.available && !problem && !status.mounted && !opening
 
-  async function open() {
-    if (!canOpen) return
+  async function open(): Promise<boolean> {
+    if (!canOpen) return false
     setOpening(true)
     try {
       const answer = await checkBroadcast()
@@ -124,9 +129,10 @@ export function useLiveControl(
       // A confident `offline` is the only answer that keeps the viewer closed. Everything else —
       // including every `unknown` reason — mounts exactly as it did before this check existed,
       // so an outage or an expired key never leaves the operator without the live.
-      if (answer.state === 'offline') return
+      if (answer.state === 'offline') return false
       await live.mount(handle)
       setRequested(handle)
+      return true
     } finally {
       setOpening(false)
     }
@@ -153,9 +159,15 @@ export function useLiveControl(
   async function toggle() {
     if (status.mounted) {
       await live.unmount()
+      // Behind the closed surface, like every other maintenance call on this screen: the power
+      // control answers at once and the reading stops in the background.
+      void stopReading({}).catch(() => undefined)
       return
     }
-    await open()
+    const opened = await open()
+    // Only a viewer that actually mounted starts a reading: a check that kept the surface closed
+    // leaves nothing to read.
+    if (opened) void startReading({}).catch(() => undefined)
   }
 
   return { ...live, handle, requested, opening, problem, notice, canOpen, open, toggle, verified, named, testMode: allowUnverified && !verified }
@@ -348,25 +360,110 @@ function RailNote({ icon, title, children }: { icon: ReactNode; title: string; c
   )
 }
 
-/** One comment: who said it, when, and what, in the order it is scanned. */
-function CommentRow({ comment }: { comment: LiveFeedComment }) {
+/** The avatar slot every row shares: a letter today, the TikTok picture when the CSP allows it. */
+function RailAvatar({ user }: { user: RailUser | null }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="grid size-6 place-items-center rounded-full border border-border bg-muted text-[0.625rem] font-bold text-muted-foreground uppercase"
+    >
+      {user === null ? '?' : initialOf(user)}
+    </span>
+  )
+}
+
+/** Who said it and when, the line every row starts with. */
+function RailWho({ user, at }: { user: RailUser | null; at: number }) {
+  return (
+    <p className="flex items-baseline gap-1.5">
+      <b className="truncate text-[0.72rem] font-semibold">{nameOf(user)}</b>
+      <time dateTime={new Date(at).toISOString()} className="text-[0.625rem] text-muted-foreground tabular-nums">
+        {clockOf(at)}
+      </time>
+    </p>
+  )
+}
+
+/**
+ * One row of the thread, drawn by its kind. A gift says what was sent and how many, a join says the
+ * person joined and stays quiet, and a run of likes is one row rather than forty.
+ */
+function RailRowView({ row }: { row: RailRow }) {
+  if (row.kind === 'comment') {
+    return (
+      <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-2">
+        <RailAvatar user={row.user} />
+        <div className="min-w-0">
+          <RailWho user={row.user} at={row.at} />
+          <p className="mt-px text-xs break-words">{row.text}</p>
+        </div>
+      </li>
+    )
+  }
+
+  if (row.kind === 'gift') {
+    return (
+      <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-2">
+        <RailAvatar user={row.user} />
+        <div className="min-w-0">
+          <RailWho user={row.user} at={row.at} />
+          <p className="mt-px flex flex-wrap items-baseline gap-1 text-xs break-words">
+            <span className="text-muted-foreground">envió</span>
+            <b className="font-semibold">{row.giftName}</b>
+            <span className="text-muted-foreground tabular-nums">×{row.repeatCount}</span>
+            {row.diamondCount === undefined ? null : (
+              <span className="text-[0.625rem] text-muted-foreground tabular-nums">· {row.diamondCount} 💎</span>
+            )}
+          </p>
+        </div>
+      </li>
+    )
+  }
+
+  if (row.kind === 'member') {
+    // Quieter than a comment on purpose: a join is news about the room, not something someone said.
+    return (
+      <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-2">
+        <span
+          aria-hidden="true"
+          className="grid size-6 place-items-center rounded-full border border-dashed border-border text-[0.6rem] text-muted-foreground"
+        >
+          ⟶
+        </span>
+        <div className="min-w-0">
+          <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground">
+            <b className="truncate font-medium text-foreground">{nameOf(row.user)}</b>
+            <span>se unió</span>
+            <time dateTime={new Date(row.at).toISOString()} className="text-[0.625rem] tabular-nums">
+              {clockOf(row.at)}
+            </time>
+          </p>
+        </div>
+      </li>
+    )
+  }
+
+  const names = row.users.slice(0, 2).map(nameOf)
+  const label =
+    row.count === 1 && names.length === 1
+      ? `${names[0]} dio me gusta`
+      : names.length === 0
+        ? `${row.count} me gusta`
+        : `${names.join(' y ')}${row.count > names.length ? ` y ${row.count - names.length} más` : ''} dieron me gusta`
   return (
     <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-2">
       <span
         aria-hidden="true"
-        className="grid size-6 place-items-center rounded-full border border-border bg-muted text-[0.625rem] font-bold text-muted-foreground uppercase"
+        className="grid size-6 place-items-center rounded-full border border-border text-[0.6rem] text-muted-foreground"
       >
-        {initialOf(comment)}
+        ♥
       </span>
-      <div className="min-w-0">
-        <p className="flex items-baseline gap-1.5">
-          <b className="truncate text-[0.72rem] font-semibold">{comment.nickname.trim() || comment.handle}</b>
-          <time dateTime={new Date(comment.sentAt).toISOString()} className="text-[0.625rem] text-muted-foreground tabular-nums">
-            {clockOf(comment.sentAt)}
-          </time>
-        </p>
-        <p className="mt-px text-xs break-words">{comment.text}</p>
-      </div>
+      <p className="text-xs text-muted-foreground">
+        {label}
+        <time dateTime={new Date(row.at).toISOString()} className="ml-1.5 text-[0.625rem] tabular-nums">
+          {clockOf(row.at)}
+        </time>
+      </p>
     </li>
   )
 }
@@ -393,6 +490,8 @@ function LiveComments() {
   const state = railStateOf(feed)
   const live = feed?.live ?? null
   const comments = feed?.comments ?? []
+  // One thread: comments, gifts, joins and runs of likes in the order things happened.
+  const rows = timelineRows(feed?.timeline ?? [])
   const total = live?.comments ?? 0
 
   useEffect(() => {
@@ -442,7 +541,7 @@ function LiveComments() {
           Buscando la lectura…
         </div>
       ) : state === 'reading' ? (
-        comments.length === 0 ? (
+        rows.length === 0 ? (
           <RailNote icon={<MessageSquareIcon className="size-4" />} title="Todavía no hay comentarios">
             {live === null ? 'Los que lleguen aparecen acá.' : `Estamos leyendo desde las ${clockOf(live.startedAt)}. Los que lleguen aparecen acá.`}
           </RailNote>
@@ -455,13 +554,13 @@ function LiveComments() {
               aria-label="Comentarios del live"
               className="mt-2.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
             >
-              {comments.map(comment => (
-                <CommentRow key={comment.id} comment={comment} />
+              {rows.map(row => (
+                <RailRowView key={row.id} row={row} />
               ))}
             </ul>
             {feed?.hasMore ? (
               <p className="mt-1 text-[0.65rem] text-muted-foreground">
-                Se muestran los últimos {comments.length} de {total}.
+                Se muestran los últimos {rows.length} de {total}.
               </p>
             ) : null}
           </>

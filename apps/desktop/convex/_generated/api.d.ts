@@ -15,6 +15,7 @@ import type * as dashboard from "../dashboard.js";
 import type * as http from "../http.js";
 import type * as lib_liveConnection from "../lib/liveConnection.js";
 import type * as lib_liveIngest from "../lib/liveIngest.js";
+import type * as lib_liveTimeline from "../lib/liveTimeline.js";
 import type * as lib_liveUser from "../lib/liveUser.js";
 import type * as lib_requireUser from "../lib/requireUser.js";
 import type * as lib_tiktokQr from "../lib/tiktokQr.js";
@@ -43,6 +44,7 @@ declare const fullApi: ApiFromModules<{
   http: typeof http;
   "lib/liveConnection": typeof lib_liveConnection;
   "lib/liveIngest": typeof lib_liveIngest;
+  "lib/liveTimeline": typeof lib_liveTimeline;
   "lib/liveUser": typeof lib_liveUser;
   "lib/requireUser": typeof lib_requireUser;
   "lib/tiktokQr": typeof lib_tiktokQr;

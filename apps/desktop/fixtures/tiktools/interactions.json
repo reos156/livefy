@@ -1,0 +1,656 @@
+{
+  "source": {
+    "platform": "tiktools",
+    "transport": "websocket",
+    "endpoint": "wss://api.tik.tools",
+    "capturedAt": 1796023656761,
+    "capturedWith": "convex run --inline-query over the stored liveEvents of the development deployment",
+    "sanitizedWith": "scripts/tiktools-fixtures.mjs",
+    "channel": "synthetic (real handle replaced)",
+    "note": "Real gift, member and like frames, read back from the transmission stored for the operator’s own channel in the development deployment. Every identity value, CDN asset URL and at-sign mention was replaced by a stable synthetic value; gift names, counts, timestamps and payload structure are untouched. The opaque encoded blobs the vendor ships under extras/rawTag are removed: decoding them exposed CDN avatar URLs and real secUid values that no key-name rule can see."
+  },
+  "roomId": null,
+  "capturedCounts": {
+    "member": 6,
+    "like": 5,
+    "gift": 4
+  },
+  "keptCounts": {
+    "member": 6,
+    "like": 5,
+    "gift": 4
+  },
+  "frames": [
+    {
+      "receivedAt": 1796023656761,
+      "event": "member",
+      "payload": {
+        "data": {
+          "action": "join",
+          "actionCode": 57,
+          "createTime": 1796023655671,
+          "entryAction": "click",
+          "entrySource": "follow_recommend-message",
+          "msgId": "7713862862150421269",
+          "protoVersion": 3,
+          "timestamp": 1796023656723,
+          "type": "member",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000001",
+            "nickname": "Synthetic User 1",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000001synthetic",
+            "uniqueId": "synthetic_user_1"
+          }
+        },
+        "event": "member"
+      }
+    },
+    {
+      "receivedAt": 1796023659797,
+      "event": "member",
+      "payload": {
+        "data": {
+          "action": "join",
+          "actionCode": 58,
+          "createTime": 1796023658303,
+          "entryAction": "click",
+          "entrySource": "homepage_follow-live_cover",
+          "msgId": "7713862846480141078",
+          "protoVersion": 3,
+          "timestamp": 1796023659765,
+          "type": "member",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000002",
+            "nickname": "Synthetic User 2",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000002synthetic",
+            "uniqueId": "synthetic_user_2"
+          }
+        },
+        "event": "member"
+      }
+    },
+    {
+      "receivedAt": 1796023668043,
+      "event": "member",
+      "payload": {
+        "data": {
+          "action": "join",
+          "actionCode": 58,
+          "createTime": 1796023666723,
+          "entrySource": "homepage_hot-video_head",
+          "msgId": "7713862909251635974",
+          "protoVersion": 3,
+          "timestamp": 1796023667833,
+          "type": "member",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#99789EE7"
+                },
+                "name": "2",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000003",
+            "level": 2,
+            "nickname": "Synthetic User 3",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000003synthetic",
+            "uniqueId": "synthetic_user_3"
+          }
+        },
+        "event": "member"
+      }
+    },
+    {
+      "receivedAt": 1796023669733,
+      "event": "member",
+      "payload": {
+        "data": {
+          "action": "join",
+          "actionCode": 58,
+          "createTime": 1796023667218,
+          "entrySource": "homepage_hot-live_cell",
+          "msgId": "7713862911650990869",
+          "protoVersion": 3,
+          "timestamp": 1796023669714,
+          "type": "member",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000004",
+            "nickname": "Synthetic User 4",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000004synthetic",
+            "uniqueId": "synthetic_user_4"
+          }
+        },
+        "event": "member"
+      }
+    },
+    {
+      "receivedAt": 1796023691747,
+      "event": "member",
+      "payload": {
+        "data": {
+          "action": "join",
+          "actionCode": 60,
+          "createTime": 1796023686519,
+          "entrySource": "homepage_hot-live_cell",
+          "msgId": "7713862994102979335",
+          "protoVersion": 3,
+          "timestamp": 1796023691719,
+          "type": "member",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000005",
+            "nickname": "Synthetic User 5",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000005synthetic",
+            "uniqueId": "synthetic_user_5"
+          }
+        },
+        "event": "member"
+      }
+    },
+    {
+      "receivedAt": 1796023705476,
+      "event": "member",
+      "payload": {
+        "data": {
+          "action": "join",
+          "actionCode": 59,
+          "createTime": 1796023701685,
+          "entrySource": "homepage_hot-live_cell",
+          "msgId": "7713863057675864838",
+          "protoVersion": 3,
+          "timestamp": 1796023705468,
+          "type": "member",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#B3477EFF"
+                },
+                "name": "19",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000006",
+            "level": 19,
+            "nickname": "Synthetic User 6",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000006synthetic",
+            "uniqueId": "synthetic_user_6"
+          }
+        },
+        "event": "member"
+      }
+    },
+    {
+      "receivedAt": 1796023785329,
+      "event": "like",
+      "payload": {
+        "data": {
+          "createTime": 1796023784296,
+          "likeCount": 1,
+          "msgId": "7713863413851505716",
+          "protoVersion": 3,
+          "timestamp": 1796023785322,
+          "totalLikes": 1217,
+          "type": "like",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 1,
+            "id": "100000000007",
+            "nickname": "Synthetic User 7",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000007synthetic",
+            "uniqueId": "synthetic_user_7"
+          }
+        },
+        "event": "like"
+      }
+    },
+    {
+      "receivedAt": 1796023786940,
+      "event": "like",
+      "payload": {
+        "data": {
+          "createTime": 1796023786075,
+          "likeCount": 1,
+          "msgId": "7713863420034138898",
+          "protoVersion": 3,
+          "timestamp": 1796023786932,
+          "totalLikes": 1218,
+          "type": "like",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#A6B8B8B8"
+                },
+                "name": "",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              },
+              {
+                "colors": {
+                  "primary": "#803F3F3F"
+                },
+                "name": "",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "fanClubLevel": 1,
+            "followStatus": 0,
+            "id": "100000000008",
+            "nickname": "Synthetic User 8",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000008synthetic",
+            "uniqueId": "synthetic_user_8"
+          }
+        },
+        "event": "like"
+      }
+    },
+    {
+      "receivedAt": 1796023889614,
+      "event": "gift",
+      "payload": {
+        "data": {
+          "anchorUserId": "100000000009",
+          "combo": false,
+          "createTime": 1796023888764,
+          "diamondCount": 1,
+          "giftId": 5827,
+          "giftName": "Ice Cream Cone",
+          "giftPictureUrl": "https://example.invalid/avatar/synthetic.png",
+          "giftType": 1,
+          "groupId": "1796023888458",
+          "isAnonymous": false,
+          "msgId": "7713863858957077268",
+          "protoVersion": 3,
+          "receiverUser": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000010",
+            "nickname": "Synthetic User 9",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000009synthetic",
+            "uniqueId": "synthetic_user_9"
+          },
+          "receiverUserId": "100000000010",
+          "repeatCount": 1,
+          "repeatEnd": false,
+          "senderUserId": "100000000011",
+          "timestamp": 1796023889607,
+          "transactionId": "20261130153128BE9D6C6CB15BA398ED14",
+          "type": "gift",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#B3477EFF"
+                },
+                "name": "15",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000011",
+            "level": 15,
+            "nickname": "Synthetic User 10",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000010synthetic",
+            "uniqueId": "synthetic_user_10"
+          }
+        },
+        "event": "gift"
+      }
+    },
+    {
+      "receivedAt": 1796023892927,
+      "event": "gift",
+      "payload": {
+        "data": {
+          "anchorUserId": "100000000009",
+          "combo": false,
+          "createTime": 1796023892069,
+          "diamondCount": 1,
+          "giftId": 5827,
+          "giftName": "Ice Cream Cone",
+          "giftPictureUrl": "https://example.invalid/avatar/synthetic.png",
+          "giftType": 1,
+          "groupId": "1796023888458",
+          "isAnonymous": false,
+          "msgId": "7713863627166616327",
+          "protoVersion": 3,
+          "receiverUser": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000010",
+            "nickname": "Synthetic User 9",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000009synthetic",
+            "uniqueId": "synthetic_user_9"
+          },
+          "receiverUserId": "100000000010",
+          "repeatCount": 1,
+          "repeatEnd": true,
+          "senderUserId": "100000000011",
+          "timestamp": 1796023892919,
+          "transactionId": "20261130153128BE9D6C6CB15BA398ED14",
+          "type": "gift",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#B3477EFF"
+                },
+                "name": "15",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000011",
+            "level": 15,
+            "nickname": "Synthetic User 10",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000010synthetic",
+            "uniqueId": "synthetic_user_10"
+          }
+        },
+        "event": "gift"
+      }
+    },
+    {
+      "receivedAt": 1796023894036,
+      "event": "gift",
+      "payload": {
+        "data": {
+          "anchorUserId": "100000000009",
+          "combo": false,
+          "createTime": 1796023888764,
+          "diamondCount": 1,
+          "giftId": 5827,
+          "giftName": "Ice Cream Cone",
+          "giftPictureUrl": "https://example.invalid/avatar/synthetic.png",
+          "giftType": 1,
+          "groupId": "1796023888458",
+          "isAnonymous": false,
+          "msgId": "7713863858957077268",
+          "protoVersion": 3,
+          "receiverUser": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000010",
+            "nickname": "Synthetic User 9",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000009synthetic",
+            "uniqueId": "synthetic_user_9"
+          },
+          "receiverUserId": "100000000010",
+          "repeatCount": 1,
+          "repeatEnd": false,
+          "replay": true,
+          "senderUserId": "100000000011",
+          "timestamp": 1796023894027,
+          "transactionId": "20261130153128BE9D6C6CB15BA398ED14",
+          "type": "gift",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#B3477EFF"
+                },
+                "name": "15",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000011",
+            "level": 15,
+            "nickname": "Synthetic User 10",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000010synthetic",
+            "uniqueId": "synthetic_user_10"
+          }
+        },
+        "event": "gift"
+      }
+    },
+    {
+      "receivedAt": 1796023894050,
+      "event": "gift",
+      "payload": {
+        "data": {
+          "anchorUserId": "100000000009",
+          "combo": false,
+          "createTime": 1796023892069,
+          "diamondCount": 1,
+          "giftId": 5827,
+          "giftName": "Ice Cream Cone",
+          "giftPictureUrl": "https://example.invalid/avatar/synthetic.png",
+          "giftType": 1,
+          "groupId": "1796023888458",
+          "isAnonymous": false,
+          "msgId": "7713863627166616327",
+          "protoVersion": 3,
+          "receiverUser": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000010",
+            "nickname": "Synthetic User 9",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000009synthetic",
+            "uniqueId": "synthetic_user_9"
+          },
+          "receiverUserId": "100000000010",
+          "repeatCount": 1,
+          "repeatEnd": true,
+          "replay": true,
+          "senderUserId": "100000000011",
+          "timestamp": 1796023894027,
+          "transactionId": "20261130153128BE9D6C6CB15BA398ED14",
+          "type": "gift",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#B3477EFF"
+                },
+                "name": "15",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "id": "100000000011",
+            "level": 15,
+            "nickname": "Synthetic User 10",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000010synthetic",
+            "uniqueId": "synthetic_user_10"
+          }
+        },
+        "event": "gift"
+      }
+    },
+    {
+      "receivedAt": 1796024170486,
+      "event": "like",
+      "payload": {
+        "data": {
+          "createTime": 1796024169071,
+          "likeCount": 1,
+          "msgId": "7713865066480206101",
+          "protoVersion": 3,
+          "timestamp": 1796024170478,
+          "totalLikes": 1219,
+          "type": "like",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "name": "",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              },
+              {
+                "colors": {
+                  "primary": "#66FE2C55"
+                },
+                "name": "",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000012",
+            "nickname": "Synthetic User 11",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000011synthetic",
+            "uniqueId": "synthetic_user_11"
+          }
+        },
+        "event": "like"
+      }
+    },
+    {
+      "receivedAt": 1796024195494,
+      "event": "like",
+      "payload": {
+        "data": {
+          "createTime": 1796024194659,
+          "likeCount": 1,
+          "msgId": "7713865175333651477",
+          "protoVersion": 3,
+          "timestamp": 1796024195486,
+          "totalLikes": 1220,
+          "type": "like",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "colors": {
+                  "primary": "#99789EE7"
+                },
+                "name": "3",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 1,
+            "id": "100000000013",
+            "level": 3,
+            "nickname": "Synthetic User 12",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000012synthetic",
+            "uniqueId": "synthetic_user_12"
+          }
+        },
+        "event": "like"
+      }
+    },
+    {
+      "receivedAt": 1796024254116,
+      "event": "like",
+      "payload": {
+        "data": {
+          "createTime": 1796024253173,
+          "likeCount": 1,
+          "msgId": "7713865425871864628",
+          "protoVersion": 3,
+          "timestamp": 1796024254108,
+          "totalLikes": 1221,
+          "type": "like",
+          "user": {
+            "avatarUrl": "https://example.invalid/avatar/synthetic.png",
+            "badges": [
+              {
+                "name": "",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              },
+              {
+                "colors": {
+                  "primary": "#66FE2C55"
+                },
+                "name": "",
+                "url": "https://example.invalid/avatar/synthetic.png"
+              }
+            ],
+            "enigmaInfo": {
+              "isEnigmaMaskOn": false
+            },
+            "followStatus": 0,
+            "id": "100000000012",
+            "nickname": "Synthetic User 11",
+            "profilePictureUrl": "https://example.invalid/avatar/synthetic.png",
+            "secUid": "MS4wLjABAAAA000011synthetic",
+            "uniqueId": "synthetic_user_11"
+          }
+        },
+        "event": "like"
+      }
+    }
+  ]
+}

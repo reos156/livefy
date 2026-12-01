@@ -21,6 +21,7 @@ const checkStatus = makeFunctionReference<'action', Record<string, never>, Statu
 // T2 (issue #58): the rail's failure state carries a «Reintentar» button, and this is the mutation
 // behind it. It takes no arguments either: the transmission to retry is the authenticated shop's.
 const restartReading = makeFunctionReference<'mutation', Record<string, never>, null>('lives:restartReading')
+const stopReading = makeFunctionReference<'mutation', Record<string, never>, { stopped: boolean }>('lives:stopReading')
 
 // The amendment to issue #58: the reading starts from the live the panel opens, never from a handle
 // typed outside the app. This action takes no arguments either — the shop, its channel and the room
@@ -353,6 +354,59 @@ describe('lives.startReading — the reading follows the shop’s own live', () 
     expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: true })
   })
 
+  // The bug this guard had: it compared only the status, so a transmission of a previous live that
+  // was still marked `connected` answered «already reading» for every future one. The rail then
+  // showed an old channel's comments while the viewer played another. A different room is a
+  // different live, whatever the status says.
+  it('replaces a stale transmission of another room instead of calling it already reading', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const staleId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7700000000000000000',
+        channelHandle: 'otro.canal',
+        status: 'connected' as const,
+        startedAt: 1_000,
+      }),
+    )
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: true })
+    expect(calls.length).toBeGreaterThan(0)
+
+    const lives = await t.run(async ctx => ctx.db.query('lives').collect())
+    const stale = lives.find(row => row._id === staleId)
+    // The old one is closed with its own reason: it is not a failure and not a stop.
+    expect(stale?.status).toBe('ended')
+    expect(stale?.endReason).toBe('SUPERSEDED')
+    // And the new live has its own transmission, in the room the vendor named.
+    const fresh = lives.find(row => row._id !== staleId)
+    expect(fresh?.roomId).toBe(ROOM)
+    expect(fresh?.channelHandle).toBe('balespi.import1')
+  })
+
+  it('closes a stale transmission when the channel is off the air, so the rail can say there is no live', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const staleId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7700000000000000000',
+        channelHandle: 'otro.canal',
+        status: 'reconnecting' as const,
+        startedAt: 1_000,
+      }),
+    )
+    serve({ body: answer('offline', 'balespi.import1') })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: false, reason: 'offline' })
+
+    const lives = await t.run(async ctx => ctx.db.query('lives').collect())
+    expect(lives).toHaveLength(1)
+    expect(lives[0]._id).toBe(staleId)
+    expect(lives[0].status).toBe('ended')
+    expect(lives[0].endReason).toBe('SUPERSEDED')
+  })
+
   // Two panel mounts would otherwise schedule two chains of windows reading the same live, which is
   // two sockets and every event stored twice.
   it('answers already-reading for a transmission still being read, and opens nothing', async () => {
@@ -373,9 +427,10 @@ describe('lives.startReading — the reading follows the shop’s own live', () 
       started: false,
       reason: 'already-reading',
     })
-    // The refusal is decided before any network call, and the transmission that exists is untouched:
-    // not reopened, not restarted, not duplicated.
-    expect(calls).toHaveLength(0)
+    // The vendor is asked once, and that is the point: whether this transmission is *this* live can
+    // only be answered by the room the vendor reports now. What the answer must not do is write:
+    // nothing is reopened, restarted or duplicated.
+    expect(calls).toHaveLength(1)
     const lives = await t.run(async ctx => ctx.db.query('lives').collect())
     expect(lives).toHaveLength(1)
     expect(lives[0]._id).toBe(liveId)
@@ -425,5 +480,43 @@ describe('lives.startReading — the reading follows the shop’s own live', () 
     expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: false, reason: 'unknown' })
     expect(calls).toHaveLength(0)
     expect(await t.run(async ctx => ctx.db.query('lives').collect())).toHaveLength(0)
+  })
+})
+
+describe('lives.stopReading — the power control closes the capture', () => {
+  it('refuses an anonymous caller', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    await expect(t.mutation(stopReading, {})).rejects.toThrow(/Unauthorized|not authenticated/i)
+  })
+
+  it('answers that there was nothing to stop for a shop that never read', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: false })
+  })
+
+  it('closes the newest transmission, which is what ends its window chain', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7665123456789012345',
+        channelHandle: 'balespi.import1',
+        status: 'connected' as const,
+        startedAt: 1_000,
+        stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
+      }),
+    )
+
+    expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: true })
+
+    const after = await t.run(async ctx => ctx.db.get(liveId))
+    expect(after?.status).toBe('disconnected')
+    expect(after?.endReason).toBe('STOPPED')
+    // A stop is not a failure: nobody failed, somebody closed the viewer.
+    expect(after).not.toHaveProperty('failure')
+    // And what was read stays read.
+    expect(after?.stats?.comments).toBe(3)
   })
 })
