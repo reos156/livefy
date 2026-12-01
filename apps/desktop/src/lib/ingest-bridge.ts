@@ -1,0 +1,502 @@
+// T6a (issue #60, S4): the renderer's half of the reading. Main owns the socket and the outbox;
+// this module turns the batches it hands over into the two arrays the public writer validates and
+// acknowledges them only once they reached the database.
+//
+// It is pure by construction: the transport, the three server calls, the clock and the status sink
+// are all injected, so every rule below — write before ack, never ack a failed write, replay the
+// outbox before new batches, attach the live before writing anything — is covered by a
+// deterministic test with no Electron, no socket and no deployment.
+//
+// The four guarantees the issue asks for live here:
+//   one ingestor per session   a reconnect keeps counting, a new session starts clean
+//   disk before notice         main writes the outbox first; the ack is what deletes, so a batch
+//                              that failed to write stays on disk and is retried
+//   nothing duplicated         a batch is written under its outbox ordinal and acknowledged
+//                              `through` that number, which is also the floor that makes a retry
+//                              of the same batch free
+//   the token never travels    it goes from `mintTicket` to `transport.start` and nowhere else:
+//                              no status, no reason, no log
+
+import {
+  createIngestor,
+  type FrameTime,
+  type Ingestor,
+  type NormalizedComment,
+  type NormalizedEvent,
+} from '../../convex/lib/liveIngest'
+
+// The IPC contract with the main process, as the bridge needs it. It is declared structurally and
+// not imported from a preload module: the renderer only ever sees `window.livefyIngest`, and a
+// browser build has none.
+export type IngestTicket = { uniqueId: string; token: string; expiresAt: number }
+
+export type IngestBatchEvent = {
+  channel: 'batch'
+  session: string
+  n: number
+  at: number
+  frames: string[]
+}
+
+export type IngestStatusEvent = {
+  channel: 'status'
+  session: string
+  state: string
+  roomId?: string
+  reason?: string
+  buffered: number
+}
+
+export type IngestTicketEvent = { channel: 'ticket-needed'; session: string }
+
+export type IngestEvent = IngestBatchEvent | IngestStatusEvent | IngestTicketEvent
+
+/** One batch as the outbox holds it: raw frames, their ordinal and when it was sealed. */
+export type PendingBatch = { n: number; at: number; frames: string[]; liveId?: string }
+
+export type IngestTransport = {
+  start(args: { uniqueId: string; token: string }): Promise<{ session: string }>
+  attach(args: { session: string; liveId: string }): Promise<void>
+  stop(args: { session: string }): Promise<void>
+  pending(args: { session: string }): Promise<PendingBatch[]>
+  ack(args: { session: string; through: number }): Promise<void>
+  sessions(): Promise<{ session: string; liveId?: string; count: number }[]>
+  onEvent(listener: (event: IngestEvent) => void): () => void
+}
+
+/**
+ * A comment on its way to the database. The pure module keeps the time it was given (a string is a
+ * time too); this boundary is where it becomes the epoch milliseconds `liveIngest:append` stores.
+ * Same shape as the producer's, because it is the same validator on the other side.
+ */
+export type IngestComment = Omit<NormalizedComment, 'sentAt' | 'receivedAt'> & { sentAt: number; receivedAt: number }
+export type IngestRecord = Omit<NormalizedEvent, 'eventAt'> & { eventAt: number; receivedAt: number }
+
+/** The arguments of one `liveIngest:append`, in the shape `convex/liveIngestWrites.ts` validates. */
+export type IngestWrite = { liveId: string; n: number; comments: IngestComment[]; events: IngestRecord[] }
+
+/**
+ * The states the panel can paint. The five in the middle are the main process's own readings; the
+ * three around them belong to this side of the bridge.
+ */
+export type IngestState =
+  | 'idle'
+  | 'connecting'
+  | 'reading'
+  | 'reconnecting'
+  | 'paused'
+  | 'failed'
+  | 'unsupported'
+
+const KNOWN_STATES: readonly string[] = ['idle', 'connecting', 'reading', 'reconnecting', 'paused', 'failed', 'unsupported']
+
+/** What the panel paints. `buffered` is how many batches are not yet acknowledged. */
+export type IngestStatus = {
+  state: IngestState
+  roomId?: string
+  reason?: string
+  buffered: number
+  sending?: boolean
+}
+
+export type IngestBridgeOptions = {
+  transport: IngestTransport
+  open: (args: { roomId: string }) => Promise<string>
+  append: (args: IngestWrite) => Promise<unknown>
+  mintTicket: () => Promise<IngestTicket>
+  onStatus?: (status: IngestStatus) => void
+  /** The clock the times of a batch are read against. Injected so a test is reproducible. */
+  now?: () => number
+}
+
+/** One reading, as this side of the bridge remembers it. */
+type Session = {
+  /** One per session: a reconnect keeps counting and a new session starts clean. */
+  ingestor: Ingestor
+  liveId: string | null
+  roomId: string | null
+  state: IngestState
+  reason: string | null
+  /** Batches received and not yet acknowledged, in outbox order. */
+  queued: IngestBatch[]
+  /** The highest ordinal already written and acknowledged (`ack` is a watermark, not a list). */
+  acked: number | null
+  /** True while the live is being opened, so it is opened once. */
+  attaching: boolean
+  /** Serialises this session's writes: attach, replay, then every batch, one at a time. */
+  chain: Promise<void>
+}
+
+type IngestBatch = { n: number; comments: IngestComment[]; events: IngestRecord[] }
+
+export type IngestBridge = {
+  start: () => Promise<void>
+  stop: () => Promise<void>
+  handle: (event: IngestEvent) => Promise<void>
+  flushPending: (session: string) => Promise<void>
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** A time the pure module reported, as the epoch milliseconds the database stores. */
+function epoch(value: FrameTime, fallback: number): number {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return fallback
+}
+
+/**
+ * What happened, in the words the panel can show. Never the arguments of the call that failed: the
+ * ticket is one of them, and it must not survive into a status, a log or an error message (S3).
+ */
+function reasonOf(error: unknown): string {
+  if (error instanceof Error && error.message.trim() !== '') return error.message
+  if (typeof error === 'string' && error.trim() !== '') return error
+  return 'unknown'
+}
+
+function stateName(value: unknown): IngestState | null {
+  return typeof value === 'string' && KNOWN_STATES.includes(value) ? (value as IngestState) : null
+}
+
+function toComment(comment: NormalizedComment, receivedAt: number): IngestComment {
+  return { ...comment, sentAt: epoch(comment.sentAt, receivedAt), receivedAt: epoch(comment.receivedAt, receivedAt) }
+}
+
+function toRecord(event: NormalizedEvent, receivedAt: number): IngestRecord {
+  return { ...event, eventAt: epoch(event.eventAt, receivedAt), receivedAt }
+}
+
+export function createIngestBridge({
+  transport,
+  open,
+  append,
+  mintTicket,
+  onStatus,
+  now = Date.now,
+}: IngestBridgeOptions): IngestBridge {
+  const sessions = new Map<string, Session>()
+  // The session `start` (or a new ticket) adopted. Everything outside it is either replaced or
+  // forgotten, and an event for a forgotten session is ignored rather than resurrecting a reading.
+  let current: string | null = null
+  // What main last reported as unacknowledged on disk.
+  let stored = 0
+  // One append is in flight at a time (the chain serialises them), so one flag is enough.
+  let sending = false
+  let status: IngestStatus = { state: 'idle', buffered: 0 }
+
+  function sessionOf(id: string): Session {
+    const existing = sessions.get(id)
+    if (existing !== undefined) return existing
+    const created: Session = {
+      ingestor: createIngestor({ now }),
+      liveId: null,
+      roomId: null,
+      state: 'connecting',
+      reason: null,
+      queued: [],
+      acked: null,
+      attaching: false,
+      chain: Promise.resolve(),
+    }
+    sessions.set(id, created)
+    return created
+  }
+
+  /**
+   * How many batches are not yet acknowledged. Main counts its own outbox; a batch this side is
+   * still holding may not be in that count yet, so the larger of the two is the honest answer and
+   * the two are never added, because the held batch is also one of the rows main already wrote.
+   */
+  function bufferedCount(): number {
+    let held = 0
+    for (const session of sessions.values()) held += session.queued.length
+    return Math.max(held, stored)
+  }
+
+  /** The whole status, recomputed from the state, and handed to the panel. */
+  function publish(override: { state?: IngestState; reason?: string } = {}): void {
+    const session = current === null ? undefined : sessions.get(current)
+    const next: IngestStatus = {
+      state: override.state ?? session?.state ?? status.state,
+      buffered: bufferedCount(),
+    }
+    if (session?.roomId != null) next.roomId = session.roomId
+    const reason = override.reason ?? session?.reason ?? null
+    if (reason !== null) next.reason = reason
+    if (sending) next.sending = true
+    status = next
+    onStatus?.({ ...next })
+  }
+
+  /**
+   * Appends one piece of work to the session's chain. A rejection never reaches the caller: every
+   * job reports its own failure through the status, and a broken job must not break the ones
+   * behind it — the outbox holds the batch until one of them succeeds.
+   */
+  function enqueue(session: Session, work: () => Promise<void>): Promise<void> {
+    const settled = session.chain.then(work, work).then(
+      () => undefined,
+      () => undefined,
+    )
+    session.chain = settled
+    return settled
+  }
+
+  /** Keeps the queue in outbox order. Equal ordinals are not a thing (`n` is a primary key). */
+  function hold(session: Session, batch: IngestBatch): void {
+    const at = session.queued.findIndex(queued => queued.n > batch.n)
+    if (at === -1) session.queued.push(batch)
+    else session.queued.splice(at, 0, batch)
+  }
+
+  /** Turns the raw frames of one batch into what `liveIngest:append` takes. */
+  function normalize(session: Session, n: number, frames: readonly string[]): IngestBatch {
+    const receivedAt = now()
+    const comments: IngestComment[] = []
+    const events: IngestRecord[] = []
+    for (const frame of frames) {
+      const value = session.ingestor.receive(frame, { receivedAt })
+      if (value === null) continue
+      if (value.kind === 'comment') comments.push(toComment(value.comment, receivedAt))
+      else if (value.kind === 'event') events.push(toRecord(value.event, receivedAt))
+    }
+    return { n, comments, events }
+  }
+
+  /**
+   * Writes one batch and acknowledges it afterwards. A failure leaves it unacknowledged on purpose:
+   * the outbox row is what makes the retry possible, and an ack there would delete the only copy of
+   * a comment nobody received.
+   */
+  async function write(id: string, session: Session, batch: IngestBatch): Promise<boolean> {
+    const liveId = session.liveId
+    if (liveId === null) return false
+    sending = true
+    publish()
+    try {
+      await append({ liveId, n: batch.n, comments: batch.comments, events: batch.events })
+    } catch (error) {
+      session.state = 'failed'
+      session.reason = reasonOf(error)
+      return false
+    } finally {
+      sending = false
+    }
+    // A written batch is a working path, so a failure recorded before it stops being the state.
+    if (session.state === 'failed') {
+      session.state = 'reading'
+      session.reason = null
+    }
+    try {
+      await transport.ack({ session: id, through: batch.n })
+      session.acked = session.acked === null ? batch.n : Math.max(session.acked, batch.n)
+    } catch (error) {
+      // The write happened; only the ack did not. The next replay writes the same batch again and
+      // the writer de-duplicates it by message id, so this is a warning and not a lost comment.
+      session.reason = reasonOf(error)
+    }
+    return true
+  }
+
+  /** Already acknowledged: `ack` is a watermark, so everything up to it is written. */
+  function written(session: Session, n: number): boolean {
+    return session.acked !== null && n <= session.acked
+  }
+
+  /** Writes what the session holds, in order, stopping at the first failure to keep the order. */
+  async function drain(id: string, session: Session): Promise<void> {
+    while (session.liveId !== null && session.queued.length > 0) {
+      const batch = session.queued[0]
+      if (written(session, batch.n)) {
+        session.queued.shift()
+        continue
+      }
+      const done = await write(id, session, batch)
+      publish()
+      if (!done) return
+      session.queued.shift()
+    }
+  }
+
+  /** Writes everything main reports as pending, in ordinal order, acknowledging each in turn. */
+  async function replay(id: string, session: Session): Promise<void> {
+    let pending: PendingBatch[]
+    try {
+      pending = await transport.pending({ session: id })
+    } catch (error) {
+      session.reason = reasonOf(error)
+      publish()
+      return
+    }
+    const ordered = pending
+      .filter(batch => typeof batch.n === 'number' && Number.isFinite(batch.n))
+      .sort((left, right) => left.n - right.n)
+    for (const batch of ordered) {
+      if (written(session, batch.n)) continue
+      const done = await write(id, session, normalize(session, batch.n, batch.frames ?? []))
+      publish()
+      if (!done) return
+    }
+  }
+
+  /**
+   * Opens the transmission the reading belongs to, attaches main to it and only then replays what
+   * the outbox holds. Every batch that arrived before this point is written afterwards, which is
+   * what keeps a comment from being appended to a live nobody named yet.
+   */
+  async function attach(id: string, session: Session): Promise<void> {
+    const roomId = session.roomId
+    if (roomId === null) return
+    try {
+      const liveId = await open({ roomId })
+      session.liveId = liveId
+      await transport.attach({ session: id, liveId })
+    } catch (error) {
+      session.state = 'failed'
+      session.reason = reasonOf(error)
+      // Opened once per room is the rule; a room that could not be opened is retried by the next
+      // status main reports, or not at all if it never becomes a live.
+      session.attaching = false
+      publish()
+      return
+    }
+    publish()
+    await replay(id, session)
+    await drain(id, session)
+    publish()
+  }
+
+  /** Mints a ticket and asks main to read with it. The token is used and forgotten here. */
+  async function begin(): Promise<string | null> {
+    try {
+      const ticket = await mintTicket()
+      const { session } = await transport.start({ uniqueId: ticket.uniqueId, token: ticket.token })
+      return session
+    } catch (error) {
+      publish({ state: 'failed', reason: reasonOf(error) })
+      return null
+    }
+  }
+
+  async function start(): Promise<void> {
+    const previous = current
+    const session = await begin()
+    if (session === null) return
+    current = session
+    // One socket per live (S1): a session this start replaces is stopped and forgotten, never left
+    // reading into the same transmission behind the new one.
+    if (previous !== null && previous !== session) await release(previous)
+    const state = sessionOf(session)
+    state.state = 'connecting'
+    state.reason = null
+    state.attaching = false
+    publish()
+  }
+
+  /** Forgets a session and asks main to cut whatever it is reading with it. */
+  async function release(id: string): Promise<void> {
+    sessions.delete(id)
+    try {
+      await transport.stop({ session: id })
+    } catch (error) {
+      publish({ state: 'failed', reason: reasonOf(error) })
+    }
+  }
+
+  /**
+   * Stops the current session and forgets it. Nothing is acknowledged: whatever main did not write
+   * stays in the outbox for the next reading, which is the whole point of the disk being first.
+   */
+  async function stop(): Promise<void> {
+    const session = current
+    current = null
+    publish({ state: 'idle' })
+    if (session === null) return
+    await release(session)
+  }
+
+  /** Main reported a state change, and possibly named the room the reading is of. */
+  function reported(event: IngestStatusEvent): Promise<void> {
+    const session = sessions.get(event.session)
+    // A session this bridge does not own is not resurrected: it belongs to a reading that was
+    // stopped, or to one another renderer asked for.
+    if (session === undefined) return Promise.resolve()
+
+    if (typeof event.buffered === 'number' && Number.isFinite(event.buffered)) stored = Math.max(0, event.buffered)
+    const state = stateName(event.state)
+    if (state !== null) session.state = state
+    if (typeof event.roomId === 'string' && event.roomId !== '') session.roomId = event.roomId
+    if (typeof event.reason === 'string' && event.reason !== '') session.reason = event.reason
+    publish()
+
+    // The live is opened once, the first time the vendor names the room.
+    if (session.roomId !== null && session.liveId === null && !session.attaching) {
+      session.attaching = true
+      return enqueue(session, async () => {
+        await attach(event.session, session)
+      })
+    }
+    return Promise.resolve()
+  }
+
+  /** One delivery of frames. Normalising happens here, when the batch arrives, not when it writes. */
+  function delivered(event: IngestBatchEvent): Promise<void> {
+    const session = sessions.get(event.session)
+    if (session === undefined) return Promise.resolve()
+    const frames = Array.isArray(event.frames) ? event.frames : []
+    hold(session, normalize(session, event.n, frames))
+    publish()
+    // Queued whether or not the live is known yet: the chain writes it after the attach and the
+    // replay, and in ordinal order, which is the order the outbox itself keeps.
+    return enqueue(session, async () => {
+      await drain(event.session, session)
+    })
+  }
+
+  /** The token expires: main asks for a fresh one and hands back the session it reads with. */
+  async function ticketed(event: IngestTicketEvent): Promise<void> {
+    const next = await begin()
+    if (next === null) return
+    if (next !== event.session) sessions.delete(event.session)
+    current = next
+    const session = sessionOf(next)
+    session.state = 'connecting'
+    session.reason = null
+    publish()
+  }
+
+  function handle(event: IngestEvent): Promise<void> {
+    if (!isObject(event)) return Promise.resolve()
+    switch (event.channel) {
+      case 'status':
+        return reported(event as IngestStatusEvent)
+      case 'batch':
+        return delivered(event as IngestBatchEvent)
+      case 'ticket-needed':
+        return ticketed(event as IngestTicketEvent)
+      default:
+        return Promise.resolve()
+    }
+  }
+
+  /** The replay a mounted panel asks for: on disk before, written and acknowledged now. */
+  async function flushPending(id: string): Promise<void> {
+    const session = sessions.get(id)
+    if (session === undefined) return
+    // Without a live there is nothing to write into; the attach that names it replays on its own.
+    if (session.liveId === null) return
+    return enqueue(session, async () => {
+      await replay(id, session)
+      await drain(id, session)
+      publish()
+    })
+  }
+
+  return { start, stop, handle, flushPending }
+}

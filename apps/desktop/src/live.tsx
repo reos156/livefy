@@ -5,6 +5,7 @@ import { useAction, useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { useLiveIngest } from './lib/ingest-client'
 import { clockOf, initialOf, liveFeedFunctions, nameOf, railStateOf, timelineRows, type RailRow, type RailUser } from './lib/live-feed'
 import { useLiveSurface } from './lib/live-surface'
 import { liveStatusMessage } from './lib/shop-api'
@@ -89,11 +90,13 @@ export function useLiveControl(
   checkStatus: (args: Record<string, never>) => Promise<LiveStatusView>,
 ) {
   const live = useLiveSurface()
+  // T7 (issue #60): the reading itself. The socket lives in the main process and its batches are
+  // written from here, so the power control is what starts and stops it.
+  const ingest = useLiveIngest()
   const { status } = live
-  // The capture follows the power control: opening the live starts the reading of the shop's own
-  // channel, and closing it stops the reading. Anything else would leave the rail collecting
-  // comments for a viewer nobody has open.
-  const startReading = useAction(liveFeedFunctions.startReading)
+  // The capture follows the power control: opening the live starts the socket in the main process
+  // and closing it stops it. The transmission is still marked through Convex, because the rail's
+  // «La lectura está detenida» reads it from there.
   const stopReading = useMutation(liveFeedFunctions.stopReading)
   // S1: the channel arrives from the shop record. There is no setter, because no path in
   // this screen may name a different live than the one the shop declares (S6: the operator's
@@ -160,17 +163,20 @@ export function useLiveControl(
     if (status.mounted) {
       await live.unmount()
       // Behind the closed surface, like every other maintenance call on this screen: the power
-      // control answers at once and the reading stops in the background.
+      // control answers at once and the reading stops in the background. The socket is cut first —
+      // nothing else arrives — and the transmission is marked stopped so the rail can say so.
+      void ingest.stop()
       void stopReading({}).catch(() => undefined)
       return
     }
     const opened = await open()
     // Only a viewer that actually mounted starts a reading: a check that kept the surface closed
-    // leaves nothing to read.
-    if (opened) void startReading({}).catch(() => undefined)
+    // leaves nothing to read. The socket reads the same live the surface shows, and the server is
+    // told the transmission is running.
+    if (opened) void ingest.start()
   }
 
-  return { ...live, handle, requested, opening, problem, notice, canOpen, open, toggle, verified, named, testMode: allowUnverified && !verified }
+  return { ...live, handle, requested, opening, problem, notice, canOpen, open, toggle, verified, named, ingest, testMode: allowUnverified && !verified }
 }
 
 export type LiveControl = ReturnType<typeof useLiveControl>
@@ -344,7 +350,7 @@ export function LiveColumn({ live, liveConnection }: {
         aria-labelledby={LIVE_COMMENTS_ID}
         className="flex min-h-0 basis-0 grow-[30] flex-col pt-3"
       >
-        <LiveComments />
+        <LiveComments onRetry={() => live.ingest.start()} />
       </div>
     </div>
   </section>
@@ -477,9 +483,8 @@ function RailRowView({ row }: { row: RailRow }) {
  * already read — because the opposite mistake, reading old comments as if they were arriving, is
  * the one that costs the operator a customer.
  */
-function LiveComments() {
+function LiveComments({ onRetry }: { onRetry: () => Promise<unknown> }) {
   const feed = useQuery(liveFeedFunctions.feed)
-  const restartReading = useMutation(liveFeedFunctions.restartReading)
   // Following is the default: the operator wants the newest message, not the oldest. The chip turns
   // it off so someone reading back is not dragged to the bottom on every arrival.
   const [follow, setFollow] = useState(true)
@@ -504,7 +509,9 @@ function LiveComments() {
     setRetrying(true)
     setRetryFailed(false)
     try {
-      await restartReading({})
+      // The reading lives in the main process now, so a retry is a new socket, not a Convex
+      // action: the Convex producer is no longer the thing that reads.
+      await onRetry()
     } catch {
       setRetryFailed(true)
     } finally {
