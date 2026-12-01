@@ -28,12 +28,19 @@ type Product = {
 type ProductInput = { name: string; description: string; priceMinor: number; quantity: number }
 type ClientProductInput = ProductInput & { currency?: string }
 
+// P2 (issue #75): the row the master-detail screen reads. It is the same shape the column reads
+// plus the archive mark, which is what lets the screen tell «Ofreciéndose», «En catálogo» and
+// «Archivado» apart (S3): `null` is a current product, a number is when it was archived.
+type CatalogueProduct = Product & { archivedAt: number | null }
+
 const list = makeFunctionReference<'query', Record<string, never>, Product[]>('products:list')
+const catalogue = makeFunctionReference<'query', Record<string, never>, CatalogueProduct[]>('products:catalogue')
 const create = makeFunctionReference<'mutation', ClientProductInput, Product>('products:create')
 const update = makeFunctionReference<'mutation', ClientProductInput & { productId: Id<'products'> }, Product>('products:update')
 const activate = makeFunctionReference<'mutation', { productId: Id<'products'> }, Product>('products:activate')
 const deactivate = makeFunctionReference<'mutation', { productId: Id<'products'> }, Product>('products:deactivate')
 const archive = makeFunctionReference<'mutation', { productId: Id<'products'> }, Product>('products:archive')
+const restore = makeFunctionReference<'mutation', { productId: Id<'products'> }, CatalogueProduct>('products:restore')
 
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
@@ -123,11 +130,13 @@ describe('products — identity and ownership (S8)', () => {
     )
 
     await expect(t.query(list, {})).rejects.toThrow('Unauthorized')
+    await expect(t.query(catalogue, {})).rejects.toThrow('Unauthorized')
     await expect(t.mutation(create, camisa)).rejects.toThrow('Unauthorized')
     await expect(t.mutation(update, { ...camisa, productId })).rejects.toThrow('Unauthorized')
     await expect(t.mutation(activate, { productId })).rejects.toThrow('Unauthorized')
     await expect(t.mutation(deactivate, { productId })).rejects.toThrow('Unauthorized')
     await expect(t.mutation(archive, { productId })).rejects.toThrow('Unauthorized')
+    await expect(t.mutation(restore, { productId })).rejects.toThrow('Unauthorized')
   })
 
   it('lists only the calling shop\'s catalogue', async () => {
@@ -137,6 +146,18 @@ describe('products — identity and ownership (S8)', () => {
 
     expect((await t.withIdentity(first).query(list, {})).map(row => row.name)).toEqual(['Camisa de lino'])
     expect((await t.withIdentity(second).query(list, {})).map(row => row.name)).toEqual(['Pantalón sastre'])
+  })
+
+  it('reads only the calling shop\'s catalogue, archived rows included', async () => {
+    const { t } = await twoShops()
+    const retired = await t.withIdentity(first).mutation(create, camisa)
+    await t.withIdentity(first).mutation(archive, { productId: retired.productId })
+    await t.withIdentity(second).mutation(create, pantalon)
+
+    // S7: the archived row of a shop belongs to that shop and to no one else; the screen's view of
+    // the catalogue cannot become a way of reading another shop's history.
+    expect((await t.withIdentity(first).query(catalogue, {})).map(row => row.name)).toEqual(['Camisa de lino'])
+    expect((await t.withIdentity(second).query(catalogue, {})).map(row => row.name)).toEqual(['Pantalón sastre'])
   })
 
   it('refuses another shop\'s product on every mutation and leaves the row untouched', async () => {
@@ -552,6 +573,140 @@ describe('archiving keeps the row (S9)', () => {
       .toEqual({ code: 'product-archived', field: 'productId' })
     expect(await rejection(() => caller.mutation(archive, { productId: created.productId })))
       .toEqual({ code: 'product-archived', field: 'productId' })
+    expect(await rows(t)).toEqual(before)
+  })
+})
+
+describe('the catalogue the screen reads, archived rows included (S3)', () => {
+  it('includes an archived product with its mark while the column still excludes it', async () => {
+    const { t } = await seeded()
+    const caller = t.withIdentity(first)
+    const current = await caller.mutation(create, camisa)
+    const retired = await caller.mutation(create, pantalon)
+    const archived = await caller.mutation(archive, { productId: retired.productId })
+    const stored = await rows(t)
+    const mark = stored.find(row => row.name === 'Pantalón sastre')?.archivedAt
+
+    const reading = await caller.query(catalogue, {})
+
+    // S3: the catalogue reads both, in presentation order, and the mark is what tells the archived
+    // one from the one that is merely in the catalogue without being offered.
+    expect(reading.map(row => row.name)).toEqual(['Camisa de lino', 'Pantalón sastre'])
+    expect(reading[0]).toEqual({ ...current, archivedAt: null })
+    expect(typeof mark).toBe('number')
+    expect(reading[1]).toEqual({ ...archived, archivedAt: mark })
+    // The column's own query keeps answering the unarchived catalogue: widening it would have
+    // painted a retired product in the panel as if it were for sale.
+    expect(await caller.query(list, {})).toEqual([current])
+  })
+
+  it('reads an archived product created before the mark as archived, without rewriting the row', async () => {
+    const { t, shopId } = await seeded()
+    // A row written before S12 has no quantity and one archived before any read carries both
+    // absences; reading the catalogue must not invent a write on either of them.
+    const productId = await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId,
+        name: 'Camisa de lino',
+        description: 'Talla M',
+        priceMinor: 8_990_000,
+        currency: 'COP',
+        active: false,
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+        archivedAt: 7,
+      }),
+    )
+
+    const reading = await t.withIdentity(first).query(catalogue, {})
+
+    expect(reading).toEqual([
+      {
+        productId,
+        name: 'Camisa de lino',
+        description: 'Talla M',
+        priceMinor: 8_990_000,
+        currency: 'COP',
+        quantity: 0,
+        active: false,
+        archivedAt: 7,
+      },
+    ])
+    expect((await rows(t))[0].quantity).toBeUndefined()
+  })
+})
+
+describe('restoring a product to the catalogue (S3, S4, S7)', () => {
+  it('clears the mark and puts it back without offering it', async () => {
+    const { t, shopId } = await seeded()
+    const caller = t.withIdentity(first)
+    const created = await caller.mutation(create, camisa)
+    await caller.mutation(create, pantalon)
+    await caller.mutation(activate, { productId: created.productId })
+    await caller.mutation(archive, { productId: created.productId })
+    // Archiving the offered product leaves the shop offering nothing, which is the state the
+    // restore starts from.
+    expect((await rows(t)).filter(row => row.active)).toEqual([])
+
+    const restored = await caller.mutation(restore, { productId: created.productId })
+
+    expect(restored).toEqual({ ...created, archivedAt: null })
+    const stored = await rows(t)
+    expect(stored).toHaveLength(2)
+    const back = stored.find(row => row._id === created.productId)
+    expect(back).toMatchObject({ shopId, name: 'Camisa de lino', active: false })
+    expect(back?.archivedAt).toBeUndefined()
+    // S6/S3: restoring is not activating. The one-active rule is untouched, so the shop ends the
+    // transition offering exactly zero products and nothing was stepped up behind the operator.
+    expect(stored.filter(row => row.active)).toEqual([])
+    expect((await caller.query(catalogue, {})).map(row => [row.name, row.active, row.archivedAt])).toEqual([
+      ['Camisa de lino', false, null],
+      ['Pantalón sastre', false, null],
+    ])
+    expect((await caller.query(list, {})).map(row => row.name)).toEqual(['Camisa de lino', 'Pantalón sastre'])
+  })
+
+  it('succeeds without a write on a product that was never archived, leaving the offer where it is', async () => {
+    const { t } = await seeded()
+    const caller = t.withIdentity(first)
+    const created = await caller.mutation(create, camisa)
+    await caller.mutation(activate, { productId: created.productId })
+    const before = await rows(t)
+
+    const again = await caller.mutation(restore, { productId: created.productId })
+
+    expect(again).toEqual({ ...created, active: true, archivedAt: null })
+    // Not one field moved, `updatedAt` included, and the product is still the offer: a restore of
+    // something that is not archived is a request the screen may repeat, never a transition.
+    expect(await rows(t)).toEqual(before)
+    expect((await rows(t)).filter(row => row.active)).toHaveLength(1)
+  })
+
+  it('refuses another shop\'s product and leaves the row untouched', async () => {
+    const { t } = await twoShops()
+    const mine = await t.withIdentity(first).mutation(create, camisa)
+    await t.withIdentity(first).mutation(archive, { productId: mine.productId })
+    const before = await rows(t)
+
+    expect(await rejection(() => t.withIdentity(second).mutation(restore, { productId: mine.productId })))
+      .toEqual({ code: 'product-not-found', field: 'productId' })
+    // S7: refused means nothing changed, so the row keeps its mark and the other shop's catalogue
+    // did not gain a product.
+    expect(await rows(t)).toEqual(before)
+    expect(typeof (await t.withIdentity(first).query(catalogue, {}))[0].archivedAt).toBe('number')
+    expect(await t.withIdentity(second).query(catalogue, {})).toEqual([])
+  })
+
+  it('refuses a product that does not exist and writes nothing', async () => {
+    const { t } = await seeded()
+    const created = await t.withIdentity(first).mutation(create, camisa)
+    // A row that is gone: the screen may restore a product another session already removed.
+    await t.run(async ctx => ctx.db.delete(created.productId))
+    const before = await rows(t)
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restore, { productId: created.productId })))
+      .toEqual({ code: 'product-not-found', field: 'productId' })
     expect(await rows(t)).toEqual(before)
   })
 })

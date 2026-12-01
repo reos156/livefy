@@ -153,7 +153,8 @@ export function currentProduct(product: Doc<'products'>) {
 
 // The public shape carries only what the column renders. `order` stays inside: the list is already
 // in presentation order because the index applies it, and `archivedAt` stays inside because an
-// archived row never reaches the screen — the panel reads the catalogue, which is the unarchived one.
+// archived row never reaches the screen — the panel reads the catalogue, which is the unarchived
+// one. The catalogue screen reads the wider `catalogueView` below, which publishes the mark.
 // `currency` is published because the screen formats the price with it (S11) and `quantity` because
 // the ficha says how many units are left (S12).
 export const productView = v.object({
@@ -178,4 +179,25 @@ export function toView(product: Doc<'products'>) {
     quantity: product.quantity ?? 0,
     active: product.active,
   }
+}
+
+// P2 (issue #75), S3: the catalogue screen lists the archived products too, so its rows have to say
+// which state each one is in. It is the same shape the column reads plus the archive mark, published
+// as a timestamp or `null` — an explicit "not archived" instead of an absent field, because the
+// screen paints three states from it. `toView` and `list` stay as they are: the panel paints the
+// living catalogue, and widening it would show a retired product as if it were for sale.
+export const catalogueView = v.object({
+  productId: v.id('products'),
+  name: v.string(),
+  description: v.string(),
+  priceMinor: v.number(),
+  currency: v.string(),
+  quantity: v.number(),
+  active: v.boolean(),
+  archivedAt: v.union(v.number(), v.null()),
+})
+
+/** The stored row in the catalogue shape: every field of the view plus when it was archived. */
+export function toCatalogueView(product: Doc<'products'>) {
+  return { ...toView(product), archivedAt: product.archivedAt ?? null }
 }
