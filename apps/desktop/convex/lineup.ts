@@ -4,6 +4,8 @@ import {
   appendToLineup,
   currentLive,
   lineupViewOf,
+  moveInLineup,
+  notInLineup,
   ownedProduct,
   productView,
   removeFromLineup,
@@ -15,15 +17,18 @@ import {
 // sits are the helpers of `lib/products.ts`, so the ordering rule is stated once and the five writes
 // that end a live empty the list through the same function.
 //
-// Four functions:
+// Five functions:
 //   `current`  reads the list: the live's while one is being read, the shop's prepared one otherwise
 //              (S2, S8).
 //   `add`      appends one catalogue product to that list, last.
 //   `addAll`   appends the whole living catalogue to it, in presentation order.
 //   `remove`   takes one product out — and stops offering it, because what is not in the list cannot
 //              be offered (S4).
+//   `reorder`  moves one listed product a single place, exchanging it with its neighbour (L19): the
+//              rail's ↑/↓, which need a write because an order that only lives on screen is not an
+//              order.
 //
-// S8 (L12) is what these four now answer together: assembling the list is preparation, not
+// S8 (L12) is what these five now answer together: assembling the list is preparation, not
 // transmission, so none of them requires a live. The state the rows go into is decided here from the
 // shop alone — the live's list while the shop is reading, the prepared one otherwise — and that is
 // also why none of them takes a shop, an owner or a live: the shop is the authenticated identity's
@@ -152,6 +157,40 @@ export const remove = mutation({
     if (entry !== null && product.active) {
       await ctx.db.patch(product._id, { active: false, updatedAt: Date.now() })
     }
+
+    return await lineupViewOf(ctx, shop._id)
+  },
+})
+
+/**
+ * Moves one product of the caller's list a single place in the direction given (L19): the rail's
+ * ↑/↓. Which list it moves is not the caller's to say — it is the live's while one is being read and
+ * the shop's prepared one otherwise (S8), resolved here exactly like `add` and `remove`.
+ *
+ * It names the product and a direction, never a position: with a concurrent add a position computed
+ * by the client has already moved, and «one place up from where it is» cannot be stale. Only the two
+ * rows that trade places are written, and only their `order`: the entry is not removed and re-added,
+ * so the product keeps its row and the offer it may be making.
+ *
+ * Two cases are not moves and are not refusals either. A product that is not in that list is refused
+ * with `product-not-in-lineup` — the list is the thing that was wrong, not the product — and a
+ * product already at the edge (first going up, last going down) is a success that writes nothing: the
+ * screen disables that arrow, and a click that arrives anyway leaves the stored rows identical.
+ */
+export const reorder = mutation({
+  args: {
+    productId: v.id('products'),
+    direction: v.union(v.literal('up'), v.literal('down')),
+  },
+  returns: lineupView,
+  handler: async (ctx, args) => {
+    // Ownership first, as in `add` and `remove`: another shop's product is refused as a product that
+    // does not exist, so the state below can only ever be resolved against the caller's own shop.
+    const { shop, product } = await ownedProduct(ctx, args.productId)
+    const live = await currentLive(ctx, shop._id)
+
+    const moved = await moveInLineup(ctx, shop._id, live?._id, product._id, args.direction)
+    if (moved === null) notInLineup()
 
     return await lineupViewOf(ctx, shop._id)
   },

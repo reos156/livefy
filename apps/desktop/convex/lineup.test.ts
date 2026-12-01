@@ -48,6 +48,13 @@ const add = makeFunctionReference<'mutation', { productId: Id<'products'> }, Lin
 // shop and the state come from the identity and the stored rows, never from the caller.
 const addAll = makeFunctionReference<'mutation', Record<string, never>, Lineup>('lineup:addAll')
 const remove = makeFunctionReference<'mutation', { productId: Id<'products'> }, Lineup>('lineup:remove')
+// The rail's ↑/↓: one product, one place, one direction. It names no index on purpose — a position the
+// client computed is a position that has already moved by the time the write lands.
+const reorder = makeFunctionReference<
+  'mutation',
+  { productId: Id<'products'>; direction: 'up' | 'down' },
+  Lineup
+>('lineup:reorder')
 
 const create = makeFunctionReference<'mutation', ProductInput, Product>('products:create')
 const activate = makeFunctionReference<'mutation', { productId: Id<'products'> }, Product>('products:activate')
@@ -173,6 +180,20 @@ const productsOf = (t: Test) => t.run(async ctx => ctx.db.query('products').coll
 
 /** The table `lineupItems` keyed by the product, in stored order. */
 const entries = async (t: Test) => (await rowsOf(t)).map(row => [row.productId, row.order] as const)
+
+/**
+ * The stored position of every row, keyed by the product's name and the list it belongs to. The raw
+ * table comes back in insertion order, so a case about a swap would otherwise be asserting the order
+ * rows were created in; this reads the positions themselves, which is what a move changes.
+ */
+const positionsOf = async (t: Test) => {
+  const lineupRows = await rowsOf(t)
+  const nameOf = new Map((await productsOf(t)).map(product => [product._id, product.name]))
+  return Object.fromEntries(lineupRows.map(row => [
+    `${nameOf.get(row.productId)} · ${row.liveId === undefined ? 'preparada' : 'live'}`,
+    row.order,
+  ]))
+}
 
 /**
  * The two states of S8, told apart: `[productId, liveId or null, order]`. A `null` in the middle is
@@ -664,6 +685,176 @@ describe('lineup.remove — leaving the list (S1, S4, S8)', () => {
 
     await expect(t.mutation(remove, { productId: product._id })).rejects.toThrow(/Unauthorized|not authenticated/i)
     expect(await rowsOf(t)).toHaveLength(1)
+  })
+})
+
+describe('lineup.reorder — one place, one direction (L19)', () => {
+  // The list has its own order (S1) and until now it was whatever the adds produced. The rail's ↑/↓
+  // exchange a product with its neighbour, and only those two rows move.
+  it('moves a product up one place by exchanging it with its neighbour, and answers the new list', async () => {
+    const { t, shopId } = await seeded()
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    const three = await stored(t, shopId, { ...camisa, name: 'Cinturón de cuero' }, { order: 2 })
+    const caller = t.withIdentity(first)
+    await caller.mutation(addAll, {})
+    expect(await entries(t)).toEqual([[one._id, 0], [two._id, 1], [three._id, 2]])
+
+    const answer = await caller.mutation(reorder, { productId: three._id, direction: 'up' })
+
+    // The view comes back in the new order, which is what the rail paints.
+    expect(answer.liveId).toBeNull()
+    expect(answer.items.map(row => row.name)).toEqual(['Camisa de lino', 'Cinturón de cuero', 'Pantalón sastre'])
+    expect(answer).toEqual(await caller.query(current, {}))
+    // Two stored positions were exchanged: nothing was deleted and nothing was re-inserted.
+    expect(await positionsOf(t)).toEqual({
+      'Camisa de lino · preparada': 0,
+      'Cinturón de cuero · preparada': 1,
+      'Pantalón sastre · preparada': 2,
+    })
+  })
+
+  it('moves a product down one place by exchanging it with its neighbour', async () => {
+    const { t, shopId } = await seeded()
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    const three = await stored(t, shopId, { ...camisa, name: 'Cinturón de cuero' }, { order: 2 })
+    const caller = t.withIdentity(first)
+    await caller.mutation(addAll, {})
+
+    const answer = await caller.mutation(reorder, { productId: one._id, direction: 'down' })
+
+    expect(answer.items.map(row => row.name)).toEqual(['Pantalón sastre', 'Camisa de lino', 'Cinturón de cuero'])
+    expect(await positionsOf(t)).toEqual({
+      'Pantalón sastre · preparada': 0,
+      'Camisa de lino · preparada': 1,
+      'Cinturón de cuero · preparada': 2,
+    })
+  })
+
+  // The edge is a success that writes nothing: the operator pressed a control the screen should have
+  // disabled, and the stored rows stay byte for byte what they were.
+  it('succeeds without writing when the first product asks to go up', async () => {
+    const { t, shopId } = await seeded()
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    const caller = t.withIdentity(first)
+    await caller.mutation(addAll, {})
+    const before = await rowsOf(t)
+    const productsBefore = await productsOf(t)
+
+    const answer = await caller.mutation(reorder, { productId: one._id, direction: 'up' })
+
+    expect(answer).toEqual(await caller.query(current, {}))
+    expect(answer.items.map(row => row.name)).toEqual(['Camisa de lino', 'Pantalón sastre'])
+    expect(await rowsOf(t)).toEqual(before)
+    expect(await productsOf(t)).toEqual(productsBefore)
+  })
+
+  it('succeeds without writing when the last product asks to go down', async () => {
+    const { t, shopId } = await seeded()
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    const caller = t.withIdentity(first)
+    await caller.mutation(addAll, {})
+    const before = await rowsOf(t)
+
+    const answer = await caller.mutation(reorder, { productId: two._id, direction: 'down' })
+
+    expect(answer.items.map(row => row.name)).toEqual(['Camisa de lino', 'Pantalón sastre'])
+    expect(await rowsOf(t)).toEqual(before)
+  })
+
+  it('refuses a product that is not in the list, without writing anything', async () => {
+    const { t, shopId } = await seeded()
+    const listedOne = await stored(t, shopId, camisa, { order: 0 })
+    const never = await stored(t, shopId, pantalon, { order: 1 })
+    await liveOf(t, shopId)
+    const caller = t.withIdentity(first)
+    await caller.mutation(add, { productId: listedOne._id })
+    const before = await rowsOf(t)
+    const productsBefore = await productsOf(t)
+
+    // The product exists in the catalogue and is not in this list: the refusal names the list, not
+    // the product, because the product is perfectly fine.
+    expect(await rejection(() => caller.mutation(reorder, { productId: never._id, direction: 'up' })))
+      .toEqual({ code: 'product-not-in-lineup', field: 'productId' })
+    expect(await rowsOf(t)).toEqual(before)
+    expect(await productsOf(t)).toEqual(productsBefore)
+  })
+
+  // The state follows `currentLive`, exactly like every other write of the list (S8): with a live
+  // being read the move is the live's, and a prepared row is not an entry of it.
+  it('moves the live’s list while a live is being read, and leaves the prepared rows alone', async () => {
+    const { t, shopId } = await seeded()
+    const liveId = await liveOf(t, shopId)
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    const waiting = await stored(t, shopId, { ...camisa, name: 'Cinturón de cuero' }, { order: 2 })
+    await prepared(t, shopId, waiting._id, 0)
+    const caller = t.withIdentity(first)
+    await caller.mutation(add, { productId: one._id })
+    await caller.mutation(add, { productId: two._id })
+
+    const answer = await caller.mutation(reorder, { productId: two._id, direction: 'up' })
+
+    expect(answer.liveId).toBe(liveId)
+    expect(answer.items.map(row => row.name)).toEqual(['Pantalón sastre', 'Camisa de lino'])
+    // The two live rows exchanged positions; the prepared row kept its own.
+    expect(await positionsOf(t)).toEqual({
+      'Cinturón de cuero · preparada': 0,
+      'Pantalón sastre · live': 0,
+      'Camisa de lino · live': 1,
+    })
+  })
+
+  it('moves the prepared list when no live is in progress, and leaves a live’s rows alone', async () => {
+    const { t, shopId } = await seeded()
+    const ended = await liveOf(t, shopId, 'ended', 1_000)
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    // A row of a transmission that is over: it is not the list the shop reads (S8), so it is not the
+    // one a move touches.
+    await listed(t, shopId, ended, one._id, 0)
+    await prepared(t, shopId, one._id, 0)
+    await prepared(t, shopId, two._id, 1)
+    const caller = t.withIdentity(first)
+
+    const answer = await caller.mutation(reorder, { productId: two._id, direction: 'up' })
+
+    expect(answer.liveId).toBeNull()
+    expect(answer.items.map(row => row.name)).toEqual(['Pantalón sastre', 'Camisa de lino'])
+    expect(await positionsOf(t)).toEqual({
+      'Camisa de lino · live': 0,
+      'Camisa de lino · preparada': 1,
+      'Pantalón sastre · preparada': 0,
+    })
+  })
+
+  it('refuses another shop’s product and writes nothing', async () => {
+    const { t, mine, theirs } = await twoShops()
+    const myProduct = await stored(t, mine, camisa, { order: 0 })
+    const theirProduct = await stored(t, theirs, pantalon, { order: 0 })
+    await t.withIdentity(first).mutation(add, { productId: myProduct._id })
+    await t.withIdentity(second).mutation(add, { productId: theirProduct._id })
+    const before = await rowsOf(t)
+
+    expect(await rejection(() => t.withIdentity(first).mutation(reorder, { productId: theirProduct._id, direction: 'up' })))
+      .toEqual({ code: 'product-not-found', field: 'productId' })
+    expect(await rowsOf(t)).toEqual(before)
+  })
+
+  it('rejects an anonymous caller and writes nothing', async () => {
+    const { t, shopId } = await seeded()
+    const one = await stored(t, shopId, camisa, { order: 0 })
+    const two = await stored(t, shopId, pantalon, { order: 1 })
+    await t.withIdentity(first).mutation(add, { productId: one._id })
+    await t.withIdentity(first).mutation(add, { productId: two._id })
+    const before = await rowsOf(t)
+
+    await expect(t.mutation(reorder, { productId: two._id, direction: 'up' }))
+      .rejects.toThrow(/Unauthorized|not authenticated/i)
+    expect(await rowsOf(t)).toEqual(before)
   })
 })
 
