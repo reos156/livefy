@@ -33,7 +33,7 @@
   .board-head { max-width: 748px; margin: 0 0 20px; }
   .board-head h1 { font-size: 1rem; font-weight: 500; margin: 0 0 4px; }
   .board-head p { margin: 0; color: var(--muted-foreground); font-size: 0.8125rem; }
-  .frames { display: flex; gap: 28px; align-items: flex-start; }
+  .frames { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
   figure { margin: 0; }
   figcaption { font-size: 0.75rem; color: var(--muted-foreground); margin-top: 8px; max-width: 320px; }
 
@@ -168,6 +168,30 @@
         </div>
       </div>
       <figcaption>Vacío: la ficha desaparece y deja su lugar a la explicación y a la acción de alta. Nada se dibuja como si existiera.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section class="empty-ficha" aria-label="Sin producto activo">
+            <p class="lead">Nada se está ofreciendo</p>
+            <p class="hint">Un live sin producto activo no avisa a los leads de ningún cambio. Elegí abajo el que querés ofrecer.</p>
+          </section>
+
+          <div class="section-head"><span>Otros productos</span><span>1</span></div>
+          <div class="rows">
+            <label class="row"><input type="radio" name="producto-activo" value="squishy"><p class="name">Squishy Queso</p><span class="price">$25.000</span></label>
+          </div>
+
+          <p class="footer-note">Con catálogo cargado, la ficha no invita a crear: lo que falta es elegir.</p>
+        </div>
+      </div>
+      <figcaption>Con productos pero sin oferta: el aviso explica la consecuencia y remite a la lista. «Crear el primer producto» quedaría mintiendo, porque ya hay uno.</figcaption>
     </figure>
   </div>
 </body>

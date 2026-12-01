@@ -25,15 +25,24 @@ Dirección de diseño elegida: `design/productos-columna/02-ficha-del-activo.htm
 
 **S10 — La aceptación es humana.** La pantalla se ejercita en la app de escritorio después del espejo a Windows; un test automatizado no cuenta como aceptación. Contrato visual: tokens de `apps/desktop/src/styles.css`, primitivas instaladas en `apps/desktop/src/components/ui`, columna de panel sin superficie ni borde (sólo la hairline bajo su rótulo), ancho por defecto 320 px (`DEFAULT_WIDTHS` en `panel.tsx`).
 
+**S11 — La moneda sale de la tienda, no del producto.** El modelo soporta varias monedas: la tienda guarda la suya (`shops.currency`, de una lista cerrada, `COP` por defecto) y el producto la hereda del lado del servidor. El cliente no puede enviarla ni cambiarla desde la columna; el formulario la muestra como dato, no como control. La lista de monedas deja de ser `['COP']`.
+
+**S12 — Cantidad.** Todo producto declara cuántas unidades tiene (entero, cero o más). Se carga en el formulario y se ve en la ficha. Un producto guardado antes de que el campo existiera no inventa stock: vale cero y se corrige editando.
+
+**S13 — El botón del estado vacío no miente.** «Crear el primer producto» aparece sólo cuando el catálogo está vacío y el formulario está cerrado. Con productos pero ninguno ofreciéndose, la ficha explica la consecuencia y no invita a crear: lo que falta es elegir uno de la lista.
+
 ## Tasks
 
 | ID | Tarea | Specs | Ruta | Commit |
 |----|-------|-------|------|--------|
-| T1 | Tabla `products` en el schema con índices y validadores | S6, S7, S9 | writer | — |
-| T2 | Queries y mutaciones: listar, crear, editar, activar, archivar; ownership y único activo | S1, S6, S7, S8, S9 | writer | — |
-| T3 | Tests del backend: rechazo sin escritura, único activo, aislamiento por tienda | S6, S7, S8, S9 | writer | — |
-| T4 | La columna real en el panel: ficha, radios, lista, alta y estados | S1–S5, S10 | writer | — |
-| T5 | Tests de la columna en `panel.test.tsx` | S1–S5 | writer | — |
+| T1 | Tabla `products` en el schema con índices y validadores | S6, S7, S9 | writer | `bc0e4c0` |
+| T2 | Queries y mutaciones: listar, crear, editar, activar, archivar; ownership y único activo | S1, S6, S7, S8, S9 | writer | `aad2ec0` |
+| T3 | Tests del backend: rechazo sin escritura, único activo, aislamiento por tienda | S6, S7, S8, S9 | writer | `aad2ec0` |
+| T4 | La columna real en el panel: ficha, radios, lista, alta y estados | S1–S5, S10 | writer | `d2e4190` |
+| T5 | Tests de la columna en `panel.test.tsx` | S1–S5 | writer | `fbccfee` |
+| T6 | Moneda en la tienda y cantidad en el producto, sin moneda del cliente | S11, S12 | writer | — |
+| T7 | El formulario deja de editar la moneda, suma cantidad, y el CTA deja de mentir | S11–S13 | writer | — |
+| T8 | Tests de las tres correcciones (backend y columna) | S11–S13 | writer | — |
 
 ## Log
 
@@ -48,3 +57,4 @@ Dirección de diseño elegida: `design/productos-columna/02-ficha-del-activo.htm
 - L10 — Cortes de entrega en `feat/productos-columna`, cinco commits: `3153e63` diseño y documento, `bc0e4c0` tabla y validadores, `aad2ec0` transiciones y sus tests, `d2e4190` la columna y la extracción de `Column`, `fbccfee` tests de la columna y matriz de aceptación. 2455 líneas autoradas: por encima del corte de ~400, registrado acá como límite real de la tanda, no como cinco tajadas parejas.
 - L11 — Lo que una máquina no prueba y queda como aceptación humana: reflujo a 320 y 240 px, flechas dentro del grupo de radios, anillos de foco, contraste en claro y oscuro. La matriz en `apps/desktop/README.md` tiene sus nueve filas en `pendiente`.
 - L12 — Espejo a Windows aplicado (`scripts/sync-windows.local.sh --apply`) después de los checks: `products.ts`, `products.test.ts`, `lib/products.ts` copiados como nuevos, `schema.ts` y `schema.test.ts` actualizados. Sin cambios en `package.json` ni en el lockfile, así que Windows no necesita instalación nueva.
+- L13 — Humano, textual, con dos capturas de la app: «[Image#1] el modelo de datos deberia soportar diferentes monedas, esta se deberia cargar dependiendo de la configuracion de la tienda y no deberia ser modificable desde aqui por eso cambia la visualizacion, falta un campo para colocar la cantidad. [Image#2] cuando ya hay creado un producto el mensaje del boton no es coherente». Reabre T1–T5 y agrega S11–S13. Lo que se ve en la captura 1: el formulario muestra «Moneda» como un campo con «COP» y la ayuda «La tienda vende en pesos colombianos; por ahora es la única moneda del catálogo.», y no hay campo de cantidad. En la captura 2: con un producto en «Otros productos», la ficha vacía sigue ofreciendo «Crear el primer producto».
