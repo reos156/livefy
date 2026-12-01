@@ -6,6 +6,11 @@ export type ShopView = {
   shopId: string
   name: string
   description: string
+  // S11: the money the shop prices its catalogue in, from the closed list `convex/lib/products.ts`
+  // owns. It is optional here for the same reason as `tiktokReconnectRequired`: a deployment that
+  // predates S11 does not publish it, and a missing code is something the screen reads as "not
+  // answered yet" instead of inventing a currency. A stored shop always answers with a string.
+  currency?: string
   categorySlugs: string[]
   paymentMethodSlugs: string[]
   // One datum per accepted method; the catalogue declares its kind, label and hint.

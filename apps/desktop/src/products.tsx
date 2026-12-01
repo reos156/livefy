@@ -4,21 +4,24 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Column } from './column'
 import {
-  PRODUCT_CURRENCIES,
   formatPrice,
+  formatQuantity,
   pesosText,
   priceMinorFromPesos,
   productFailure,
   productFunctions,
   productMessage,
+  quantityFromText,
+  quantityText,
   type ProductInput,
   type ProductView,
 } from './lib/product-api'
+import { shopFunctions } from './lib/shop-api'
 
 // P1 (issue #74), T4: the Productos column of the panel. Direction 02 of `design/productos-columna`:
 // the product on offer is a ficha — the object this column is about — and the rest of the catalogue is
@@ -28,13 +31,17 @@ import {
 // instead of it.
 //
 // Everything the column renders comes from `products:list`: no row, no count and no offer is invented
-// here, and `undefined` is a waiting state rather than an empty catalogue (S1, S5).
+// here, and `undefined` is a waiting state rather than an empty catalogue (S1, S5). The one datum it
+// reads elsewhere is the shop's currency (S11), which the form states as data and never edits.
 
 // The copy S5 fixes, kept as constants so the column, the tests and the acceptance matrix name the
 // same sentence.
 const NO_OFFER_TITLE = 'Nada se está ofreciendo'
 const NO_OFFER_HINT = 'Un live sin producto activo no avisa a los leads de ningún cambio.'
 const NO_OFFER_ACTION = 'Crear el primer producto'
+// S13: with products in the catalogue, what is missing is choosing one. The empty catalogue's
+// invitation would be false here, so the ficha names the step that actually exists.
+const NO_OFFER_CHOOSE = 'Elegí uno de la lista de abajo para volver a ofrecerlo: no hace falta crear otro producto.'
 const EMPTY_CATALOGUE = 'Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.'
 
 // The offer group. Every radio of the column shares this name, which is what makes the browser treat
@@ -46,8 +53,7 @@ const OTHERS_ID = 'column-products-others'
 const NAME_ID = 'product-name'
 const DESCRIPTION_ID = 'product-description'
 const PRICE_ID = 'product-price'
-const CURRENCY_ID = 'product-currency'
-const CURRENCY_HINT_ID = 'product-currency-hint'
+const QUANTITY_ID = 'product-quantity'
 
 /**
  * The Productos column: the ficha of what is on offer, the rest of the catalogue below it, and the
@@ -56,6 +62,8 @@ const CURRENCY_HINT_ID = 'product-currency-hint'
  */
 export function ProductsColumn() {
   const products = useQuery(productFunctions.list)
+  // S11: the catalogue's money belongs to the shop, so the form states it and never edits it.
+  const shop = useQuery(shopFunctions.current)
   const create = useMutation(productFunctions.create)
   const update = useMutation(productFunctions.update)
   const activate = useMutation(productFunctions.activate)
@@ -157,6 +165,10 @@ export function ProductsColumn() {
           // product's text, which is what a stable key would do.
           key={editing.product?.productId ?? 'nuevo'}
           initial={editing.product}
+          // A shop that has not answered yet leaves the datum out instead of inventing a code; an
+          // edit falls back to the code the product already stored, which the backend rewrote from
+          // the shop on the last write (S11).
+          currency={shop?.currency ?? editing.product?.currency ?? null}
           saving={pending === 'save'}
           onAttempt={() => setFailure(null)}
           onSubmit={input => { void save(input) }}
@@ -171,10 +183,14 @@ export function ProductsColumn() {
         <fieldset className="m-0 flex min-h-0 min-w-0 flex-col gap-2.5 border-0 p-0">
           <legend className="sr-only">Producto activo</legend>
           {active === null
-            ? <EmptyOffer onCreate={() => {
-              setFailure(null)
-              setEditing({ product: null })
-            }} />
+            ? <EmptyOffer
+              catalogueEmpty={products.length === 0}
+              formOpen={editing !== null}
+              onCreate={() => {
+                setFailure(null)
+                setEditing({ product: null })
+              }}
+            />
             : <ActiveProduct
               product={active}
               busy={busy}
@@ -236,6 +252,8 @@ function ActiveProduct({ product, busy, onChoose, onStop, onEdit }: {
     </div>
     <h3 className="text-base leading-snug font-medium break-words">{product.name}</h3>
     <p className="text-xl font-medium tabular-nums">{formatPrice(product.priceMinor, product.currency)}</p>
+    {/* S12: the ficha says how many units are on hand, beside the price it is worth. */}
+    <p className="text-xs text-muted-foreground tabular-nums">En stock: {formatQuantity(product.quantity)}</p>
     {/* The detail is optional in the catalogue, so an empty one is not a line with nothing in it. */}
     {product.description.length > 0 && <p className="text-xs text-pretty break-words text-muted-foreground">{product.description}</p>}
     <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -265,24 +283,36 @@ function ProductRow({ product, onChoose }: { product: ProductView; onChoose: (pr
   </li>
 }
 
-/** The place of the ficha when nothing is offered: what it costs, and the way to fix it (S5). */
-function EmptyOffer({ onCreate }: { onCreate: () => void }) {
+/** The place of the ficha when nothing is offered: what it costs, and the way to fix it (S5, S13). */
+function EmptyOffer({ catalogueEmpty, formOpen, onCreate }: {
+  catalogueEmpty: boolean
+  formOpen: boolean
+  onCreate: () => void
+}) {
   return <section aria-label="Sin producto activo" className="flex flex-col items-center gap-2 border border-dashed border-border p-4 text-center">
     <p className="text-xs font-medium text-foreground">{NO_OFFER_TITLE}</p>
     <p className="max-w-[34ch] text-xs text-pretty text-muted-foreground">{NO_OFFER_HINT}</p>
-    <Button size="sm" onClick={onCreate}>{NO_OFFER_ACTION}</Button>
+    {/* S13: creating is the answer only when there is nothing to choose and the form is closed — the
+        form is what the action opens, so offering it next to an open form asks the same thing twice.
+        With products in the catalogue the missing step is choosing one, and the action would lie. */}
+    {catalogueEmpty
+      ? !formOpen && <Button size="sm" onClick={onCreate}>{NO_OFFER_ACTION}</Button>
+      : <p className="max-w-[34ch] text-xs text-pretty text-muted-foreground">{NO_OFFER_CHOOSE}</p>}
   </section>
 }
 
 /**
  * The inline form of the column: creating a product, or editing the one the ficha shows. It sends the
- * backend's own shape — the name as typed, the description as typed and the price as integer minor
- * units — and the backend stays the authority on every rule (S7). The price is the one value the form
- * must read for the wire, so text that is not an amount of pesos is refused here instead of travelling
- * as `NaN`; the sentence is the backend's code, not a second wording of the same rule.
+ * backend's own shape — the name as typed, the description as typed, the price as integer minor units
+ * and the whole count of units on hand — and the backend stays the authority on every rule (S7, S12).
+ * The price and the quantity are the two values the form must read for the wire, so text that is not an
+ * amount of pesos or a whole count is refused here instead of travelling as `NaN`; the sentence is the
+ * backend's code, not a second wording of the same rule. The currency is not on the wire at all (S11).
  */
-function ProductForm({ initial, saving, onAttempt, onSubmit, onCancel }: {
+function ProductForm({ initial, currency, saving, onAttempt, onSubmit, onCancel }: {
   initial: ProductView | null
+  // The shop's code (S11), or `null` while the shop has not answered. It is stated, never edited.
+  currency: string | null
   saving: boolean
   // Tells the column a new attempt started, so the refusal it is showing is not left next to a field
   // error about the attempt that replaced it.
@@ -294,20 +324,24 @@ function ProductForm({ initial, saving, onAttempt, onSubmit, onCancel }: {
   const [description, setDescription] = useState(initial?.description ?? '')
   const [price, setPrice] = useState(initial === null ? '' : pesosText(initial.priceMinor))
   const [priceProblem, setPriceProblem] = useState<string | null>(null)
-  // The closed list has one code today, and an edit keeps the product's own.
-  const currency = initial?.currency ?? PRODUCT_CURRENCIES[0]
+  // S12: a new product starts with no count typed, so the operator declares one instead of inheriting
+  // a zero nobody chose; an edit starts from the stored count.
+  const [quantity, setQuantity] = useState(initial === null ? '' : quantityText(initial.quantity))
+  const [quantityProblem, setQuantityProblem] = useState<string | null>(null)
 
   function submit(event: FormEvent) {
     event.preventDefault()
     if (saving) return
     onAttempt()
     const priceMinor = priceMinorFromPesos(price)
-    if (priceMinor === null) {
-      setPriceProblem(productMessage('product-price-invalid'))
-      return
-    }
-    setPriceProblem(null)
-    onSubmit({ name, description, priceMinor, currency })
+    const units = quantityFromText(quantity)
+    // Both fields are checked before either sentence is painted, so a form with two problems tells
+    // the operator about both instead of fixing one to discover the other.
+    setPriceProblem(priceMinor === null ? productMessage('product-price-invalid') : null)
+    setQuantityProblem(units === null ? productMessage('product-quantity-invalid') : null)
+    if (priceMinor === null || units === null) return
+    // No currency on the wire (S11): the shop is the only source of it.
+    onSubmit({ name, description, priceMinor, quantity: units })
   }
 
   return <form
@@ -351,13 +385,30 @@ function ProductForm({ initial, saving, onAttempt, onSubmit, onCancel }: {
         <FieldDescription>En pesos, sin decimales. Se guarda en unidades menores.</FieldDescription>
         <FieldError>{priceProblem}</FieldError>
       </Field>
-      <Field>
-        <FieldLabel htmlFor={CURRENCY_ID}>Moneda</FieldLabel>
-        {/* Stated, not chosen: the catalogue's closed list has one code, so a select would be a control
-            with a single answer. A second currency turns this into a choice. */}
-        <Input id={CURRENCY_ID} value={currency} readOnly aria-describedby={CURRENCY_HINT_ID} />
-        <FieldDescription id={CURRENCY_HINT_ID}>La tienda vende en pesos colombianos; por ahora es la única moneda del catálogo.</FieldDescription>
+      <Field data-invalid={quantityProblem !== null ? true : undefined}>
+        <FieldLabel htmlFor={QUANTITY_ID}>Cantidad</FieldLabel>
+        <Input
+          id={QUANTITY_ID}
+          value={quantity}
+          inputMode="numeric"
+          autoComplete="off"
+          placeholder="0"
+          aria-invalid={quantityProblem !== null || undefined}
+          onChange={event => {
+            setQuantity(event.target.value)
+            setQuantityProblem(null)
+          }}
+        />
+        <FieldDescription>Unidades en mano: un número entero, cero o más.</FieldDescription>
+        <FieldError>{quantityProblem}</FieldError>
       </Field>
+      {/* S11: the money is the shop's, so it is stated where the raw code would be formatted. It is
+          not an input and not a disabled one pretending to be a control: there is no choice here. */}
+      {currency !== null && <Field>
+        <FieldTitle>Moneda</FieldTitle>
+        <p className="text-sm tabular-nums">{currency}</p>
+        <FieldDescription>La moneda la define tu tienda: el catálogo la hereda y no se cambia desde acá.</FieldDescription>
+      </Field>}
     </FieldGroup>
     <div className="flex flex-wrap gap-1.5">
       {/* The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop. */}

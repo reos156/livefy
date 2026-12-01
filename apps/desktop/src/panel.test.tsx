@@ -35,6 +35,9 @@ const state = vi.hoisted(() => ({
   // What the shop publishes about the last re-read: `true` means TikTok stopped accepting the
   // account, which is a notice and never a gate.
   shopReconnectRequired: false,
+  // S11: the currency the shop declares. It is the catalogue's money, so it is read here and never
+  // chosen in the form.
+  shopCurrency: 'COP' as string,
   // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
   feed: undefined as LiveFeed | undefined,
   // Issue #59: how many times the power control asked to stop it.
@@ -53,6 +56,7 @@ const state = vi.hoisted(() => ({
   // control asked, not that a deployment ran it. Each stub also mutates `products` the way the
   // mutation would, so the next render reads the effect instead of a stale list.
   creates: [] as ProductInput[],
+  updates: [] as (ProductInput & { productId: string })[],
   activations: [] as string[],
   deactivations: [] as string[],
   // The refusal the next catalogue write answers with, or `null` for a write that goes through.
@@ -107,6 +111,8 @@ vi.mock('convex/react', () => {
       const name = referenced(ref)
       if (name === 'shops:current') {
         return {
+          // S11: the shop's money, which the catalogue inherits.
+          currency: state.shopCurrency,
           tiktokBotHandle: state.shopHandle,
           tiktokVerifiedAt: state.shopVerifiedAt,
           tiktokReconnectRequired: state.shopReconnectRequired,
@@ -135,9 +141,21 @@ vi.mock('convex/react', () => {
         if (state.productRejection?.on === 'create') throw refused(state.productRejection.code)
         if (state.holdProduct) await state.holdProduct
         const input = args as unknown as ProductInput
-        const created: ProductView = { productId: `p-created-${state.creates.length}`, active: false, ...input }
+        const created: ProductView = {
+          productId: `p-created-${state.creates.length}`,
+          active: false,
+          // S11: the currency comes from the shop, never from the call.
+          currency: state.shopCurrency,
+          ...input,
+        }
         state.products = [...(state.products ?? []), created]
         return created
+      }
+      if (name === 'products:update') {
+        const { productId, ...input } = args as unknown as ProductInput & { productId: string }
+        state.updates.push({ productId, ...input })
+        state.products = (state.products ?? []).map(row => row.productId === productId ? { ...row, ...input } : row)
+        return state.products.find(row => row.productId === productId) ?? null
       }
       if (name === 'products:activate') {
         const { productId } = args as unknown as { productId: string }
@@ -216,11 +234,13 @@ afterEach(() => {
     rejectsRecheck: false,
     holdRecheck: null,
     shopReconnectRequired: false,
+    shopCurrency: 'COP',
     stopReads: 0,
     opens: 0,
     appends: [],
     products: [] as ProductView[] | undefined,
     creates: [],
+    updates: [],
     activations: [],
     deactivations: [],
     productRejection: null,
@@ -1998,10 +2018,12 @@ describe('panel — the products column', () => {
         description: 'Negro y vino · tallas S a XL',
         priceMinor: 15_990_000,
         currency: 'COP',
+        // S12: units on hand, read by the ficha and editable in the form.
+        quantity: 12,
         active: true,
       },
-      { productId: 'p2', name: 'Blusa oversize en lino', description: '', priceMinor: 8_990_000, currency: 'COP', active: false },
-      { productId: 'p3', name: 'Jean mom fit tiro alto', description: '', priceMinor: 13_990_000, currency: 'COP', active: false },
+      { productId: 'p2', name: 'Blusa oversize en lino', description: '', priceMinor: 8_990_000, currency: 'COP', quantity: 4, active: false },
+      { productId: 'p3', name: 'Jean mom fit tiro alto', description: '', priceMinor: 13_990_000, currency: 'COP', quantity: 0, active: false },
     ]
   }
 
@@ -2093,6 +2115,9 @@ describe('panel — the products column', () => {
     expect(screen.getByText('Un live sin producto activo no avisa a los leads de ningún cambio.')).toBeTruthy()
     // Nothing left the catalogue: the three products are still there to offer.
     expect(within(otherProducts()).getAllByRole('listitem')).toHaveLength(3)
+    // S13: the catalogue is not empty, so the missing step is choosing one of those three.
+    expect(screen.queryByRole('button', { name: 'Crear el primer producto' })).toBeNull()
+    expect(screen.getByText(/Elegí uno de la lista de abajo/)).toBeTruthy()
   })
 
   it('says what an empty catalogue costs, with the copy of the feature', () => {
@@ -2117,12 +2142,14 @@ describe('panel — the products column', () => {
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Descripción'), { target: { value: 'Blanca · tallas S a L' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
     await act(async () => {})
 
-    // S7: the wire carries integer minor units, never a decimal.
+    // S7: the wire carries integer minor units, never a decimal. S11: no currency is sent, because
+    // the shop owns it and the backend resolves it. S12: the count is part of the write.
     expect(state.creates).toEqual([
-      { name: 'Camisa de lino', description: 'Blanca · tallas S a L', priceMinor: 8_990_000, currency: 'COP' },
+      { name: 'Camisa de lino', description: 'Blanca · tallas S a L', priceMinor: 8_990_000, quantity: 7 },
     ])
     // A created product is not the offer: creating never changes what is being offered.
     expect(within(otherProducts()).getByText('Camisa de lino')).toBeTruthy()
@@ -2141,6 +2168,7 @@ describe('panel — the products column', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
     await act(async () => {})
 
@@ -2163,6 +2191,7 @@ describe('panel — the products column', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
     fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
     await act(async () => {})
 
@@ -2174,5 +2203,118 @@ describe('panel — the products column', () => {
     expect(state.products).toEqual([])
     expect((screen.getByLabelText('Nombre') as HTMLInputElement).value).toBe('Camisa de lino')
     expect((screen.getByLabelText('Precio') as HTMLInputElement).value).toBe('89.900')
+  })
+
+  // S11: the currency is the shop's, so the form states it as a datum and offers no way to edit it.
+  it('shows the shop’s currency as data and not as a control', () => {
+    state.stats = stats
+    state.products = []
+    state.shopCurrency = 'MXN'
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+
+    expect(screen.getByText('MXN')).toBeTruthy()
+    // No input, no disabled input pretending to be one, and no select.
+    expect(screen.queryByLabelText('Moneda')).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Moneda' })).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.getByText('MXN').closest('input, select, textarea')).toBeNull()
+  })
+
+  // S11: create never states the currency, and what the catalogue reads back keeps the shop's.
+  it('keeps the currency the shop declares and never sends one', async () => {
+    state.stats = stats
+    state.products = []
+    state.shopCurrency = 'MXN'
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
+    fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    await act(async () => {})
+
+    expect(state.creates).toHaveLength(1)
+    expect(state.creates[0]).not.toHaveProperty('currency')
+    expect(state.products?.[0].currency).toBe('MXN')
+    expect(within(otherProducts()).getByText('Camisa de lino')).toBeTruthy()
+  })
+
+  // S12: the units on hand are part of the product, read in the ficha and edited in the form.
+  it('shows how many units are on hand and saves an edited count', async () => {
+    state.stats = stats
+    state.products = catalogue()
+    render(<Panel onEditStore={() => {}} />)
+
+    const card = ficha() as HTMLElement
+    expect(within(card).getByText('En stock: 12 unidades')).toBeTruthy()
+
+    fireEvent.click(within(card).getByRole('button', { name: 'Editar' }))
+    const quantity = screen.getByLabelText('Cantidad') as HTMLInputElement
+    expect(quantity.value).toBe('12')
+
+    fireEvent.change(quantity, { target: { value: '7' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    await act(async () => {})
+
+    // S11: the edit carries no currency either — the shop decides it.
+    expect(state.updates).toEqual([{
+      productId: 'p1',
+      name: 'Vestido midi satinado',
+      description: 'Negro y vino · tallas S a XL',
+      priceMinor: 15_990_000,
+      quantity: 7,
+    }])
+    expect(within(ficha() as HTMLElement).getByText('En stock: 7 unidades')).toBeTruthy()
+  })
+
+  // S12: a fraction is refused with the backend's own sentence before it reaches the wire.
+  it('refuses a quantity that is not a whole number without writing', async () => {
+    state.stats = stats
+    state.products = []
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
+    fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '1,5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    await act(async () => {})
+
+    expect(screen.getByText(productMessage('product-quantity-invalid'))).toBeTruthy()
+    expect(state.creates).toEqual([])
+    // The typed value is still there to correct.
+    expect((screen.getByLabelText('Cantidad') as HTMLInputElement).value).toBe('1,5')
+  })
+
+  // S13: «Crear el primer producto» belongs to the genuinely empty catalogue, and only while the
+  // form is closed — the form is what the action opens.
+  it('offers «Crear el primer producto» only with an empty catalogue and the form closed', () => {
+    state.stats = stats
+    state.products = []
+    render(<Panel onEditStore={() => {}} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Crear el primer producto' }))
+    expect(screen.getByRole('form', { name: 'Nuevo producto' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Crear el primer producto' })).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.getByRole('button', { name: 'Crear el primer producto' })).toBeTruthy()
+  })
+
+  // S13: products exist but none is offered, so the missing step is choosing one — not creating.
+  it('explains that a product has to be chosen instead of inviting to create another', () => {
+    state.stats = stats
+    state.products = catalogue().map(product => ({ ...product, active: false }))
+    render(<Panel onEditStore={() => {}} />)
+
+    expect(screen.getByText('Nada se está ofreciendo')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Crear el primer producto' })).toBeNull()
+    expect(screen.getByText(/Elegí uno de la lista de abajo/)).toBeTruthy()
+    // The catalogue is not empty, so the empty-catalogue sentence is not the one to paint.
+    expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
+    expect(within(otherProducts()).getAllByRole('listitem')).toHaveLength(3)
   })
 })

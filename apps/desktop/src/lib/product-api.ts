@@ -13,16 +13,21 @@ export type ProductView = {
   description: string
   priceMinor: number
   currency: string
+  // Units on hand (S12). The backend reads a product stored before the field existed as zero, so the
+  // screen always has a count and never invents stock for a row that never declared any.
+  quantity: number
   active: boolean
 }
 
 // What the operator states about a product. `priceMinor` is an integer in minor units — 89.900 COP
-// travels as `8990000` — because S7 forbids storing a price as a decimal.
+// travels as `8990000` — because S7 forbids storing a price as a decimal, and `quantity` is the whole
+// number of units on hand (S12). The currency is deliberately absent (S11): it belongs to the shop,
+// so there is nothing about it a client could state that the backend would read.
 export type ProductInput = {
   name: string
   description: string
   priceMinor: number
-  currency: string
+  quantity: number
 }
 
 // The closed set `convex/lib/products.ts` refuses with. Typing the copy against it turns a renamed
@@ -31,7 +36,7 @@ export type ProductCode =
   | 'product-name-required'
   | 'product-field-too-long'
   | 'product-price-invalid'
-  | 'product-currency-invalid'
+  | 'product-quantity-invalid'
   | 'product-not-found'
   | 'product-archived'
 
@@ -39,20 +44,15 @@ export type ProductCode =
 // to the closed set at runtime.
 export type ProductValidationPayload = { code?: string; field?: string }
 
-// The closed list of `CURRENCIES` in `convex/lib/products.ts`, mirrored here because the backend
-// publishes no catalogue query for it. A second currency is a change in both places, and the column
-// stores the code, so nothing already saved needs a migration.
-export const PRODUCT_CURRENCIES = ['COP'] as const
-export type ProductCurrency = (typeof PRODUCT_CURRENCIES)[number]
-
 // Every sentence says what happened, what it means for the catalogue, and whether asking again is
 // safe: a refusal whose sentence leaves the operator pressing the button is not a refusal they can
-// act on.
+// act on. The currency has no sentence of its own any more (S11): the shop owns it, so no write from
+// this column can be refused for it.
 const copy: Record<ProductCode, string> = {
   'product-name-required': 'Poné un nombre al producto y volvé a intentar. Lo que cargaste sigue acá.',
   'product-field-too-long': 'Acortá ese dato: supera el largo que admite el catálogo. Lo demás que cargaste sigue acá.',
   'product-price-invalid': 'Ingresá el precio en pesos, mayor que cero (por ejemplo 89.900). Lo demás que cargaste sigue acá.',
-  'product-currency-invalid': 'Elegí una moneda de la lista y volvé a intentar. Lo que cargaste sigue acá.',
+  'product-quantity-invalid': 'Ingresá la cantidad como un número entero de cero a 100000. Lo demás que cargaste sigue acá.',
   'product-not-found': 'Ese producto ya no está en tu catálogo, así que no se guardó nada. Volvé a abrir la ficha: reintentar el mismo guardado no lo va a recuperar.',
   'product-archived': 'Ese producto está archivado, así que no se puede editar ni ofrecer. Creá uno nuevo: reintentar no lo recupera.',
 }
@@ -120,6 +120,47 @@ export function pesosText(priceMinor: number): string {
   const cents = priceMinor % 100
   const whole = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(pesos)
   return cents === 0 ? whole : `${whole},${String(cents).padStart(2, '0')}`
+}
+
+// The bound `convex/lib/products.ts` refuses with `product-quantity-invalid`, mirrored here so the
+// form can refuse a count that could never be stored before making the round trip. The backend stays
+// the authority: this is a shorter path to the same refusal, never a second rule.
+const MAX_QUANTITY = 100_000
+
+// A count typed as whole units, grouped the Colombian way when the operator groups it (`1.200`). A
+// comma is refused on purpose: it is a decimal separator, and stock is not fractional.
+const QUANTITY_TYPED = /^(\d{1,3}(?:\.\d{3})*|\d+)$/
+
+/**
+ * Reads what the operator typed as the whole number of units on hand (S12). It answers `null` for
+ * anything that is not a count — empty, a fraction, a negative, letters, or a value above the bound —
+ * and `0` is a real answer: it says the shop has none of it (S12), which is a different fact from a
+ * field the operator never filled.
+ */
+export function quantityFromText(typed: string): number | null {
+  const text = typed.trim().replace(/\s/g, '')
+  const match = QUANTITY_TYPED.exec(text)
+  if (match === null) return null
+  const units = Number(text.replace(/\./g, ''))
+  if (!Number.isSafeInteger(units) || units < 0 || units > MAX_QUANTITY) return null
+  return units
+}
+
+/**
+ * The stored count written the way `quantityFromText` reads it, so opening «Editar» and saving an
+ * untouched quantity stores the same integer.
+ */
+export function quantityText(quantity: number): string {
+  return new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(quantity)
+}
+
+/**
+ * The units on hand as the operator reads them (S12): grouped the Colombian way and with the singular
+ * written as one unit. The count is a count, so no currency and no cents appear in it.
+ */
+export function formatQuantity(quantity: number): string {
+  const units = quantityText(quantity)
+  return quantity === 1 ? `${units} unidad` : `${units} unidades`
 }
 
 // Typed references keep the renderer honest about the backend contract while `_generated/api` still

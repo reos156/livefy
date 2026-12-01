@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   formatPrice,
+  formatQuantity,
   pesosText,
   priceMinorFromPesos,
   productFailure,
   productMessage,
+  quantityFromText,
+  quantityText,
 } from './lib/product-api'
 
 // P1 (issue #74), T4/T5: the two rules of the column that are not layout and not Convex — what a
@@ -53,11 +56,49 @@ describe('products — the price the operator reads', () => {
   })
 })
 
+// S12: the units on hand are a count, not a price, so the notation has no cents and the reading
+// names the unit. The bound is the backend's, mirrored here so the form can refuse before a round
+// trip; the backend stays the authority.
+describe('products — the units on hand', () => {
+  it('reads a typed count as a whole number of units', () => {
+    expect(quantityFromText('0')).toBe(0)
+    expect(quantityFromText('12')).toBe(12)
+    expect(quantityFromText('1.200')).toBe(1200)
+    expect(quantityFromText(' 100000 ')).toBe(100_000)
+  })
+
+  // A fraction, a negative, a word and anything above the bound is not a count, so the form refuses
+  // it instead of sending a number the backend would reject.
+  it('refuses what is not a whole count within the bound', () => {
+    for (const typed of ['', '   ', '1,5', '1.5', '-3', 'abc', '100.001']) {
+      expect(quantityFromText(typed)).toBeNull()
+    }
+  })
+
+  // Editing shows the stored count in the same notation the parser reads, so saving an untouched
+  // form stores the same integer.
+  it('round-trips a stored count through the text the form shows', () => {
+    for (const units of [0, 1, 1_200, 100_000]) {
+      expect(quantityText(units)).toBeTypeOf('string')
+      expect(quantityFromText(quantityText(units))).toBe(units)
+    }
+  })
+
+  // The ficha says how many units are on hand, with the singular written as one unit.
+  it('names the units the ficha shows', () => {
+    expect(plain(formatQuantity(0))).toBe('0 unidades')
+    expect(plain(formatQuantity(1))).toBe('1 unidad')
+    expect(plain(formatQuantity(12))).toBe('12 unidades')
+    expect(plain(formatQuantity(100_000))).toBe('100.000 unidades')
+  })
+})
+
 describe('products — what a refused write is told with', () => {
   // The backend publishes a closed set of codes; the screen owns every sentence (S7).
   it('names the field that was refused, in the operator’s words', () => {
     expect(productMessage('product-name-required')).toMatch(/nombre/i)
     expect(productMessage('product-price-invalid')).toMatch(/precio/i)
+    expect(productMessage('product-quantity-invalid')).toMatch(/cantidad/i)
     expect(productMessage('product-archived')).toMatch(/archivado/i)
     // Every sentence says whether asking again is safe: this one needs a fix first, the archived
     // one cannot be recovered at all.
