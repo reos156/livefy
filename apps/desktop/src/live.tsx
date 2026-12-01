@@ -5,7 +5,7 @@ import { useAction, useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
-import { useLiveIngest } from './lib/ingest-client'
+import { useLiveIngest, type LiveIngest } from './lib/ingest-client'
 import { clockOf, initialOf, liveFeedFunctions, nameOf, railStateOf, timelineRows, type RailRow, type RailUser } from './lib/live-feed'
 import { useLiveSurface } from './lib/live-surface'
 import { liveStatusMessage } from './lib/shop-api'
@@ -235,19 +235,6 @@ export function LiveColumn({ live, liveConnection }: {
   liveConnection: LiveConnection | null
 }) {
   const { status, report, setVisible } = live
-  // A transmission left `connected` by a run that ended without the power control — the app closed,
-  // the machine crashed — is not a reading. Nothing is reading when this panel mounts, so the row is
-  // closed once, and the rail says the reading stopped instead of presenting old comments as live.
-  // It heals in one render and never fights a reading the operator starts afterwards.
-  const stopReading = useMutation(liveFeedFunctions.stopReading)
-  const healed = useRef(false)
-  useEffect(() => {
-    if (healed.current) return
-    if (live.ingest.status.state !== 'idle') return
-    if (liveConnection !== 'connected' && liveConnection !== 'reconnecting') return
-    healed.current = true
-    void stopReading({}).catch(() => undefined)
-  }, [live.ingest.status.state, liveConnection, stopReading])
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
@@ -363,7 +350,7 @@ export function LiveColumn({ live, liveConnection }: {
         aria-labelledby={LIVE_COMMENTS_ID}
         className="flex min-h-0 basis-0 grow-[30] flex-col pt-3"
       >
-        <LiveComments onRetry={() => live.ingest.start()} />
+        <LiveComments ingest={live.ingest} onRetry={() => live.ingest.start()} />
       </div>
     </div>
   </section>
@@ -496,7 +483,7 @@ function RailRowView({ row }: { row: RailRow }) {
  * already read — because the opposite mistake, reading old comments as if they were arriving, is
  * the one that costs the operator a customer.
  */
-function LiveComments({ onRetry }: { onRetry: () => Promise<unknown> }) {
+function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => Promise<unknown> }) {
   const feed = useQuery(liveFeedFunctions.feed)
   // Following is the default: the operator wants the newest message, not the oldest. The chip turns
   // it off so someone reading back is not dragged to the bottom on every arrival.
@@ -504,6 +491,22 @@ function LiveComments({ onRetry }: { onRetry: () => Promise<unknown> }) {
   const [retrying, setRetrying] = useState(false)
   const [retryFailed, setRetryFailed] = useState(false)
   const list = useRef<HTMLUListElement | null>(null)
+
+  // A transmission left `connected` by a run that ended without the power control — the app closed
+  // from a terminal, the machine crashed — is not a reading. Nothing is reading when this panel
+  // mounts, so the row is closed once and the rail says the reading stopped instead of presenting
+  // old comments as live. It reads the same status the rail renders: the dashboard's own
+  // `liveConnection` is always null and would never have fired.
+  const stopStale = useMutation(liveFeedFunctions.stopReading)
+  const healed = useRef(false)
+  const feedStatus = feed?.live?.status
+  const ingestIdle = ingest.status.state === 'idle'
+  useEffect(() => {
+    if (healed.current || !ingestIdle) return
+    if (feedStatus !== 'connected' && feedStatus !== 'reconnecting') return
+    healed.current = true
+    void stopStale({}).catch(() => undefined)
+  }, [ingestIdle, feedStatus, stopStale])
 
   const state = railStateOf(feed)
   const live = feed?.live ?? null

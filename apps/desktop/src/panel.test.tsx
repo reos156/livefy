@@ -1518,6 +1518,28 @@ describe('panel — the live card regions', () => {
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
   })
 
+  // The stale-reading heal: an app closed from a terminal leaves its transmission `connected`, and
+  // the rail would show those old comments as if they were arriving. It closed silently once
+  // because it was gated on the dashboard's `liveConnection`, which is always null — this test is
+  // what keeps it honest.
+  it('closes a transmission left running by a run that ended without the power control', async () => {
+    state.stopReads = 0
+    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+
+    await act(async () => {})
+
+    expect(state.stopReads).toBe(1)
+  })
+
+  it('leaves a transmission that is not running alone', async () => {
+    state.stopReads = 0
+    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+
+    await act(async () => {})
+
+    expect(state.stopReads).toBe(0)
+  })
+
   // Issue #60: the reading starts with the power control and nowhere else. A panel that merely
   // mounted has no viewer open, so nothing may open a socket — and there is no Convex action left
   // that could read a live behind the operator's back.
