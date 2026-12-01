@@ -3,6 +3,7 @@ import {
   formatPrice,
   priceText,
   formatQuantity,
+  lineupMessage,
   pesosText,
   priceMinorFromPesos,
   productFailure,
@@ -141,5 +142,33 @@ describe('products — what a refused write is told with', () => {
       expect(message).toMatch(/No pudimos guardar el producto/)
       expect(message).toMatch(/probá de nuevo/i)
     }
+  })
+})
+
+// P3 (issue #76), L3: the column's writes can now be refused with the live's list codes too — the
+// one it can actually reach is offering a product that is not in this live's list (S4) — so the
+// column's mapper has to translate them instead of reading as the generic fallback. «lineup-no-live»
+// is not reachable from the column (its writes raise `product-live-required` when no live is
+// reading), and it is translated anyway so no published code ends up in the unknown branch.
+describe('products — the refusals of the live’s list', () => {
+  it('translates the two codes of the list in the operator’s words', () => {
+    // S4: the sentence names what is missing and the step that fixes it.
+    expect(lineupMessage('product-not-in-lineup')).toMatch(/no está en la lista de este live/i)
+    expect(lineupMessage('product-not-in-lineup')).toMatch(/Sumalo primero/i)
+    // S1: without a live there is no list, and asking again changes nothing until one starts.
+    expect(lineupMessage('lineup-no-live')).toMatch(/No hay un live en curso/i)
+    expect(lineupMessage('lineup-no-live')).toMatch(/reintentar ahora no/i)
+  })
+
+  it('tells a refused offer of a product outside the list with that sentence', () => {
+    const cause = Object.assign(new Error('rejected'), { data: { code: 'product-not-in-lineup' } })
+    expect(productFailure(cause)).toBe(lineupMessage('product-not-in-lineup'))
+  })
+
+  it('tells a refusal with no live in progress with its own sentence', () => {
+    const cause = Object.assign(new Error('rejected'), { data: { code: 'lineup-no-live' } })
+    expect(productFailure(cause)).toBe(lineupMessage('lineup-no-live'))
+    // Neither one fell into the fallback: a published code is never read as an unknown failure.
+    expect(productFailure(cause)).not.toMatch(/No pudimos guardar el producto/)
   })
 })
