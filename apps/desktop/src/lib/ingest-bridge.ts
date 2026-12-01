@@ -16,6 +16,10 @@
 //                              of the same batch free
 //   the token never travels    it goes from `mintTicket` to `transport.start` and nowhere else:
 //                              no status, no reason, no log
+//
+// The end of a live is the one thing this side says to the server on its own: main reports that the
+// vendor announced the end of the stream, and the transmission is closed once — never retried, so
+// a failing close cannot keep a dead reading alive.
 
 import {
   createIngestor,
@@ -77,7 +81,8 @@ export type IngestWrite = { liveId: string; n: number; comments: IngestComment[]
 
 /**
  * The states the panel can paint. The five in the middle are the main process's own readings; the
- * three around them belong to this side of the bridge.
+ * three around them belong to this side of the bridge. `ended` is the live the vendor finished: a
+ * reading that stopped on purpose and for good, which is not the same as the `idle` a stop leaves.
  */
 export type IngestState =
   | 'idle'
@@ -86,9 +91,19 @@ export type IngestState =
   | 'reconnecting'
   | 'paused'
   | 'failed'
+  | 'ended'
   | 'unsupported'
 
-const KNOWN_STATES: readonly string[] = ['idle', 'connecting', 'reading', 'reconnecting', 'paused', 'failed', 'unsupported']
+const KNOWN_STATES: readonly string[] = [
+  'idle',
+  'connecting',
+  'reading',
+  'reconnecting',
+  'paused',
+  'failed',
+  'ended',
+  'unsupported',
+]
 
 /** What the panel paints. `buffered` is how many batches are not yet acknowledged. */
 export type IngestStatus = {
@@ -103,6 +118,11 @@ export type IngestBridgeOptions = {
   transport: IngestTransport
   open: (args: { roomId: string }) => Promise<string>
   append: (args: IngestWrite) => Promise<unknown>
+  /**
+   * Says the transmission is over, once main reports the vendor announced the end of the stream
+   * (S1). It is separate from `append` because closing a live is not a write about its frames.
+   */
+  finish: (args: { liveId: string }) => Promise<unknown>
   mintTicket: () => Promise<IngestTicket>
   onStatus?: (status: IngestStatus) => void
   /** The clock the times of a batch are read against. Injected so a test is reproducible. */
@@ -176,6 +196,7 @@ export function createIngestBridge({
   transport,
   open,
   append,
+  finish,
   mintTicket,
   onStatus,
   now = Date.now,
@@ -421,6 +442,31 @@ export function createIngestBridge({
     await release(session)
   }
 
+  /**
+   * The live is over (S1, S4): main heard the vendor announce the end of the stream, so the
+   * transmission is closed and the session stops reading with it.
+   *
+   * `finish` is attempted once. A close that fails is reported through the status and the session
+   * stops anyway: retrying it in a loop would keep a dead reading alive, and the live on the other
+   * side is over whether the write landed or not. A session the vendor ended before it named a room
+   * has no transmission to close, and inventing one just to end it would open a live nobody read.
+   */
+  async function conclude(id: string, session: Session): Promise<void> {
+    const liveId = session.liveId
+    let failure: string | null = null
+    if (liveId !== null) {
+      try {
+        await finish({ liveId })
+      } catch (error) {
+        failure = reasonOf(error)
+      }
+    }
+    if (current === id) current = null
+    // Published before the session is forgotten, so the panel keeps saying how the live ended.
+    publish(failure === null ? { state: 'ended' } : { state: 'ended', reason: failure })
+    await release(id)
+  }
+
   /** Main reported a state change, and possibly named the room the reading is of. */
   function reported(event: IngestStatusEvent): Promise<void> {
     const session = sessions.get(event.session)
@@ -434,6 +480,13 @@ export function createIngestBridge({
     if (typeof event.roomId === 'string' && event.roomId !== '') session.roomId = event.roomId
     if (typeof event.reason === 'string' && event.reason !== '') session.reason = event.reason
     publish()
+
+    // The end of the live is the one report that closes the transmission instead of writing into it.
+    if (state === 'ended') {
+      return enqueue(session, async () => {
+        await conclude(event.session, session)
+      })
+    }
 
     // The live is opened once, the first time the vendor names the room.
     if (session.roomId !== null && session.liveId === null && !session.attaching) {

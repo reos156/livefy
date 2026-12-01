@@ -15,6 +15,9 @@ import { batchResultShape, ingestComment, ingestEvent, writeBatch } from './live
 // Two functions, and neither takes a shop, an owner or a channel:
 //   `open`   creates (or reopens) the transmission of the caller's own channel and room.
 //   `append` writes one batch of the reading into a transmission of the caller's own shop.
+//   `finish` closes that transmission when the vendor says the live is over.
+// Not one of them decides its shop from an argument, which is what keeps a renderer from reaching
+// another shop's live.
 
 // Cross-function calls use explicit references instead of `internal.liveIngestWrites.*` because
 // `_generated/api.d.ts` only gains this module on a codegen/deploy run, and this change must not
@@ -57,7 +60,7 @@ export const open = mutation({
   handler: async (ctx, opened) => {
     const shop = await shopOf(ctx)
     const channelHandle = shop.tiktokBotHandle
-    // The same refusal `checkStatus` and `startReading` make: there is no channel to read.
+    // The same refusal `checkStatus` makes: there is no channel to read.
     if (channelHandle === undefined) throw new ConvexError({ code: 'shop-channel-missing' })
 
     return await ctx.runMutation(openTransmissionRef, {
@@ -102,12 +105,39 @@ export const append = mutation({
       shopId: shop._id,
       liveId: batch.liveId,
       // A batch that arrived is a socket that delivered: the reading is connected while its frames
-      // are being written. The endings of a reading are not this path's to write — they arrive
-      // through the producer's close handling — and a terminal status already stored wins anyway.
+      // are being written. The end of the reading is not this path's to write — it arrives through
+      // `finish`, once main says the vendor announced it — and a terminal status already stored
+      // wins anyway.
       status: 'connected',
       sequenceStart: batch.n,
       comments: batch.comments,
       events: batch.events,
     })
+  },
+})
+
+/**
+ * Says the live is over (B, issue #60). The reader in Electron's main process hears the vendor
+ * announce the end of the stream inside the stream, and the renderer says it here — this is the one
+ * place a transmission is closed by the live ending rather than by a person or a failure.
+ *
+ * It takes the transmission and nothing else: the shop is the caller's, so another shop's live is
+ * refused as `live-not-found` instead of being closed by somebody who cannot read it. What it
+ * writes is the three fields the end of a live is, and nothing besides — not a statistic, not a
+ * status of its own, not a failure, because nothing failed: the vendor finished broadcasting.
+ */
+export const finish = mutation({
+  args: { liveId: v.id('lives') },
+  returns: v.null(),
+  handler: async (ctx, over) => {
+    const shop = await shopOf(ctx)
+
+    const live = await ctx.db.get(over.liveId)
+    // The same isolation `append` keeps: a transmission of another shop is not this caller's to
+    // close, and closing it would end a reading somebody else is watching.
+    if (live === null || live.shopId !== shop._id) throw new ConvexError({ code: 'live-not-found' })
+
+    await ctx.db.patch(over.liveId, { status: 'ended', endedAt: Date.now(), endReason: 'STREAM_END' })
+    return null
   },
 })

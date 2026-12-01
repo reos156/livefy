@@ -32,10 +32,6 @@ const state = vi.hoisted(() => ({
   shopReconnectRequired: false,
   // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
   feed: undefined as LiveFeed | undefined,
-  // How many times the rail asked to retry the reading, so a test can prove the button acts.
-  restarts: 0,
-  // R3.3 amendment: how many times the panel asked to start the shop's reading on open.
-  startReads: 0,
   // Issue #59: how many times the power control asked to stop it.
   stopReads: 0,
   // Issue #60: how many times the main-process reader was asked for a socket.
@@ -98,11 +94,12 @@ vi.mock('convex/react', () => {
       if (name === 'liveFeed:feed') return state.feed
       return state.stats
     },
-    // R3.3: the rail's only write. It records the call instead of scheduling anything, because a
-    // test proves the button asks, not that a deployment ran it.
+    // Issue #59: the power control's write. It records the call instead of ending anything, because
+    // a test proves the button asks, not that a deployment ran it. It is the only rail write that
+    // survives issue #60: the reading itself is main's, and the surface no longer names a function
+    // that does not exist.
     useMutation: (ref: object) => async (args: Record<string, never>) => {
       const name = referenced(ref)
-      if (name === 'lives:restartReading') state.restarts += 1
       if (name === 'lives:stopReading') {
         state.stopReads += 1
         return { stopped: true }
@@ -127,10 +124,6 @@ vi.mock('convex/react', () => {
       // T6: the scoped ticket. It is the one thing the renderer receives from the vendor's key and
       // the one thing it must never show, so the mock hands back a value a test can search for.
       if (name === 'lives:mintTicket') return { uniqueId: 'mundokawaii', token: 'jwt-token', expiresAt: 1_700_000_300_000 }
-      if (name === 'lives:startReading') {
-        state.startReads += 1
-        return { started: false, reason: 'offline' }
-      }
       if (name === 'recheck:recheck') {
         state.rechecks += 1
         if (state.holdRecheck) await state.holdRecheck
@@ -172,6 +165,7 @@ afterEach(() => {
     rejectsRecheck: false,
     holdRecheck: null,
     shopReconnectRequired: false,
+    stopReads: 0,
     opens: 0,
     appends: [],
   })
@@ -1505,14 +1499,12 @@ describe('panel — the live card regions', () => {
   // T7 (issue #60): the capture is now the socket in the main process, so the same control is what
   // cuts it, and it stops alongside the transmission that marks the live `STOPPED`.
   it('stops the reading when the power control closes the live', async () => {
-    state.startReads = 0
     state.stopReads = 0
     const { ingest } = renderWithSurface({ feed: NO_LIVE })
     await act(async () => {})
 
     fireEvent.click(openLiveButton())
     await act(async () => {})
-    const startedWhenOpened = state.startReads
     // Turning the live on is what opens the socket, once.
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
     expect(ingest.api.stop).not.toHaveBeenCalled()
@@ -1523,22 +1515,20 @@ describe('panel — the live card regions', () => {
     expect(state.stopReads).toBe(1)
     expect(ingest.api.stop).toHaveBeenCalledTimes(1)
     // Opening the viewer is what starts a reading; closing it never starts another one.
-    expect(state.startReads).toBe(startedWhenOpened)
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
   })
 
-  // R3.3 amendment: the rail must show the live the viewer opens, so the panel — not a command
-  // with a handle typed by hand — starts the shop's reading when it opens.
   // Issue #60: the reading starts with the power control and nowhere else. A panel that merely
-  // mounted has no viewer open, so neither the old Convex producer nor the new socket may start.
+  // mounted has no viewer open, so nothing may open a socket — and there is no Convex action left
+  // that could read a live behind the operator's back.
   it('does not start a reading just because the panel mounted', async () => {
-    state.startReads = 0
     const { ingest } = renderWithSurface({ feed: NO_LIVE })
 
     await act(async () => {})
 
-    expect(state.startReads).toBe(0)
     expect(ingest.api.start).not.toHaveBeenCalled()
+    // The only rail action left is the stop: the surface asks for nothing else on mount.
+    expect(state.stopReads).toBe(0)
   })
 
   // T6 (issue #60): what main hands over is normalised by the renderer, written through the public

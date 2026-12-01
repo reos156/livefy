@@ -120,17 +120,14 @@ export function timelineRows(items: TimelineItem[]): RailRow[] {
 
 // Both take no arguments on purpose: the shop is derived from the authenticated identity on the
 // server, so a caller cannot ask for another shop's comments (S6).
+//
+// And both are all that is left (issue #60): the Convex producer is gone, the socket lives in
+// Electron's main process, and a reference to a reading nobody can start is how two readings of the
+// same live come back.
 export const liveFeedFunctions = {
   feed: makeFunctionReference<'query', Record<string, never>, LiveFeed>('liveFeed:feed'),
-  restartReading: makeFunctionReference<'mutation', Record<string, never>, null>('lives:restartReading'),
-  // R3.3 amendment: the app starts the reading of the shop's own channel, so the rail can never
-  // show a live nobody is watching. It answers `started: false` when the channel is off the air or
-  // a reading already runs, which makes opening the panel again a no-op.
-  startReading: makeFunctionReference<'action', Record<string, never>, { started: boolean; reason?: string }>(
-    'lives:startReading',
-  ),
-  // The other half of the power control: closing the live surface closes the capture with it, so the
-  // rail never shows a live the operator stopped watching.
+  // The power control: closing the live surface closes the capture with it, so the rail never shows
+  // a live the operator stopped watching.
   stopReading: makeFunctionReference<'mutation', Record<string, never>, { stopped: boolean }>('lives:stopReading'),
 }
 

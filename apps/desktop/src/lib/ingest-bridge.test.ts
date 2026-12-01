@@ -100,6 +100,7 @@ function fakeTransport() {
 function build(overrides: {
   transport?: ReturnType<typeof fakeTransport>
   append?: (args: IngestWrite) => Promise<unknown>
+  finish?: (args: { liveId: string }) => Promise<unknown>
   mintTicket?: () => Promise<{ uniqueId: string; token: string; expiresAt: number }>
   open?: (args: { roomId: string }) => Promise<string>
 } = {}) {
@@ -107,6 +108,7 @@ function build(overrides: {
   const statuses: IngestStatus[] = []
   const appends: IngestWrite[] = []
   const rooms: string[] = []
+  const finished: string[] = []
   let mints = 0
 
   const bridge = createIngestBridge({
@@ -119,6 +121,12 @@ function build(overrides: {
       appends.push(args)
       transport.order.push(`append:${args.n}`)
       return overrides.append === undefined ? null : await overrides.append(args)
+    },
+    // Recorded before it answers, so a `finish` that throws is still counted as the one attempt.
+    finish: async ({ liveId }: { liveId: string }) => {
+      finished.push(liveId)
+      transport.order.push(`finish:${liveId}`)
+      return overrides.finish === undefined ? null : await overrides.finish({ liveId })
     },
     mintTicket: async () => {
       mints += 1
@@ -136,6 +144,7 @@ function build(overrides: {
     statuses,
     appends,
     rooms,
+    finished,
     mints: () => mints,
     last: () => statuses[statuses.length - 1],
   }
@@ -146,6 +155,15 @@ const reading = (session: string, roomId = 'room-7'): IngestEvent => ({
   session,
   state: 'reading',
   roomId,
+  buffered: 0,
+})
+
+/** Main reporting that the vendor announced the end of the stream. */
+const ended = (session: string): IngestEvent => ({
+  channel: 'status',
+  session,
+  state: 'ended',
+  reason: 'the vendor announced the end of the stream',
   buffered: 0,
 })
 
@@ -227,6 +245,72 @@ describe('ingest bridge — a write that fails is never acknowledged', () => {
     // Written twice at most: the retry from disk, or the held batch, never both.
     expect(appends.map(written => written.n)).toEqual([1, 1])
     expect(transport.order.filter(entry => entry === 'ack:1')).toEqual(['ack:1'])
+  })
+})
+
+describe('ingest bridge — the live is over', () => {
+  it('closes the transmission once and stops the session when main reports the end', async () => {
+    const { bridge, transport, finished, statuses, appends } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle(batch('s1', 1, [chat('m1', 'hola')]))
+    await bridge.handle(ended('s1'))
+
+    // The transmission is told, after the last batch was written, and the socket is cut.
+    expect(finished).toEqual(['live_1'])
+    expect(transport.stopped).toEqual(['s1'])
+    expect(transport.order).toEqual([
+      'start',
+      'attach:s1:live_1',
+      'pending',
+      'append:1',
+      'ack:1',
+      'finish:live_1',
+      'stop:s1',
+    ])
+    // The panel keeps saying how the reading ended, even though the session is gone.
+    expect(statuses[statuses.length - 1]).toMatchObject({ state: 'ended' })
+
+    // Nothing the forgotten session says afterwards is written anywhere.
+    await bridge.handle(batch('s1', 2, [chat('m2', 'tarde')]))
+    expect(appends.map(written => written.n)).toEqual([1])
+  })
+
+  // A closing live is not a write to insist on: a `finish` that fails is reported once and the
+  // session stops anyway. Retrying it would keep a session alive for a live that already ended.
+  it('reports a finish that fails and stops anyway, without retrying it', async () => {
+    const { bridge, transport, finished, statuses } = build({
+      finish: async () => {
+        throw new Error('no se pudo cerrar el live')
+      },
+    })
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle(ended('s1'))
+
+    expect(finished).toEqual(['live_1'])
+    expect(transport.stopped).toEqual(['s1'])
+    expect(statuses[statuses.length - 1]).toMatchObject({ state: 'ended', reason: 'no se pudo cerrar el live' })
+
+    // A second report of the same end has no session to act on: one attempt, ever.
+    await bridge.handle(ended('s1'))
+    expect(finished).toHaveLength(1)
+    expect(transport.stopped).toHaveLength(1)
+  })
+
+  // A live that ended before the vendor named a room has no transmission to close: there is
+  // nothing to say it ended, and inventing one would open a live just to close it.
+  it('stops a session that ended before any transmission was attached', async () => {
+    const { bridge, transport, finished, rooms } = build()
+
+    await bridge.start()
+    await bridge.handle(ended('s1'))
+
+    expect(rooms).toEqual([])
+    expect(finished).toEqual([])
+    expect(transport.stopped).toEqual(['s1'])
   })
 })
 

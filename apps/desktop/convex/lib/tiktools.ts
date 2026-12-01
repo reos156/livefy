@@ -139,6 +139,9 @@ export async function checkLive(args: {
  * shop's own handle, and a live without a room is `failed` rather than a guess — reading a room
  * nobody resolved is how the wrong channel ends up on the rail.
  */
+// Currently unused by the producer path: the reading no longer rotates windows, so nothing asks
+// mid-session whether a room is still on the air. Kept because it is a pure, tested capability a
+// later liveness check would use, and because the renderer's ticket path resolves the same row.
 export type LiveRoom =
   | { state: 'live'; roomId: string }
   | { state: 'offline' }

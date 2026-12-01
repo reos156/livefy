@@ -299,6 +299,49 @@ describe('main-process ingest reader', () => {
     expect(reader.status().state).toBe('reading')
   })
 
+  // The vendor announces the end of the stream inside the stream (v3.2), once, before the close it
+  // does not always send in time. Waiting for that close is what kept a reader pointed at a room
+  // that was already over, so the announcement itself is what ends the reading.
+  it('ends the reading when the vendor announces the end of the stream, keeping the frame', async () => {
+    const { reader, socket, deliver } = await reading()
+    const end = { event: 'streamEnd', data: {} }
+
+    socket.send(chat('last'))
+    socket.send(end)
+    await settle()
+
+    const status = reader.status()
+    expect(status.state).toBe('ended')
+    expect(typeof status.reason).toBe('string')
+    // Closed deliberately: the reader closes it instead of waiting for a close that may never come.
+    expect(socket.closed).toBe(true)
+
+    // The frame the vendor sent is in the record, ahead of the end that closed the reading.
+    expect(deliver).toHaveBeenCalledTimes(1)
+    expect(deliver.mock.calls[0][0].frames).toEqual([chat('last'), end])
+    expect(outbox.count()).toBe(0)
+
+    // Terminal: no ticket is asked for and no second socket is opened, not even hours later.
+    await settle(2 * 60 * 60_000)
+    expect(sockets).toHaveLength(1)
+    expect(reader.status().state).toBe('ended')
+  })
+
+  // A missing close is not the reader's problem: a socket that never sends the announcement keeps
+  // reading exactly as it did before the announcement existed.
+  it('keeps reading a live that says nothing about its end', async () => {
+    const mint = tickets(4, 4 * 60 * 60_000)
+    const { reader } = await reading({ ticket: mint.ticket })
+    const socket = sockets[0]
+
+    socket.send(chat('still here'))
+    await settle(30 * 60_000)
+
+    expect(reader.status().state).toBe('reading')
+    expect(socket.closed).toBe(false)
+    expect(sockets).toHaveLength(1)
+  })
+
   it('turns a socket error into a failed status without losing what is on disk', async () => {
     const { reader, socket } = await reading({ maxFrames: 1 })
     socket.send(chat('one'))

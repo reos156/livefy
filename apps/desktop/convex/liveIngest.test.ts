@@ -61,6 +61,9 @@ type AppendResult = {
 
 const open = makeFunctionReference<'mutation', { roomId: string }, Id<'lives'>>('liveIngest:open')
 const append = makeFunctionReference<'mutation', AppendArgs, AppendResult>('liveIngest:append')
+// B (issue #60): the end of the live, said by the renderer once main reports the vendor announced
+// it. It takes the transmission and nothing else — the shop comes from the identity.
+const finish = makeFunctionReference<'mutation', { liveId: Id<'lives'> }, null>('liveIngest:finish')
 
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
@@ -239,6 +242,67 @@ describe('liveIngest.open — the transmission belongs to the caller', () => {
     expect((await liveOf(t, secondLive))?.channelHandle).toBe('otra.cuenta')
     // Both are the same room, and that is not what tells them apart (S3).
     expect((await liveOf(t, secondLive))?.roomId).toBe(ROOM)
+  })
+})
+
+describe('liveIngest.finish — the transmission says the live is over', () => {
+  it('closes the caller’s transmission with the end of the stream, and touches nothing else', async () => {
+    const { t, liveId } = await seeded()
+    const before = await liveOf(t, liveId)
+    const asked = Date.now()
+
+    expect(await t.withIdentity(first).mutation(finish, { liveId })).toBeNull()
+
+    const after = await liveOf(t, liveId)
+    // The three fields the end of a live is written with, and not one line of the reading's own
+    // record moved: closing a live is not a write about what it said.
+    expect(after).toEqual({
+      ...before,
+      status: 'ended',
+      endedAt: expect.any(Number),
+      endReason: 'STREAM_END',
+    })
+    expect(after?.endedAt).toBeGreaterThanOrEqual(asked)
+    expect(await t.run(async ctx => ctx.db.query('liveComments').collect())).toHaveLength(0)
+  })
+
+  it('refuses another shop’s transmission with live-not-found and leaves it untouched', async () => {
+    const { t, liveId } = await seeded()
+    const before = await liveOf(t, liveId)
+
+    expect(await rejection(() => t.withIdentity(second).mutation(finish, { liveId }))).toEqual({
+      code: 'live-not-found',
+    })
+
+    // Not ended, not re-stamped: the other shop's live is exactly as it was.
+    expect(await liveOf(t, liveId)).toEqual(before)
+    expect((await liveOf(t, liveId))?.status).toBe('reconnecting')
+  })
+
+  it('refuses a transmission that does not exist', async () => {
+    const { t, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.delete(liveId))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(finish, { liveId }))).toEqual({
+      code: 'live-not-found',
+    })
+  })
+
+  it('refuses an anonymous caller and closes nothing', async () => {
+    const { t, liveId } = await seeded()
+
+    await expect(t.mutation(finish, { liveId })).rejects.toThrow(/Unauthorized|not authenticated/i)
+    expect((await liveOf(t, liveId))?.status).toBe('reconnecting')
+  })
+
+  // S3/S7: the shop is the identity's, so no argument can name another one.
+  it('accepts no shop from the client', async () => {
+    const { t, liveId, secondShop } = await seeded()
+    const extra = { shopId: secondShop }
+
+    // The validator has no such argument: the extra field is rejected before the handler runs.
+    await expect(t.withIdentity(first).mutation(finish, { liveId, ...extra })).rejects.toThrow()
+    expect((await liveOf(t, liveId))?.status).toBe('reconnecting')
   })
 })
 

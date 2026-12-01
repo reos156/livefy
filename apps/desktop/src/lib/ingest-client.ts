@@ -32,6 +32,7 @@ const ingestFunctions = {
   mintTicket: makeFunctionReference<'action', Record<string, never>, IngestTicket>('lives:mintTicket'),
   open: makeFunctionReference<'mutation', { roomId: string }, string>('liveIngest:open'),
   append: makeFunctionReference<'mutation', IngestWrite, unknown>('liveIngest:append'),
+  finish: makeFunctionReference<'mutation', { liveId: string }, unknown>('liveIngest:finish'),
 }
 
 /** What the power control drives, and what a surface may paint about the reading. */
@@ -49,11 +50,12 @@ export function useLiveIngest(): LiveIngest {
   const mintTicket = useAction(ingestFunctions.mintTicket)
   const openLive = useMutation(ingestFunctions.open)
   const appendBatch = useMutation(ingestFunctions.append)
+  const finishTransmission = useMutation(ingestFunctions.finish)
 
   // The current callables, read by the bridge when it needs them, so its identity never has to
   // change just because convex re-rendered.
-  const latest = useRef({ mintTicket, openLive, appendBatch })
-  latest.current = { mintTicket, openLive, appendBatch }
+  const latest = useRef({ mintTicket, openLive, appendBatch, finishTransmission })
+  latest.current = { mintTicket, openLive, appendBatch, finishTransmission }
 
   const transport = typeof window === 'undefined' ? undefined : window.livefyIngest
   const [status, setStatus] = useState<IngestStatus>(transport === undefined ? UNSUPPORTED : IDLE)
@@ -65,6 +67,9 @@ export function useLiveIngest(): LiveIngest {
       open: async ({ roomId }) => await latest.current.openLive({ roomId }),
       // Whatever the writer answers is the bridge's business only; the ack is what matters.
       append: async args => await latest.current.appendBatch(args),
+      // The vendor announced the end: the transmission is marked, which is what the rail reads to
+      // say «el live terminó» instead of leaving the last state on screen.
+      finish: async args => await latest.current.finishTransmission(args),
       mintTicket: async () => await latest.current.mintTicket({}),
       onStatus: setStatus,
     })

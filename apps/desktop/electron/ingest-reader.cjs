@@ -1,6 +1,8 @@
 // The socket half of the main-process reader (T4b, issue #60). It owns one vendor socket and one
 // durable outbox, and it decides nothing about what a frame means: frames are carried raw to the
-// consumer, which normalizes them with the module already proven over the real capture.
+// consumer, which normalizes them with the module already proven over the real capture. The two
+// things it reads for itself are the handshake (`roomInfo`, for the room the status reports) and
+// the end of the stream (`streamEnd`), because both are about this socket and not about a frame.
 //
 // Why it lives in main at all is the connection budget: the plan's sockets are counted per
 // connection and shared by every client, so one socket per live (this file) costs a fifth of what
@@ -17,6 +19,11 @@
 // number the outbox gave it.
 
 const VENDOR_SOCKET_URL = 'wss://api.tik.tools'
+// The vendor announces the end of a live inside the stream, once, before the close it does not
+// always send in time (https://tik.tools/docs v3.2, read 2026-12-01). Waiting for that close means
+// reading a room that is already over, so the announcement is what ends the reading.
+const STREAM_END_EVENT = 'streamEnd'
+const STREAM_END_REASON = 'the vendor announced the end of the stream'
 // A ticket minted with less than `reconnectBeforeMs` of life left has its reconnect moment in the
 // past, and honouring that literally would redial in a spin. The floor only applies then.
 const MIN_RECONNECT_MS = 1_000
@@ -70,6 +77,8 @@ const READING = 'reading'
 const RECONNECTING = 'reconnecting'
 const PAUSED = 'paused'
 const FAILED = 'failed'
+// Deliberately closed and terminal, unlike `idle`, which is the stopped reading a start can resume.
+const ENDED = 'ended'
 
 /**
  * One live's reader. `start` opens it, `stop` closes it, `status` answers where it stands; it never
@@ -209,6 +218,20 @@ function createReader(options = {}) {
   }
 
   /**
+   * The half of `catchUp` that waits for the replay: what a killed app left in the outbox goes out
+   * first, in its own order, and the frames that arrived meanwhile are counted in after it.
+   */
+  async function replayPending() {
+    if (replayDone) return true
+    if (!(await drainPending())) return false
+    replayDone = true
+    const waiting = queued
+    queued = []
+    for (const frame of waiting) acceptFrame(frame)
+    return true
+  }
+
+  /**
    * Hands every unacknowledged batch to the consumer, oldest first, and acknowledges each one after
    * the consumer took it. A `deliver` that throws leaves its batch — and every batch behind it — in
    * the outbox, untouched and unacknowledged; the next flush retries them in the same order, so a
@@ -265,19 +288,47 @@ function createReader(options = {}) {
   async function catchUp() {
     if (socket === null) return
     if (!replayDone) {
-      // What a killed app left in the outbox goes out first, in its own order. Frames that arrived
-      // meanwhile are still waiting in `queued`.
-      const replayed = await drainPending()
+      // Frames that arrived while the replay was running are still waiting in `queued`.
+      if (!(await replayPending())) return
       guardBuffer()
-      if (!replayed) return
-      replayDone = true
-      const waiting = queued
-      queued = []
-      for (const frame of waiting) acceptFrame(frame)
       return
     }
     await flushOnce()
     guardBuffer()
+  }
+
+  /**
+   * Closes the reading on purpose and for good (S1): no reconnection is scheduled, and a start is
+   * what would open a socket again. It is the deliberate close of `stop` with the difference that
+   * matters — the live is over, so the status says so instead of going back to `idle`.
+   */
+  function finish() {
+    if (!running) return
+    running = false
+    state = ENDED
+    reason = scrub(STREAM_END_REASON)
+    clearTimers()
+    detach()
+  }
+
+  /**
+   * The vendor said the stream is over. The frame that said it is already counted into the batch,
+   * so it is written to the disk and handed over before the socket goes: the last thing the vendor
+   * said is still part of the record.
+   */
+  function endOfStream() {
+    if (!running) return
+    schedule(async () => {
+      if (!running) return
+      // A stream that ends while the replay is still running is ordered like any other frame: what
+      // the outbox already holds goes out first.
+      await replayPending()
+      // A replay that could not go out has already made the reader `failed`, and that is the
+      // honest status: the row is on disk and nobody received it.
+      if (!running) return
+      await flushOnce()
+      finish()
+    })
   }
 
   function acceptFrame(frame) {
@@ -297,12 +348,16 @@ function createReader(options = {}) {
     }
     if (replayDone) {
       acceptFrame(frame)
-      return
+    } else {
+      queued.push(frame)
+      if (queued.length >= maxBuffered) {
+        pause(`consumer behind: ${queued.length} frames waiting for the replay`)
+        return
+      }
     }
-    queued.push(frame)
-    if (queued.length >= maxBuffered) {
-      pause(`consumer behind: ${queued.length} frames waiting for the replay`)
-    }
+    // The end of the live arrives as a frame and not as a close, and it is buffered above like any
+    // other frame before it ends the reading.
+    if (frameType(frame) === STREAM_END_EVENT) endOfStream()
   }
 
   function attach(current, mine) {

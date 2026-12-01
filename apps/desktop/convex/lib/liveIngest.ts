@@ -5,7 +5,7 @@
 //
 // It lives in `convex/` and not under `electron/` because the producer is a Convex action, and
 // Convex bundles only what is inside this directory: a CommonJS file elsewhere is not importable
-// from `liveProducer.ts`, so the proven logic moved here unchanged in behaviour.
+// from the main-process reader, so the proven logic moved here unchanged in behaviour.
 //
 // The four readings S5 keeps apart live here and nowhere else:
 //   `offline`        the channel has no live running (4404)              -> nothing to read
