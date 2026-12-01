@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "0t681j64",
+      "file": "02-ficha-del-activo.html",
+      "selector": "body > div:nth-of-type(2) > figure:nth-of-type(1) > div > div:nth-of-type(2)",
+      "excerpt": "En vivo Activo Vestido midi satinado $159.900 Negro y vino · tallas S a XL · 12 unidades Dejar de ofrecer Editar Otros productos 4 Blusa oversize en lino $89.900 Jean mom fit tiro alto $139.900 Conjunto deportivo top + legging $119.900 Blazer largo oversize $189.900 Arrastrá una fila sobre la ficha",
+      "comment": "me gusta la opcion de arrastrar el producto  a activo pero cuando haya muchos productos puede ser un poco dificil por eso me gustaria la opcion de un radio button",
+      "createdAt": "2026-12-01T17:41:15.123Z",
+      "status": "resolved",
+      "sentAt": "2026-12-01T17:41:15.149Z",
+      "resolvedAt": "2026-12-01T17:42:06.252Z",
+      "resolution": "Agregué un radio por producto (incluido el activo) como control principal de la oferta; arrastrar queda como atajo. Foco visible, borde del radio en --muted-foreground (5.74:1) y flechas/Tab documentados al pie."
+    }
+  ]
+}

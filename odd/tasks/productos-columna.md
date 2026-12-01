@@ -1,0 +1,44 @@
+# P1 — La columna Productos del panel (issue #74)
+
+Catálogo de productos propio de la tienda, persistido en Convex, que llena la columna Productos del panel. No depende de TikTok Shop: Colombia no lo tiene y el endpoint de reconciliación de TikTools es PRO+.
+Dirección de diseño elegida: `design/productos-columna/02-ficha-del-activo.html`.
+
+## Specs
+
+**S1 — La columna deja de ser un placeholder.** La columna `Productos` del panel lista los productos de la tienda del operador, tomados de Convex. Hoy sólo hay un recuadro que dice «Sin productos cargados. Se persisten en Convex.» y un botón «Crear» deshabilitado (`apps/desktop/src/panel.tsx`).
+
+**S2 — El radio es el control principal de la oferta; arrastrar es el atajo.** Pedido textual del humano sobre el artboard 02: «me gusta la opcion de arrastrar el producto  a activo pero cuando haya muchos productos puede ser un poco dificil por eso me gustaria la opcion de un radio button». Un grupo de radios `producto-activo`, uno por producto (la ficha lleva el marcado del activo, cada fila de la lista lleva el suyo), cambia la oferta. El radio es alcanzable con teclado (`Tab` entra al grupo, flechas mueven la selección) y el arrastre no es el único camino.
+
+**S3 — La ficha del producto activo.** Muestra el nombre, el precio, el detalle y dos acciones: «Dejar de ofrecer» y «Editar». Su encabezado dice «En vivo» junto al control del radio con la etiqueta «Activo».
+
+**S4 — La lista de respaldo.** Debajo de la ficha, un encabezado «Otros productos» con el conteo, y una fila por producto con nombre y precio. El activo no se repite en la lista.
+
+**S5 — Los estados vacíos dicen la consecuencia.** Ficha vacía: título «Nada se está ofreciendo», explicación «Un live sin producto activo no avisa a los leads de ningún cambio.» y la acción «Crear el primer producto». Catálogo vacío: «Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.»
+
+**S6 — Un solo producto activo por tienda.** Activar un producto desactiva el anterior en la misma transacción: nunca dos activos ni cero por un fallo a medias (criterio de aceptación del issue #74).
+
+**S7 — Validación en la frontera, sin escritura parcial.** Nombre no vacío con tope de longitud; precio guardado como entero en unidades menores dentro de rango, nunca como decimal de punto flotante; moneda de una lista cerrada. Un valor inválido se rechaza sin dejar fila ni modificar la existente (criterio del issue #74).
+
+**S8 — Aislamiento por tienda.** Un operador no puede leer ni mutar los productos de otra tienda: el intento devuelve error y no altera datos (criterio del issue #74).
+
+**S9 — Archivar conserva la fila.** Sacar un producto del catálogo es una marca, no un borrado: la fila queda y se distingue de una vigente.
+
+**S10 — La aceptación es humana.** La pantalla se ejercita en la app de escritorio después del espejo a Windows; un test automatizado no cuenta como aceptación. Contrato visual: tokens de `apps/desktop/src/styles.css`, primitivas instaladas en `apps/desktop/src/components/ui`, columna de panel sin superficie ni borde (sólo la hairline bajo su rótulo), ancho por defecto 320 px (`DEFAULT_WIDTHS` en `panel.tsx`).
+
+## Tasks
+
+| ID | Tarea | Specs | Ruta | Commit |
+|----|-------|-------|------|--------|
+| T1 | Tabla `products` en el schema con índices y validadores | S6, S7, S9 | writer | — |
+| T2 | Queries y mutaciones: listar, crear, editar, activar, archivar; ownership y único activo | S1, S6, S7, S8, S9 | writer | — |
+| T3 | Tests del backend: rechazo sin escritura, único activo, aislamiento por tienda | S6, S7, S8, S9 | writer | — |
+| T4 | La columna real en el panel: ficha, radios, lista, alta y estados | S1–S5, S10 | writer | — |
+| T5 | Tests de la columna en `panel.test.tsx` | S1–S5 | writer | — |
+
+## Log
+
+- L1 — Humano, textual: «listo, queria comprobar justo lo que me acabas de confirmar. Entonces procedamos con 1». «1» es la opción 1 de la conversación: catálogo propio en Convex, independiente de TikTok Shop y del país.
+- L2 — Issue #74 abierto y aprobado antes de tocar código, como exige `AGENTS.md`. Alcance completo en el issue; este documento lo hace ejecutable.
+- L3 — Humano eligió la dirección de implementación al lanzar el handoff del artboard `design/productos-columna/02-ficha-del-activo.html` («Implement the design artboard …»).
+- L4 — Humano, textual, sobre el artboard 02: «me gusta la opcion de arrastrar el producto  a activo pero cuando haya muchos productos puede ser un poco dificil por eso me gustaria la opcion de un radio button». Aplicado al artboard y convertido en S2: el radio pasa a ser el control principal y el arrastre queda como atajo.
+- L5 — Hecho verificado antes de diseñar: TikTok Shop no opera en Colombia (América = US, MX, BR); `GET /webcast/live-shop` es PRO+ en TikTools; ninguna muestra de `shopProduct*` existe en el repo ni en `node_modules`. Por eso el catálogo es nuestro y ninguna parte de este trabajo puede depender de esos eventos.
