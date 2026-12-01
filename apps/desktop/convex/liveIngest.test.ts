@@ -386,14 +386,15 @@ describe('liveIngest.finish — the transmission says the live is over', () => {
         updatedAt: 1,
       }),
     )
-    await t.run(async ctx => ctx.db.insert('lineupItems', { liveId, productId: product, order: 0 }))
+    await t.run(async ctx => ctx.db.insert('lineupItems', { shopId: firstShop, liveId, productId: product, order: 0 }))
     const before = await t.run(async ctx => ctx.db.query('lineupItems').collect())
     expect(before).toHaveLength(1)
 
     expect(await t.withIdentity(first).mutation(finish, { liveId })).toBeNull()
 
-    // Zero entries for that live, and the catalogue row is untouched: emptying the list is not an
-    // edit of the product.
+    // Zero entries for that live, and no prepared copy written in its place (S8): each live is
+    // assembled again, and the catalogue row is untouched — emptying the list is not an edit of the
+    // product.
     expect(await t.run(async ctx => ctx.db.query('lineupItems').collect())).toEqual([])
     expect(await t.run(async ctx => ctx.db.get(product))).toMatchObject({ name: 'Camisa de lino', quantity: 12 })
   })

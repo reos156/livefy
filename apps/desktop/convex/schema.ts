@@ -351,26 +351,39 @@ export default defineSchema({
     .index('by_shop', ['shopId'])
     .index('by_shop_status', ['shopId', 'status']),
 
-  // P3 (issue #76), S1: the products this transmission is selling, in their own order. The list
-  // belongs to one live and to no one else: `liveId` is required and every read is keyed by it, so a
-  // new live begins with no rows of its own instead of inheriting a shop-wide list — «cada
-  // transmisión tiene su propia lista arranca vacía y se vacía cuando termina». That is structural:
-  // there is no row a live could read that was not written for it.
+  // P3 (issue #76), S1, S8 (L12): the products this shop is preparing for a live, and the ones a live
+  // is selling, in their own order. One table for the list in its two states, told apart by `liveId`:
+  //   - **prepared** — no `liveId`. The list the catalogue assembles before the transmission: «en el
+  //     catálogo preparamos la lista de los productos para el live».
+  //   - **of a live** — the `liveId` of the transmission it belongs to. It starts as the prepared list
+  //     adopted by the write that opens the reading, and it is emptied by the write that ends that
+  //     live: «cada transmisión tiene su propia lista, arranca vacía y se vacía cuando termina».
+  //
+  // The shop is stored on every row (S8, reverting L8) because a prepared row has no live to deduce it
+  // from; it is resolved once at the boundary from the authenticated identity, so it cannot disagree
+  // with the live's `shopId` in a way this app produces.
   //
   // A row is an entry, not a copy (S2): the product stays the catalogue's, with its name, its price
-  // and its stock in exactly one place, and this table only says that this live offers it and in
-  // which position. The shop is not stored here on purpose — it is the live's, and the live already
-  // carries it, so the two cannot disagree.
+  // and its stock in exactly one place, and this table only says that the shop prepared it or that a
+  // live offers it, and in which position.
   lineupItems: defineTable({
-    liveId: v.id('lives'),
+    shopId: v.id('shops'),
+    // Absent means prepared — belonging to no transmission yet. Present is the live whose list this
+    // row is, and the ending of that live is what deletes it.
+    liveId: v.optional(v.id('lives')),
     productId: v.id('products'),
-    // The order the column paints. The server assigns it on insert — appended after the last entry
-    // of that live — so the operator never sends a position, exactly as `order` on the catalogue is
-    // not the client's to choose. It is the list's order, not the catalogue's.
+    // The order the column paints. The server assigns it on insert — appended after the last entry of
+    // that state — so the operator never sends a position, exactly as `order` on the catalogue is not
+    // the client's to choose. It is the list's order, not the catalogue's.
     order: v.number(),
   })
-    .index('by_live_order', ['liveId', 'order'])
-    // One entry per product per live: the pair is the identity a second add is recognised by, and
-    // what a removal and a membership check read.
-    .index('by_live_product', ['liveId', 'productId']),
+    // The shop's whole list in order, which is how the prepared rows are read: the index applies the
+    // order and the missing `liveId` is what selects the state.
+    .index('by_shop_order', ['shopId', 'order'])
+    // One entry per product per shop per state: the pair is what a second add is recognised by, what a
+    // removal reads, and what the offer checks to tell a row of this live from a merely prepared one.
+    .index('by_shop_product', ['shopId', 'productId'])
+    // One transmission's list in order, which is what the panel paints and what an ending deletes.
+    // A prepared row carries no `liveId`, so it belongs to no live's list and no ending can reach it.
+    .index('by_live_order', ['liveId', 'order']),
 })

@@ -105,7 +105,7 @@ export function productFailure(cause: unknown): string {
   const payload = (cause as { data?: ProductValidationPayload })?.data
   const code = payload?.code
   // P3 (issue #76), L3: the column's writes can also be refused by the live's list — offering a product
-  // that is not in it is the one it reaches (S4) — so both closed sets are translated here. `lineupNoLive`
+  // that is not in it is the one it reaches (S4) — so both closed sets are translated here. `lineupCopy`
   // is declared below because the list is a later concern than the catalogue; it is read at call time,
   // which is after both maps exist.
   const known = code === undefined
@@ -265,14 +265,14 @@ export const lineupFunctions = {
 }
 
 /**
- * The refusal codes of the live's list (P3, issue #76). They are not product rules: one is about a
- * transmission that is not happening and the other about a product that is not in its list, so they
- * carry their own sentences instead of the catalogue's.
+ * The refusal codes of the live's list (P3, issue #76). It is not a product rule but a rule of the list
+ * itself, so it carries its own sentence instead of the catalogue's. S8 (L12) removed the other code
+ * this set had — `lineup-no-live` — with the rule that produced it: assembling the list is what the
+ * catalogue does before a transmission, so no write to the list is refused for the absence of a live.
  */
-export type LineupCode = 'lineup-no-live' | 'product-not-in-lineup'
+export type LineupCode = 'product-not-in-lineup'
 
 const lineupCopy: Record<LineupCode, string> = {
-  'lineup-no-live': 'No hay un live en curso, así que no se sumó nada a ninguna lista y tu catálogo quedó igual. Sumar productos se habilita durante un live: reintentar ahora no lo cambia.',
   'product-not-in-lineup': 'Ese producto no está en la lista de este live, así que no se ofreció. Sumalo primero con «Sumar al live»: reintentar el mismo botón no lo va a ofrecer.',
 }
 

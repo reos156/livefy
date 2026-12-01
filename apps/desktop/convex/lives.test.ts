@@ -349,11 +349,31 @@ describe('lives.stopReading — the power control closes the capture', () => {
         updatedAt: 1,
       }),
     )
-    await t.run(async ctx => ctx.db.insert('lineupItems', { liveId, productId: product, order: 0 }))
+    await t.run(async ctx => ctx.db.insert('lineupItems', { shopId, liveId, productId: product, order: 0 }))
+    // S8: a prepared row belongs to no transmission, so no ending has anything to say about it —
+    // the shop keeps the list it is assembling for the next live.
+    const preparedNext = await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId,
+        name: 'Pantalón sastre',
+        description: 'Talla 32, color negro',
+        priceMinor: 12_500_000,
+        currency: 'COP',
+        quantity: 4,
+        active: false,
+        order: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    await t.run(async ctx => ctx.db.insert('lineupItems', { shopId, productId: preparedNext, order: 0 }))
 
     expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: true })
 
-    expect(await t.run(async ctx => ctx.db.query('lineupItems').collect())).toEqual([])
+    // The live's row is gone and the prepared one is exactly where it was, with no live behind it.
+    expect(await t.run(async ctx => ctx.db.query('lineupItems').collect())).toEqual([
+      expect.objectContaining({ shopId, productId: preparedNext, order: 0 }),
+    ])
     // Emptying the list is not an edit of the catalogue row it named.
     expect(await t.run(async ctx => ctx.db.get(product))).toMatchObject({ name: 'Camisa de lino', quantity: 12 })
   })

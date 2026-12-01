@@ -167,10 +167,10 @@ export const create = mutation({
     // P3 (issue #76), S5: the quick create keeps working during a live. A product created while the
     // shop is broadcasting is what the operator is about to show, so it leaves the catalogue **and**
     // the live's list — through the same append helper `lineup:add` uses, so it goes last there too
-    // and a create can never write an entry nobody asked for. With no live it only creates: there is
-    // no list to put it in (S1).
+    // and a create can never write an entry nobody asked for. With no live it only creates: the
+    // prepared list is assembled by moving products into it (S8), never as a side effect of a create.
     const live = await currentLive(ctx, shop._id)
-    if (live !== null) await appendToLineup(ctx, live._id, [productId])
+    if (live !== null) await appendToLineup(ctx, shop._id, live._id, [productId])
 
     return await saved(ctx, productId)
   },
@@ -229,10 +229,11 @@ export const activate = mutation({
     // already knows, so the new code never shadows one of the two that were there before it.
     const live = await currentLive(ctx, shop._id)
     if (live === null) liveRequired()
-    // P3 (issue #76), S4: only what is in this live's list can be offered. A product sitting in the
-    // catalogue but not listed for this transmission is refused here, before the first write, by its
-    // own code — without this the list would be decoration.
-    if ((await lineupEntry(ctx, live._id, product._id)) === null) notInLineup()
+    // P3 (issue #76), S4, S8 4: only what is in the list **of this live** can be offered. A product
+    // sitting in the catalogue but not listed for this transmission is refused here, before the
+    // first write, by its own code — and so is a product that is only in the shop's prepared list:
+    // choosing it is preparation, and offering it needs the row to belong to the live that is on air.
+    if ((await lineupEntry(ctx, shop._id, live._id, product._id)) === null) notInLineup()
 
     const now = Date.now()
     const active = await ctx.db

@@ -322,29 +322,36 @@ describe('the shop\'s own catalogue (P1, issue #74)', () => {
   })
 })
 
-describe('the live\'s list (P3, issue #76)', () => {
-  // S1: the list belongs to one transmission, so every row is keyed by its live and there is no
-  // shop-wide list that a new live would inherit. It carries its own order, because the column
-  // paints the list in the order the operator chose and not in the catalogue's.
-  it('keys each entry by the live it belongs to, with its own order', () => {
-    expect(fieldNames('lineupItems')).toEqual(['liveId', 'order', 'productId'])
+describe('the live\'s list, prepared before the transmission (P3, issue #76; S8)', () => {
+  // S8: the shop is on every row, because a prepared row has no live to reach it through, and the
+  // live is kept only when the row belongs to one. The order is the list's own, not the catalogue's,
+  // and the three indexes are the three questions the module asks: the shop's whole list in order,
+  // the entries of one product in one shop (one per state), and one transmission's list in order.
+  it('keys each entry by its shop, its live when it has one, and its own order', () => {
+    expect(fieldNames('lineupItems')).toEqual(['liveId', 'order', 'productId', 'shopId'])
     const { indexes } = schema.tables.lineupItems as unknown as {
       indexes: { indexDescriptor: string; fields: string[] }[]
     }
-    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live_order', 'by_live_product'])
-    expect(indexes[0].fields).toEqual(['liveId', 'order'])
-    expect(indexes[1].fields).toEqual(['liveId', 'productId'])
+    expect(indexes.map(index => index.indexDescriptor)).toEqual([
+      'by_shop_order',
+      'by_shop_product',
+      'by_live_order',
+    ])
+    expect(indexes[0].fields).toEqual(['shopId', 'order'])
+    expect(indexes[1].fields).toEqual(['shopId', 'productId'])
+    expect(indexes[2].fields).toEqual(['liveId', 'order'])
   })
 
-  // S1: the live is required. A row without one would be a list that survives a live ending, which
-  // is exactly what «se vacía con el live» forbids — so the field is not optional and no row can
-  // spell the state the model refuses.
-  it('requires the live on every entry and carries no archive mark to filter', () => {
+  // S8: the shop is required — a prepared row has no live to deduce it from — and the live is
+  // optional, because «preparada» is exactly the state of belonging to no transmission yet. Absence
+  // is a fact with a meaning, not a row waiting for a migration.
+  it('requires the shop on every entry, keeps the live optional and carries no archive mark', () => {
     const { fields } = schema.tables.lineupItems.validator as unknown as {
       fields: Record<string, { kind?: string; isOptional?: string } | undefined>
     }
 
-    expect(fields.liveId?.isOptional).toBe('required')
+    expect(fields.shopId?.isOptional).toBe('required')
+    expect(fields.liveId?.isOptional).toBe('optional')
     expect(fields.productId?.isOptional).toBe('required')
     expect(fields.order?.isOptional).toBe('required')
   })

@@ -3,9 +3,9 @@ import type { Infer, ObjectType } from 'convex/values'
 import { internalMutation, internalQuery } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import { counterFor, type LiveCounters } from './lib/liveIngest'
-import { isOver, liveConnection, type LiveConnectionState } from './lib/liveConnection'
+import { isOver, isReading as readingState, liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
-import { clearLineup, clearOffer } from './lib/products'
+import { adoptPreparedLineup, clearLineup, clearOffer } from './lib/products'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
 // has no `ctx.db`, so everything it read off the socket arrives here in batches through
@@ -249,6 +249,17 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   // own and leave a product offered with nobody watching.
   // P3 (issue #76), S1: the live's list ends with it, in the same batch. A list that outlived its live
   // would be the next transmission's, which is exactly what «cada live tiene su lista» forbids.
+  //
+  // S8 (L12): the other end of the same rule. The shop assembles its list **before** the transmission,
+  // so the write that turns a transmission into a live being read is the write that adopts it — this
+  // one, in this transaction, and never a follow-up that could fail on its own and leave the live on
+  // air with the prepared list behind it. The condition is the transition itself: the batches of a
+  // live that is already being read are the ordinary case and adopt nothing, and a batch that only
+  // reports a retry is not a live starting. The import is aliased because this module exports its
+  // own `isReading` question for the producer, and the two must not be confused.
+  if (readingState(nextStatus) && !readingState(live.status)) {
+    await adoptPreparedLineup(ctx, batch.shopId, batch.liveId)
+  }
   if (isOver(nextStatus)) {
     await clearOffer(ctx, batch.shopId, Date.now())
     await clearLineup(ctx, batch.liveId)

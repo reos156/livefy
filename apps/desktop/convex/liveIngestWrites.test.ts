@@ -223,12 +223,10 @@ async function offeredCatalogue(t: Test, shopId: Id<'shops'>) {
 const ROOM_ID = '7711752005601594113'
 
 /**
- * One catalogue product listed in one transmission (P3, S1). The list is the state every ending has
- * to empty, so it is written here instead of through `lineup:add`: this file exercises the writer,
- * not the module that lets an operator move a product to a list.
+ * One catalogue product of the shop, without any list entry: the row every case below starts from.
  */
-async function listed(t: Test, shopId: Id<'shops'>, liveId: Id<'lives'>, name = 'Camisa de lino') {
-  const productId = await t.run(async ctx =>
+async function productOf(t: Test, shopId: Id<'shops'>, name = 'Camisa de lino') {
+  return await t.run(async ctx =>
     ctx.db.insert('products', {
       shopId,
       name,
@@ -242,7 +240,27 @@ async function listed(t: Test, shopId: Id<'shops'>, liveId: Id<'lives'>, name = 
       updatedAt: 1,
     }),
   )
-  await t.run(async ctx => ctx.db.insert('lineupItems', { liveId, productId, order: 0 }))
+}
+
+/**
+ * One catalogue product listed in one transmission (P3, S1). The list is the state every ending has
+ * to empty, so it is written here instead of through `lineup:add`: this file exercises the writer,
+ * not the module that lets an operator move a product to a list.
+ */
+async function listed(t: Test, shopId: Id<'shops'>, liveId: Id<'lives'>, name = 'Camisa de lino') {
+  const productId = await productOf(t, shopId, name)
+  await t.run(async ctx => ctx.db.insert('lineupItems', { shopId, liveId, productId, order: 0 }))
+  return productId
+}
+
+/**
+ * One prepared entry (S8): the shop's list for the next transmission, with no live behind it. It is
+ * written by hand for the same reason as `listed` — the writer is what is under test, never the
+ * module that assembles the catalogue's list.
+ */
+async function prepared(t: Test, shopId: Id<'shops'>, name = 'Camisa de lino', order = 0) {
+  const productId = await productOf(t, shopId, name)
+  await t.run(async ctx => ctx.db.insert('lineupItems', { shopId, productId, order }))
   return productId
 }
 
@@ -990,4 +1008,124 @@ describe('the live’s list does not outlive the transmission (P3, S1)', () => {
 
     expect((await lineupOf(t)).map(row => row.productId)).toEqual([otherProduct, theirProduct])
   })
+
+  // S8: an ending empties the live's list and nothing else. A prepared row is not the ended live's
+  // — it belongs to no transmission — so the shop can keep preparing while its live is over, and
+  // the shop's next live is assembled from exactly what is left.
+  it('keeps the prepared rows of the shop and of every other shop while the live’s rows go', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const listedProduct = await listed(t, shopId, liveId)
+    const preparedProduct = await prepared(t, shopId, 'Pantalón sastre')
+    // A second shop, with no transmission at all: its prepared list is the case S8 names.
+    const otherShop = await t.run(async ctx =>
+      ctx.db.insert('shops', {
+        ownerId: 'https://fixture.clerk.accounts.dev|user_other',
+        name: 'Tienda Dos',
+        description: 'Ropa urbana',
+        categorySlugs: ['ropa-y-accesorios'],
+        paymentMethodSlugs: ['nequi'],
+        paymentData: [{ slug: 'nequi', value: '3001234567' }],
+        whatsapp: { dialCode: '+57', number: '3001234567' },
+        wizardCompletedAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    const theirPrepared = await prepared(t, otherShop, 'Cinturón de cuero')
+
+    await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+
+    expect(await lineupOf(t)).toEqual([
+      expect.objectContaining({ shopId, productId: preparedProduct }),
+      expect.objectContaining({ shopId: otherShop, productId: theirPrepared }),
+    ])
+    // The ended live's row is gone, and nothing of it was turned into a prepared copy: each live is
+    // assembled again, which is the consequence S8 assumes.
+    expect((await lineupOf(t)).map(row => row.productId)).not.toContain(listedProduct)
+    expect((await lineupOf(t)).every(row => row.liveId === undefined)).toBe(true)
+  })
 })
+
+// S8: preparing the list happens before the transmission, so the write that makes a transmission a
+// live being read is also the write that hands the shop's prepared rows to that live. It is the same
+// place the four endings empty the list from, which is why the list has exactly two moments in its
+// life: adopted when the reading opens, emptied when it ends.
+describe('a live starting adopts the shop’s prepared list (S8)', () => {
+  it('turns the prepared rows into the live’s rows in the batch that opens the reading', async () => {
+    const { t, shopId } = await seeded()
+    const one = await prepared(t, shopId, 'Camisa de lino', 0)
+    const two = await prepared(t, shopId, 'Pantalón sastre', 1)
+    // A transmission opened but not yet read: `reconnecting`, the state `openTransmission` writes.
+    const liveId = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: '7799999999999999900',
+      now: 1_796_000_000_000,
+    })
+    // A reconnect is not a live: the prepared list stays prepared while the reading is attempted.
+    expect((await lineupOf(t)).map(row => row.liveId)).toEqual([undefined, undefined])
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { comments: [commentOf('uuid-1', 'hola')] }))
+
+    // One transition: the comment was stored and the prepared rows became this live's rows, in the
+    // order the catalogue prepared them.
+    expect(await commentsOf(t, liveId)).toHaveLength(1)
+    expect((await lineupOf(t)).map(row => [row.productId, row.liveId, row.order])).toEqual([
+      [one, liveId, 0],
+      [two, liveId, 1],
+    ])
+  })
+
+  it('adopts the prepared rows after the ones the transmission already holds', async () => {
+    const { t, shopId } = await seeded()
+    const liveId = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: '7799999999999999901',
+      now: 1_796_000_000_000,
+    })
+    // A live being read again keeps what it already listed; the prepared row goes after it, never
+    // on the position it held in the prepared list.
+    const already = await listed(t, shopId, liveId, 'Camisa de lino')
+    const next = await prepared(t, shopId, 'Pantalón sastre', 0)
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId))
+
+    expect((await lineupOf(t)).map(row => [row.productId, row.liveId, row.order])).toEqual([
+      [already, liveId, 0],
+      [next, liveId, 1],
+    ])
+  })
+
+  it('adopts only the entries of the shop that started reading', async () => {
+    const { t, shopId } = await seeded()
+    const mine = await prepared(t, shopId, 'Camisa de lino')
+    const otherShop = await t.run(async ctx =>
+      ctx.db.insert('shops', {
+        ownerId: 'https://fixture.clerk.accounts.dev|user_other',
+        name: 'Tienda Dos',
+        description: 'Ropa urbana',
+        categorySlugs: ['ropa-y-accesorios'],
+        paymentMethodSlugs: ['nequi'],
+        paymentData: [{ slug: 'nequi', value: '3001234567' }],
+        whatsapp: { dialCode: '+57', number: '3001234567' },
+        wizardCompletedAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    const theirs = await prepared(t, otherShop, 'Cinturón de cuero')
+    const liveId = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: '7799999999999999902',
+      now: 1_796_000_000_000,
+    })
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId))
+
+    // The other shop's prepared list is untouched: adoption is scoped to the shop of the reading.
+    const adopted = new Map((await lineupOf(t)).map(row => [row.productId, row.liveId]))
+    expect(adopted.get(mine)).toBe(liveId)
+    expect(adopted.get(theirs)).toBeUndefined()
+  })
+})
+
