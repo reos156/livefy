@@ -108,7 +108,14 @@ export function timelineRows(items: TimelineItem[]): RailRow[] {
       })
       continue
     }
-    rows.push({ kind: 'comment', id: item.id, at: item.at, user: item.user, text: item.text })
+    if (item.kind === 'comment') {
+      rows.push({ kind: 'comment', id: item.id, at: item.at, user: item.user, text: item.text })
+      continue
+    }
+    // Anything else is a shape this build does not draw — a kind the deployment still serves from a
+    // release that is older than this bundle, for instance. Dropping it is what keeps a version skew
+    // from painting a row with a name and no content, which is how joins came back once after they
+    // had been removed.
   }
   return rows
 }
@@ -169,3 +176,5 @@ export function nameOf(user: RailUser | null): string {
   if (user === null) return 'Alguien'
   return user.nickname.trim() || user.handle.trim() || 'Alguien'
 }
+/** Exposed for the rail's tests: the shapes it can draw, so a stale deployment is provably ignored. */
+export const DRAWN_KINDS = ['comment', 'gift', 'like'] as const

@@ -1508,6 +1508,19 @@ describe('panel — the live card regions', () => {
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
   })
 
+  // A deployment older than this bundle can still serve a kind the rail no longer draws. It must be
+  // dropped, not painted: that skew once put join rows back on screen with a name and no text.
+  it('ignores a timeline kind this build does not draw', async () => {
+    const stale = { kind: 'member', id: 'm1', at: at(20, 46), user: railUser('valeria') } as never
+    renderWithSurface({ feed: readingFeed({ timeline: [stale] }) })
+
+    await act(async () => {})
+
+    const log = within(commentsRegion()).queryByRole('log')
+    expect(log).toBeNull()
+    expect(within(commentsRegion()).queryByText('valeria')).toBeNull()
+  })
+
   // The stale-reading heal: an app closed from a terminal leaves its transmission `connected`, and
   // the rail would show those old comments as if they were arriving. It closed silently once
   // because it was gated on the dashboard's `liveConnection`, which is always null — this test is
