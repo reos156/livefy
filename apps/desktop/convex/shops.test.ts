@@ -367,6 +367,69 @@ it('refuses an invalid channel and leaves the stored shop, its channel included,
   expect(rows[0].tiktokBotHandle).toBe('balespi.import1')
 })
 
+describe('the currency of the shop (S11)', () => {
+  // A shop stored before this field existed declared no currency, and the catalogue still has to
+  // be priced in one: absent is read as `COP`, never as an error the operator has to clear first.
+  it('reads the currency of a shop that never declared one as the default', async () => {
+    const t = await seeded()
+
+    const shop = await t.withIdentity(first).mutation(completeWizard, wizardInput)
+
+    expect(shop.currency).toBe('COP')
+    expect(await t.withIdentity(first).query(current, {})).toMatchObject({ currency: 'COP' })
+    // The default is a reading and not a write: the row keeps the silence it was created with, so
+    // a later change of the default is a change of what every undeclared shop means.
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].currency).toBeUndefined()
+  })
+
+  it('stores a declared currency normalized to the code of the closed list', async () => {
+    const t = await seeded()
+
+    const shop = await t.withIdentity(first).mutation(completeWizard, { ...wizardInput, currency: ' mxn ' })
+
+    expect(shop.currency).toBe('MXN')
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].currency).toBe('MXN')
+  })
+
+  it('leaves the stored currency alone when a later completion omits it', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+    await caller.mutation(completeWizard, { ...wizardInput, currency: 'BRL' })
+
+    // The wizard's later completions carry no currency — the ordinary case is a screen that does
+    // not send the field at all — and omitting it must not reset the shop to the default.
+    const edited = await caller.mutation(completeWizard, { ...wizardInput, name: 'Tienda Dos' })
+
+    expect(edited.currency).toBe('BRL')
+    expect(edited.name).toBe('Tienda Dos')
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].currency).toBe('BRL')
+  })
+
+  it('refuses a currency outside the closed list and writes nothing', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+    const before = await caller.mutation(completeWizard, { ...wizardInput, currency: 'BRL' })
+    const rowsBefore = await t.run(async ctx => ctx.db.query('shops').collect())
+
+    // `EUR` and the three-letter code of a market this app does not serve, an empty value and prose
+    // are all outside the list: the field is a code, not text.
+    for (const currency of ['EUR', '   ', 'pesos']) {
+      expect(await rejection(() => caller.mutation(completeWizard, {
+        ...wizardInput,
+        name: 'Tienda Dos',
+        currency,
+      }))).toEqual({ code: 'shop-currency-invalid', field: 'currency' })
+    }
+
+    // Nothing was written: not the refused currency, and not the name that travelled with it.
+    expect(await caller.query(current, {})).toEqual(before)
+    expect(await t.run(async ctx => ctx.db.query('shops').collect())).toEqual(rowsBefore)
+  })
+})
+
 describe('platform-owned bot number', () => {
   it('preserves the WhatsApp bot number the platform set and never takes it from the client', async () => {
     const t = await seeded()

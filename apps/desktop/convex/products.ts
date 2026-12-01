@@ -5,11 +5,12 @@ import type { Id } from './_generated/dataModel'
 import {
   currentProduct,
   ownedProduct,
-  productCurrency,
   productDescription,
   productName,
   productPrice,
+  productQuantity,
   productView,
+  shopCurrency,
   shopOf,
   toView,
 } from './lib/products'
@@ -30,13 +31,17 @@ import {
 // A new product is not activated on creation on purpose (S6): offering is its own transition, so a
 // create never changes what the shop is offering behind the operator's back.
 
-/** Everything a caller states about a product, validated before the first write can happen (S7). */
-function validated(input: { name: string; description: string; priceMinor: number; currency: string }) {
+/**
+ * Everything a caller states about a product, validated before the first write can happen (S7).
+ * `currency` is absent on purpose (S11): the shop decides it, so there is nothing a client could
+ * state about it that the backend would read.
+ */
+function validated(input: { name: string; description: string; priceMinor: number; quantity: number }) {
   return {
     name: productName(input.name),
     description: productDescription(input.description),
     priceMinor: productPrice(input.priceMinor),
-    currency: productCurrency(input.currency),
+    quantity: productQuantity(input.quantity),
   }
 }
 
@@ -78,7 +83,11 @@ export const create = mutation({
     description: v.string(),
     // Minor units, integer: the screen formats 89.900 COP from `8990000` and never the reverse.
     priceMinor: v.number(),
-    currency: v.string(),
+    // Units on hand, a whole number zero or more (S12).
+    quantity: v.number(),
+    // Accepted and never read (S11): Convex refuses an undeclared field and the renderer still sends
+    // this one; the argument is removed when no client sends it.
+    currency: v.optional(v.string()),
   },
   returns: productView,
   handler: async (ctx, args) => {
@@ -97,6 +106,8 @@ export const create = mutation({
     const productId = await ctx.db.insert('products', {
       ...input,
       shopId: shop._id,
+      // S11: the shop's money, resolved server-side, is the only source of this column.
+      currency: shopCurrency(shop),
       active: false,
       order: (last?.order ?? -1) + 1,
       createdAt: now,
@@ -117,7 +128,10 @@ export const update = mutation({
     name: v.string(),
     description: v.string(),
     priceMinor: v.number(),
-    currency: v.string(),
+    // Units on hand, a whole number zero or more (S12).
+    quantity: v.number(),
+    // Accepted and never read: see `create` (S11).
+    currency: v.optional(v.string()),
   },
   returns: productView,
   handler: async (ctx, args) => {
@@ -125,6 +139,10 @@ export const update = mutation({
     const { product } = await ownedProduct(ctx, args.productId)
     currentProduct(product)
 
+    // The currency is recorded when the product is created and this transition leaves it alone
+    // (S11): a price is a number in the money it was recorded in, and re-labelling it from `COP` to
+    // `MXN` without converting a unit is showing a wrong amount. A catalogue created under one
+    // currency keeps each price in it; only a new product takes the shop's current one.
     await ctx.db.patch(product._id, { ...input, updatedAt: Date.now() })
     return await saved(ctx, product._id)
   },
