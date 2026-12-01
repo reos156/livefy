@@ -46,6 +46,10 @@ Shipping files is not deploying a backend. The `convex/` functions reach an envi
 - **A merged scope is cleaned up and everything realigns to `main`.** Deleting the PR branch on GitHub is not proof it happened: a stale remote ref once reported a delete that had not occurred, and a local branch outlives its merge silently. After the merge, delete the remote branch with `git -C <absolute worktree path> push <named-https-remote> --delete <branch>`, delete the local one, and align local `main` to the updated `https-origin/main` with a fast-forward (`git -C <absolute worktree path> merge --ff-only https-origin/main`), never a `reset --hard`; then cut the next scope from that aligned `main`. Read back the branch list and confirm only `main` remains, so a merged scope leaves no half-alive branch behind.
 - **One branch per scope, delivered as one pull request.** Cut each scope from an updated remote `main` (`git switch -c <type>/<scope> https-origin/main`), deliver it as its own PR, and merge it — once the human approves — before starting the next scope. The access milestone shipped as one branch with 78 commits and roughly 17k changed lines; that shape is acceptable only to close an already-verified milestone and never as the default, because a diff of that size is approved rather than reviewed and a rollback stops being surgical. Keep a branch short-lived, never stack dependent branches (schema → wizard → dashboard is a sequence of merges, not a chain of branches), and keep a work unit that lands on a high-risk item in its own commit so a reviewer can take it alone. A scope may span several units when it closes in days and stays reviewable. Reuse the sequential worktree and switch branches; open a separate worktree only for scopes that truly run in parallel.
 
+## Git and GitHub — learned the hard way
+- **Deleting a pull request's base branch closes the child PR.** Retarget the child to `main` first, then delete the base.
+- **Only `Closes #N` closes an issue on merge.** A Spanish equivalent in the PR body reads well and closes nothing.
+
 <!-- BEGIN:turborepo-agent-rules -->
 
 # This is NOT the Turborepo you know
