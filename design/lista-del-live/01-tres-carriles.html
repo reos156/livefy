@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Lista del live — kanban de tres carriles</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477);
+    --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; font-size: 14px; line-height: 1.45; }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .brand span { font-weight: 500; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .nav svg { flex: none; }
+
+  main { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .page-head { display: flex; align-items: baseline; gap: 10px; }
+  .page-head h1 { margin: 0; font-size: 1.0625rem; font-weight: 500; }
+  .page-head .live { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--muted-foreground); }
+  .page-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+  .page-head .right { margin-left: auto; display: flex; gap: 8px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-ghost { color: var(--muted-foreground); padding: 0 8px; }
+  .btn-sm { height: 24px; font-size: 0.75rem; padding: 0 8px; }
+
+  /* Three lanes, because the domain has three states and one of them only exists during a live. */
+  .board { display: grid; grid-template-columns: 1.15fr 1fr 0.85fr; gap: 12px; min-height: 0; flex: 1; }
+  .lane { border: 1px solid var(--border); border-radius: var(--radius-xl); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .lane.offering { border-color: var(--foreground); }
+  .lane-head { display: flex; align-items: baseline; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+  .lane-head h2 { margin: 0; font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); font-weight: 500; }
+  .lane-head .n { margin-left: auto; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .cards { padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+
+  .card { border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--card); padding: 10px; display: flex; flex-direction: column; gap: 3px; cursor: grab; }
+  .card:hover { background: var(--muted); }
+  .card .name { font-size: 0.8125rem; font-weight: 500; margin: 0; }
+  .card .meta { font-size: 0.75rem; color: var(--muted-foreground); margin: 0; font-variant-numeric: tabular-nums; }
+  .card .price { font-variant-numeric: tabular-nums; }
+  .card.hero { background: var(--card); border-color: transparent; box-shadow: 0 0 0 2px var(--foreground); padding: 12px; }
+  .card.hero .name { font-size: 0.9375rem; }
+  .card.hero .price { font-size: 1.0625rem; }
+  .card .actions { display: flex; gap: 6px; padding-top: 4px; }
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; background: var(--primary); color: var(--primary-foreground); }
+  .empty-lane { margin: 10px; padding: 16px 12px; border: 1px dashed var(--border); border-radius: var(--radius-lg); text-align: center; font-size: 0.75rem; color: var(--muted-foreground); }
+  .lane-note { padding: 0 12px 12px; font-size: 0.75rem; color: var(--muted-foreground); margin: 0; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav current" aria-current="page"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Panel</div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Leads<span class="tag">pronto</span></div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2z"/></svg>Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v3"/><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg>Productos</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11H3z"/></svg>Tienda</div>
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <h1>Productos</h1>
+      <span class="live"><span class="dot" aria-hidden="true"></span>Live en curso · El Container Variedades</span>
+      <div class="right"><button class="btn btn-primary" type="button">Nuevo</button></div>
+    </header>
+
+    <div class="board">
+      <section class="lane" aria-labelledby="l1">
+        <div class="lane-head"><h2 id="l1">Catálogo</h2><span class="n">5</span></div>
+        <div class="cards">
+          <article class="card"><p class="name">Faja moldeadora alta</p><p class="meta"><span class="price">$ 89.900 COP</span> · 24 unidades</p></article>
+          <article class="card"><p class="name">Vestido midi satinado</p><p class="meta"><span class="price">$ 159.900 COP</span> · 6 unidades</p></article>
+          <article class="card"><p class="name">Blusa oversize en lino</p><p class="meta"><span class="price">$ 89.900 COP</span> · 18 unidades</p></article>
+          <article class="card"><p class="name">Conjunto deportivo top + legging</p><p class="meta"><span class="price">$ 119.900 COP</span> · 12 unidades</p></article>
+          <article class="card"><p class="name">Blazer largo oversize</p><p class="meta"><span class="price">$ 189.900 COP</span> · 3 unidades</p></article>
+        </div>
+        <p class="lane-note">Arrastrá una tarjeta a «En este live» para tenerla a mano sin ofrecerla todavía.</p>
+      </section>
+
+      <section class="lane" aria-labelledby="l2">
+        <div class="lane-head"><h2 id="l2">En este live</h2><span class="n">2</span></div>
+        <div class="cards">
+          <article class="card"><p class="name">Peluche Sencillo</p><p class="meta"><span class="price">$ 35.000 COP</span> · 40 unidades</p></article>
+          <article class="card"><p class="name">Squishy Queso</p><p class="meta"><span class="price">$ 25.000 COP</span> · 10 unidades</p></article>
+        </div>
+        <p class="lane-note">Sólo esta lista llega a la columna del live. Al terminar la transmisión se vacía.</p>
+      </section>
+
+      <section class="lane offering" aria-labelledby="l3">
+        <div class="lane-head"><h2 id="l3">Ofreciéndose</h2><span class="n">1</span></div>
+        <div class="cards">
+          <article class="card hero">
+            <span class="badge">En vivo</span>
+            <p class="name">Squishy Queso</p>
+            <p class="meta"><span class="price">$ 25.000 COP</span> · 10 unidades</p>
+            <div class="actions"><button class="btn btn-outline btn-sm" type="button">Dejar de ofrecer</button></div>
+          </article>
+        </div>
+        <p class="lane-note">Una sola tarjeta. Sin live esta columna no existe: nada puede estar ofreciéndose.</p>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

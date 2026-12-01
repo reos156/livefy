@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "lnmdeykd",
+      "file": "02-dos-carriles-oferta-fijada.html",
+      "selector": "body > div > main",
+      "excerpt": "Productos Live en curso · El Container Variedades Nuevo CATÁLOGO 5 productos foto Faja moldeadora alta $ 89.900 COP · 24 unidades Control suave, tallas S a XL Sumar al live foto Vestido midi satinado $ 159.900 COP · 6 unidades Sumar al live foto Blusa oversize en lino $ 89.900 COP · 18 unidades Suma",
+      "comment": "me gusta esta pero puedes incluir este diseño de las tarjetas, en la parte de abajo de las tarjetas despues del separador pueden ir las acciones de editar y archivar",
+      "createdAt": "2026-12-01T21:23:47.102Z",
+      "status": "resolved",
+      "sentAt": "2026-12-01T21:23:47.122Z",
+      "resolvedAt": "2026-12-01T21:26:30.587Z",
+      "screenshot": ".screenshots/lnmdeykd.png",
+      "resolution": "Rediseñé las tarjetas al estilo del ejemplo: precio y estado arriba, título, descripción, chips, y detrás de la hairline «Editar» y «Archivar» con la acción del carril alineada a la derecha."
+    }
+  ]
+}

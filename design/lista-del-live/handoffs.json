@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-dos-carriles-oferta-fijada.html",
+  "handoffs": {
+    "02-dos-carriles-oferta-fijada.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-01T21:23:45.389Z",
+      "startedAt": "2026-12-01T21:24:11.583Z",
+      "implementedAt": null,
+      "note": "Arrancando P3: la lista por live en el backend (tabla, sumar/quitar, ofrecer sólo lo listado, limpieza al terminar), después los dos carriles y la columna sin «Editar»."
+    }
+  }
+}

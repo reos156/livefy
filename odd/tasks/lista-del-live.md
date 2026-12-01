@@ -1,0 +1,44 @@
+# P3 — La lista del live (issue #76)
+
+El catálogo administra y la lista del live elige. La pantalla del catálogo pasa a ser un tablero kanban de dos carriles —catálogo y «En este live», con la oferta fijada arriba del carril del live— y la columna del panel deja de mostrar el catálogo entero y deja de editar.
+Dirección de diseño elegida: `design/lista-del-live/02-dos-carriles-oferta-fijada.html`.
+
+## Specs
+
+**S1 — La lista pertenece a un live.** Cada transmisión tiene su propia lista de productos, con orden. Arranca vacía cuando el live empieza y **se vacía cuando termina**. Decisiones del humano: «Es de cada live» y «Se vacía con el live».
+
+**S2 — La columna del panel muestra sólo la lista.** Nada del catálogo entero: sólo los productos elegidos para esta transmisión, en su orden, y desde ahí se ofrece.
+
+**S3 — «Editar» desaparece de la columna.** Editar es del catálogo. La columna ofrece y deja de ofrecer; para cambiar un producto hay un camino al catálogo que no interrumpe el live (verificado: entrar al catálogo no detiene la lectura, L6 del issue #76).
+
+**S4 — Sólo lo que está en la lista se puede ofrecer.** Ofrecer un producto que no está en la lista de este live se rechaza con su propio código. Sin esto, la lista sería decorativa.
+
+**S5 — El alta rápida sigue sirviendo.** Crear un producto durante un live lo deja en el catálogo **y** en la lista de ese live.
+
+**S6 — Kanban de dos carriles.** El catálogo y la lista del live se ven a la vez, se mueven productos entre ambos, y la oferta se lee fijada arriba del carril del live en vez de ser una columna propia. Arrastrar no es el único camino: cada tarjeta lleva su acción.
+
+**S7 — Aceptación humana.** La pantalla se ejercita en la app de escritorio después del espejo; un test no cuenta como aceptación.
+
+## Tasks
+
+| ID | Tarea | Specs | Ruta | Commit |
+|----|-------|-------|------|--------|
+| L1 | Backend: tabla de la lista, consulta, sumar y quitar, ofrecer sólo lo listado, y limpieza al terminar el live | S1, S2, S4, S5 | writer | — |
+| L2 | La pantalla kanban de dos carriles con el detalle del producto | S6 | writer | — |
+| L3 | La columna del panel: sólo la lista, sin «Editar», con camino al catálogo | S2, S3 | writer | — |
+| L4 | Tests de las tres piezas | S1–S6 | writer | — |
+| L5 | Verificación del padre, deploy, espejo y aceptación | S7 | padre | — |
+
+## Log
+
+- L1 — Humano, textual: «quiero que cambiemos el boton de editar porque solo se puede editar desde el catalogo. Te pregunto porque cuando se esta en el live si se entra al catalogo se termina el live, tambien no todo el catalogo deberia mostrarse en el live sino desde el catalogo poder mover a una lista de productos para el live, dame unos diseños me gusta el estilo kanban para que lo tengas en cuentas asi aprovechamos todo el espacio de esta pantalla».
+- L2 — Respuesta verificada a su pregunta: entrar al catálogo **no** termina el live. No hay limpieza de desmontaje que detenga la lectura (`apps/desktop/src/live.tsx`, sin `return () =>` que pare), la única parada por acción es `toggle()` (`live.tsx:161-172`) y el socket vive en el proceso principal detrás de `window.livefyIngest` (`src/lib/ingest-client.ts:92-101`).
+- L3 — Issue #76 abierto y aprobado antes de cualquier código.
+- L4 — Decisiones del humano: lista **de cada live**; **se vacía** al terminar.
+- L5 — Dirección elegida: `02-dos-carriles-oferta-fijada.html` (dos carriles con la oferta fijada arriba), entre tres propuestas kanban en el canvas.
+- L6 — Humano, textual: «de aqui tome el ejemplo que te pase https://shadcnstudio.com/docs/components/kanban?base=base recuerda usar los componentes de shadcn, y debe tener la opcion drag and drop y de un boton de enviar todos tambien». Tres consecuencias:
+  1. **La tarjeta sigue la forma del ejemplo** (precio + chip de estado arriba, título, descripción, chips, hairline y acciones al pie), ya aplicada al artboard en L5.
+  2. **El tablero necesita arrastrar y soltar** de verdad. Decisión del padre: `@dnd-kit/core` + `@dnd-kit/sortable` (peer `react >=16.8`, compatible con el React 19 del proyecto), no eventos nativos de HTML5 ni un `div` arrastrable hecho a mano; la premisa del repo prohíbe inventar el control cuando existe la pieza. **Esto cambia `package.json` y el lockfile: el lado Windows necesita instalar antes de correr.**
+  3. **«Enviar todos»**: una acción de bloque en el carril del catálogo que suma al live todo lo que falta. Se agregó al contrato del backend como `lineup:addAll` (sin argumentos, con `lineup-no-live`, no-op si no falta nada, en orden de presentación).
+- L7 — El arrastre nunca es el único camino: cada tarjeta conserva su botón, y «Editar» abre el detalle sobre el tablero en vez de sacar al operador de la pantalla.
+- L8 — Humano, textual: «y en el esquema de la bd no seria ideal crear una tabla aparte donde este relacionado la tienda, el live y los productos, o no se como lo planteaste». Respuesta: `lineupItems` **es** esa tabla, con dos de las tres claves — `liveId` + `productId` + `order` — porque la tienda se alcanza por `lives.shopId` y `products.shopId` y cada mutación la verifica (`shopOf` → `currentLive` → `ownedProduct`). Guardar `shopId` habría dado una segunda verdad que la base no puede validar, con el costo real de una migración futura si se desincroniza. Humano: «dejemoslo asi, era una consulta solamente». Decisión registrada: la tabla queda sin `shopId`; si alguna vez hace falta el historial de listas por tienda, se agrega con una única función que escriba la fila y un índice por tienda.

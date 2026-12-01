@@ -7,8 +7,8 @@
       "queued": false,
       "sentAt": "2026-12-01T19:34:04.250Z",
       "startedAt": "2026-12-01T19:34:22.474Z",
-      "implementedAt": "2026-12-01T20:01:00.799Z",
-      "note": "Implementado: /app/products con lista maestra y detalle, conmutador En catálogo/Archivados, crear/editar/archivar/restaurar, y el alta rápida del panel limitada a un live conectado y leyendo. 1133 tests verdes, deploy a dev y espejo hechos; falta tu aceptación."
+      "implementedAt": "2026-12-01T20:45:58.152Z",
+      "note": "Cerrado S9: sin live la columna no dibuja «En vivo» ni habilita ofrecer, el backend rechaza activar sin transmisión y la oferta se limpia al terminar el live. Deploy hecho, dato sucio corregido (1 producto) y espejo aplicado."
     }
   }
 }
