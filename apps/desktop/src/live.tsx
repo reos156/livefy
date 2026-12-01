@@ -235,6 +235,19 @@ export function LiveColumn({ live, liveConnection }: {
   liveConnection: LiveConnection | null
 }) {
   const { status, report, setVisible } = live
+  // A transmission left `connected` by a run that ended without the power control — the app closed,
+  // the machine crashed — is not a reading. Nothing is reading when this panel mounts, so the row is
+  // closed once, and the rail says the reading stopped instead of presenting old comments as live.
+  // It heals in one render and never fights a reading the operator starts afterwards.
+  const stopReading = useMutation(liveFeedFunctions.stopReading)
+  const healed = useRef(false)
+  useEffect(() => {
+    if (healed.current) return
+    if (live.ingest.status.state !== 'idle') return
+    if (liveConnection !== 'connected' && liveConnection !== 'reconnecting') return
+    healed.current = true
+    void stopReading({}).catch(() => undefined)
+  }, [live.ingest.status.state, liveConnection, stopReading])
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
