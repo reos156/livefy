@@ -33,6 +33,10 @@ type ClientProductInput = ProductInput & { currency?: string }
 // «Archivado» apart (S3): `null` is a current product, a number is when it was archived.
 type CatalogueProduct = Product & { archivedAt: number | null }
 
+// The six states a transmission can be in, as `lib/liveConnection` publishes them: the catalogue
+// reads the same names and invents none (S9).
+type LiveStatus = 'connected' | 'reconnecting' | 'offline' | 'suspended-risk' | 'disconnected' | 'ended'
+
 const list = makeFunctionReference<'query', Record<string, never>, Product[]>('products:list')
 const catalogue = makeFunctionReference<'query', Record<string, never>, CatalogueProduct[]>('products:catalogue')
 const create = makeFunctionReference<'mutation', ClientProductInput, Product>('products:create')
@@ -41,6 +45,13 @@ const activate = makeFunctionReference<'mutation', { productId: Id<'products'> }
 const deactivate = makeFunctionReference<'mutation', { productId: Id<'products'> }, Product>('products:deactivate')
 const archive = makeFunctionReference<'mutation', { productId: Id<'products'> }, Product>('products:archive')
 const restore = makeFunctionReference<'mutation', { productId: Id<'products'> }, CatalogueProduct>('products:restore')
+// S9.4 (L13): the one-off correction of offers written before the rule. Internal and
+// argument-free, so it is declared here the way the other references are.
+const clearOffersWithoutLive = makeFunctionReference<
+  'mutation',
+  Record<string, never>,
+  { cleared: number; shops: number }
+>('products:clearOffersWithoutLive')
 
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
@@ -78,6 +89,54 @@ async function twoShops() {
   const mine = await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier)))
   const theirs = await t.run(async ctx => ctx.db.insert('shops', shopRow(second.tokenIdentifier)))
   return { t, mine, theirs }
+}
+
+/**
+ * A transmission of the shop (S9). `connected` is exactly «connected and reading» in the six-value
+ * vocabulary of `lib/liveConnection` — the state `liveIngestWrites` writes when the handshake
+ * arrives — so the fixture writes the stored half of what the panel's own gate reads from main.
+ */
+async function liveOf(t: Test, shopId: Id<'shops'>, status: LiveStatus = 'connected') {
+  return await t.run(async ctx =>
+    ctx.db.insert('lives', {
+      shopId,
+      roomId: '7665123456789012345',
+      channelHandle: 'balespi.import1',
+      status,
+      startedAt: 1_000,
+    }),
+  )
+}
+
+// The transmission states that are not «connected and reading»: the attempt, and the four endings
+// of the one list in `lib/liveConnection` (`reconnecting` retries; the other four do not).
+const notReading: LiveStatus[] = ['reconnecting', 'offline', 'ended', 'disconnected', 'suspended-risk']
+
+/**
+ * A product row written by hand. The data the rule forbids — an offer with no live — can only be
+ * represented by a write that bypassed `activate`, which is exactly what a row stored before S9
+ * is, and it is also what the one-off correction below has to find.
+ */
+async function stored(
+  t: Test,
+  shopId: Id<'shops'>,
+  input: ProductInput,
+  overrides: { active?: boolean; order?: number } = {},
+) {
+  const productId = await t.run(async ctx =>
+    ctx.db.insert('products', {
+      shopId,
+      ...input,
+      currency: 'COP',
+      active: overrides.active ?? false,
+      order: overrides.order ?? 0,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  )
+  const row = await t.run(async ctx => ctx.db.get(productId))
+  if (row === null) throw new Error('the fixture row was not stored')
+  return row
 }
 
 // 89.900 COP, stored as the integer the backend keeps: prices are minor units, never a decimal a
@@ -413,7 +472,8 @@ describe('invalid input is refused without writing (S7)', () => {
 
 describe('one product on offer per shop (S6)', () => {
   it('steps the previous product down in the same mutation, so exactly one stays active', async () => {
-    const { t } = await seeded()
+    const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
     const caller = t.withIdentity(first)
     const one = await caller.mutation(create, camisa)
     const two = await caller.mutation(create, pantalon)
@@ -434,7 +494,9 @@ describe('one product on offer per shop (S6)', () => {
   })
 
   it('steps down an active product of the same shop only, never touching another shop\'s offer', async () => {
-    const { t } = await twoShops()
+    const { t, mine: myShop, theirs: theirShop } = await twoShops()
+    await liveOf(t, myShop)
+    await liveOf(t, theirShop)
     const theirs = await t.withIdentity(second).mutation(create, pantalon)
     await t.withIdentity(second).mutation(activate, { productId: theirs.productId })
     const mine = await t.withIdentity(first).mutation(create, camisa)
@@ -463,6 +525,7 @@ describe('one product on offer per shop (S6)', () => {
 describe('leaving the offer without losing the product (S3, S5, S6)', () => {
   it('leaves the shop offering nothing and keeps the row in the catalogue', async () => {
     const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
     const caller = t.withIdentity(first)
     const created = await caller.mutation(create, camisa)
     await caller.mutation(activate, { productId: created.productId })
@@ -498,7 +561,8 @@ describe('leaving the offer without losing the product (S3, S5, S6)', () => {
   })
 
   it('refuses another shop\'s product and leaves the row untouched', async () => {
-    const { t } = await twoShops()
+    const { t, mine: myShop } = await twoShops()
+    await liveOf(t, myShop)
     const mine = await t.withIdentity(first).mutation(create, camisa)
     await t.withIdentity(first).mutation(activate, { productId: mine.productId })
     const before = await rows(t)
@@ -522,7 +586,8 @@ describe('leaving the offer without losing the product (S3, S5, S6)', () => {
   })
 
   it('lets another product be offered after the previous one was left', async () => {
-    const { t } = await seeded()
+    const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
     const caller = t.withIdentity(first)
     const one = await caller.mutation(create, camisa)
     const two = await caller.mutation(create, pantalon)
@@ -545,6 +610,7 @@ describe('leaving the offer without losing the product (S3, S5, S6)', () => {
 describe('archiving keeps the row (S9)', () => {
   it('marks the product and takes it out of the catalogue instead of deleting it', async () => {
     const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
     const caller = t.withIdentity(first)
     const created = await caller.mutation(create, camisa)
     await caller.mutation(activate, { productId: created.productId })
@@ -640,6 +706,7 @@ describe('the catalogue the screen reads, archived rows included (S3)', () => {
 describe('restoring a product to the catalogue (S3, S4, S7)', () => {
   it('clears the mark and puts it back without offering it', async () => {
     const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
     const caller = t.withIdentity(first)
     const created = await caller.mutation(create, camisa)
     await caller.mutation(create, pantalon)
@@ -668,7 +735,8 @@ describe('restoring a product to the catalogue (S3, S4, S7)', () => {
   })
 
   it('succeeds without a write on a product that was never archived, leaving the offer where it is', async () => {
-    const { t } = await seeded()
+    const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
     const caller = t.withIdentity(first)
     const created = await caller.mutation(create, camisa)
     await caller.mutation(activate, { productId: created.productId })
@@ -707,6 +775,140 @@ describe('restoring a product to the catalogue (S3, S4, S7)', () => {
 
     expect(await rejection(() => t.withIdentity(first).mutation(restore, { productId: created.productId })))
       .toEqual({ code: 'product-not-found', field: 'productId' })
+    expect(await rows(t)).toEqual(before)
+  })
+})
+
+describe('the offer requires a live (S9, L13)', () => {
+  it('refuses to offer a product when the shop has no transmission, and writes nothing', async () => {
+    const { t } = await seeded()
+    const caller = t.withIdentity(first)
+    const created = await caller.mutation(create, camisa)
+    const before = await rows(t)
+
+    expect(await rejection(() => caller.mutation(activate, { productId: created.productId })))
+      .toEqual({ code: 'product-live-required', field: 'productId' })
+    // Refused before the first write: not the flag, not `updatedAt`, and not the list the column
+    // reads. «Mientras no haya un live no puede haber un producto ofreciéndose» (L13).
+    expect(await rows(t)).toEqual(before)
+    expect(await caller.query(list, {})).toEqual([created])
+  })
+
+  it.each(notReading)('refuses to offer a product while the newest transmission is %s', async status => {
+    const { t, shopId } = await seeded()
+    await liveOf(t, shopId, status)
+    const caller = t.withIdentity(first)
+    const created = await caller.mutation(create, camisa)
+    const before = await rows(t)
+
+    // Only `connected` is a live: an attempt to read, and the four states in which the
+    // transmission is over, are not one.
+    expect(await rejection(() => caller.mutation(activate, { productId: created.productId })))
+      .toEqual({ code: 'product-live-required', field: 'productId' })
+    expect(await rows(t)).toEqual(before)
+  })
+
+  it('offers the product while a transmission is connected and reading, stepping the previous one down', async () => {
+    const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
+    const caller = t.withIdentity(first)
+    const one = await caller.mutation(create, camisa)
+    const two = await caller.mutation(create, pantalon)
+    await caller.mutation(activate, { productId: one.productId })
+
+    const activated = await caller.mutation(activate, { productId: two.productId })
+
+    expect(activated).toMatchObject({ productId: two.productId, active: true })
+    // One write, one offer: the previous product stepped down and the new one is the shop's only
+    // active row.
+    expect((await rows(t)).filter(row => row.active).map(row => row.name)).toEqual(['Pantalón sastre'])
+    expect(await caller.query(list, {})).toEqual([
+      { ...one, active: false },
+      { ...two, active: true },
+    ])
+  })
+
+  it('refuses once the live is over and leaves the standing offer where it is', async () => {
+    const { t, shopId } = await seeded()
+    const liveId = await liveOf(t, shopId)
+    const caller = t.withIdentity(first)
+    const one = await caller.mutation(create, camisa)
+    const two = await caller.mutation(create, pantalon)
+    await caller.mutation(activate, { productId: one.productId })
+    // An ending is written by the transmission's own path (`liveIngestWrites`), which is the one
+    // that also takes the offer away; here only the refusal is read, so the ending is represented
+    // by the row it leaves behind. The offer standing against it is the data the one-off below
+    // corrects, and the refusal must not be the thing that moves it.
+    await t.run(async ctx => ctx.db.patch(liveId, { status: 'ended' as const }))
+    const before = await rows(t)
+
+    expect(await rejection(() => caller.mutation(activate, { productId: two.productId })))
+      .toEqual({ code: 'product-live-required', field: 'productId' })
+    expect(await rows(t)).toEqual(before)
+  })
+})
+
+describe('the stale offer is corrected once (S9, L13)', () => {
+  it('clears exactly the offers of shops with no live in progress', async () => {
+    const { t, mine, theirs } = await twoShops()
+    // A row written before the rule: offered, with no transmission of its shop at all.
+    const stale = await stored(t, mine, camisa, { active: true, order: 0 })
+    // The same shop's other product: in the catalogue, not offered, and not this correction's to
+    // touch.
+    const idle = await stored(t, mine, pantalon, { order: 1 })
+    // Another shop's offer, which is legal because its transmission is connected and reading.
+    await liveOf(t, theirs)
+    const legal = await stored(t, theirs, { ...camisa, name: 'Cinturón de cuero' }, { active: true })
+
+    const answer = await t.mutation(clearOffersWithoutLive, {})
+
+    // One offer cleared, in one shop, and nothing else claimed.
+    expect(answer).toEqual({ cleared: 1, shops: 1 })
+    const after = await rows(t)
+    const cleared = after.find(row => row._id === stale._id)
+    expect(cleared).toMatchObject({
+      shopId: mine,
+      name: 'Camisa de lino',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 12,
+      active: false,
+    })
+    // The correction is a real write on the offer, not a hidden reading: the row keeps everything
+    // it said and records when the offer was taken away.
+    expect(cleared?.updatedAt).toBeGreaterThan(stale.updatedAt)
+    expect(cleared?.archivedAt).toBeUndefined()
+    expect(after.find(row => row._id === idle._id)).toEqual(idle)
+    expect(after.find(row => row._id === legal._id)).toEqual(legal)
+    expect(after.filter(row => row.active).map(row => row._id)).toEqual([legal._id])
+    // The screens read the corrected data, not a different truth derived from it.
+    expect((await t.withIdentity(first).query(list, {})).map(row => [row.name, row.active])).toEqual([
+      ['Camisa de lino', false],
+      ['Pantalón sastre', false],
+    ])
+  })
+
+  it('writes nothing when no shop is offering without a live', async () => {
+    const { t, shopId } = await seeded()
+    await liveOf(t, shopId)
+    const offered = await stored(t, shopId, camisa, { active: true, order: 0 })
+    await stored(t, shopId, pantalon, { order: 1 })
+    const before = await rows(t)
+
+    expect(await t.mutation(clearOffersWithoutLive, {})).toEqual({ cleared: 0, shops: 0 })
+    // Not one field moved, `updatedAt` included: a correction with nothing to correct is not a
+    // rewrite of the catalogue.
+    expect(await rows(t)).toEqual(before)
+    expect(before.filter(row => row.active).map(row => row._id)).toEqual([offered._id])
+  })
+
+  it('does not touch an archived product that carries no offer', async () => {
+    const { t, mine } = await twoShops()
+    const retired = await stored(t, mine, camisa, { order: 0 })
+    await t.run(async ctx => ctx.db.patch(retired._id, { archivedAt: 5 }))
+    const before = await rows(t)
+
+    expect(await t.mutation(clearOffersWithoutLive, {})).toEqual({ cleared: 0, shops: 0 })
     expect(await rows(t)).toEqual(before)
   })
 })

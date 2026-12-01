@@ -1,10 +1,12 @@
 import { ConvexError, v } from 'convex/values'
-import { mutation, query } from './_generated/server'
+import { internalMutation, mutation, query } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import {
   catalogueView,
+  clearOffer,
   currentProduct,
+  liveRequired,
   ownedProduct,
   productDescription,
   productName,
@@ -12,6 +14,7 @@ import {
   productQuantity,
   productView,
   shopCurrency,
+  shopIsLive,
   shopOf,
   toCatalogueView,
   toView,
@@ -27,13 +30,17 @@ import {
 //   `catalogue`   reads every product of the shop, archived included, with its archive mark (P2, S3).
 //   `create`      adds a row, inactive, appended after the ones already stored (S1, S7).
 //   `update`      edits the content of a live product, never which one is on offer.
-//   `activate`    makes one product the offer and steps the previous one down (S6).
+//   `activate`    makes one product the offer and steps the previous one down (S6) — only while a
+//                 transmission of the shop is connected and reading (S9).
 //   `deactivate`  stops offering it, leaving the shop offering nothing (S3, S5, S6).
 //   `archive`     marks a row out of the catalogue, keeping it (S9).
 //   `restore`     clears that mark, leaving the product in the catalogue and not on offer (P2, S3).
 //
 // A new product is not activated on creation on purpose (S6): offering is its own transition, so a
 // create never changes what the shop is offering behind the operator's back.
+//
+// One more function, and it is not a transition of the catalogue but its correction:
+//   `clearOffersWithoutLive`  clears, once, the offers written before the rule (S9, L13).
 
 /**
  * Everything a caller states about a product, validated before the first write can happen (S7).
@@ -191,13 +198,21 @@ export const update = mutation({
  * Makes one product the shop's offer. The previous one steps down in the same call, and a Convex
  * mutation is one transaction, so the two writes land together or not at all: never two active
  * products, and never zero because the read failed halfway through (S6).
+ *
+ * Since S9 (L13) the offer also requires a live: «mientras no haya un live no puede haber un
+ * producto ofreciéndose». A shop whose newest transmission is not connected and reading is refused
+ * before the first write, with its own code, and the shop keeps whatever it was offering — the
+ * refusal is not the ending's job, and the endings take the offer away themselves.
  */
 export const activate = mutation({
   args: { productId: v.id('products') },
   returns: productView,
   handler: async (ctx, args) => {
     const { shop, product } = await ownedProduct(ctx, args.productId)
+    // The archive mark first, as before: an archived product is history whether or not a live is
+    // running, and that is the refusal the screen already translates.
     currentProduct(product)
+    if (!(await shopIsLive(ctx, shop._id))) liveRequired()
 
     const now = Date.now()
     const active = await ctx.db
@@ -287,5 +302,45 @@ export const restore = mutation({
       })
     }
     return await savedCatalogue(ctx, product._id)
+  },
+})
+
+/**
+ * The one-off correction of data written before the rule (S9, L13): «mientras no haya un live no
+ * puede haber un producto ofreciéndose» makes an active product of a shop with no live a row the
+ * domain forbids.
+ *
+ * The row is corrected, not disguised: `list` and `catalogue` keep publishing what is stored, and
+ * they would go on painting an offer nobody is watching if this only moved a reading. It is an
+ * internal mutation with no arguments — no operator triggers it and no client can aim it — and it is
+ * meant to run once after the deploy:
+ *
+ *   bunx convex run products:clearOffersWithoutLive
+ *
+ * It is idempotent: an offer already cleared is not active any more, so a second run clears nothing.
+ * The answer counts what it corrected, in products and in shops, so a deploy can be verified from
+ * its output rather than assumed.
+ */
+export const clearOffersWithoutLive = internalMutation({
+  args: {},
+  returns: v.object({ cleared: v.number(), shops: v.number() }),
+  handler: async ctx => {
+    let cleared = 0
+    let shops = 0
+    const now = Date.now()
+
+    // Shops rather than a table scan with a filter: `by_shop_active` is indexed on the pair, and this
+    // is the same index `activate` reads to enforce one offer per shop.
+    for (const shop of await ctx.db.query('shops').collect()) {
+      // A shop with no live has nothing that may be offered, so its offer — if it has one — is
+      // exactly what this correction takes away. `clearOffer` is the same transition the endings
+      // run, so the correction and the rule cannot drift into two shapes.
+      if (await shopIsLive(ctx, shop._id)) continue
+      const removed = await clearOffer(ctx, shop._id, now)
+      cleared += removed
+      if (removed > 0) shops += 1
+    }
+
+    return { cleared, shops }
   },
 })

@@ -255,6 +255,71 @@ describe('lives.stopReading — the power control closes the capture', () => {
     // And what was read stays read.
     expect(after?.stats?.comments).toBe(3)
   })
+
+  // S9 (L13): «mientras no haya un live no puede haber un producto ofreciéndose». Closing the viewer
+  // is one of the three ways a transmission ends, and the offer goes with it in the same transition
+  // — not in a later job that could fail on its own.
+  it('leaves the shop offering nothing when the operator closes the viewer', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7665123456789012345',
+        channelHandle: 'balespi.import1',
+        status: 'connected' as const,
+        startedAt: 1_000,
+      }),
+    )
+    const offered = await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId,
+        name: 'Camisa de lino',
+        description: 'Talla M, color arena',
+        priceMinor: 8_990_000,
+        currency: 'COP',
+        quantity: 12,
+        active: true,
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId,
+        name: 'Pantalón sastre',
+        description: 'Talla 32, color negro',
+        priceMinor: 12_500_000,
+        currency: 'COP',
+        quantity: 4,
+        active: false,
+        order: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    const before = await t.run(async ctx => ctx.db.query('products').collect())
+
+    expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: true })
+
+    const after = await t.run(async ctx => ctx.db.query('products').collect())
+    // Zero products on offer, and the offered row is otherwise the row it was: stopping a reading
+    // is not an edit of the catalogue.
+    expect(after.filter(row => row.active)).toEqual([])
+    const cleared = after.find(row => row._id === offered)
+    expect(cleared).toMatchObject({
+      name: 'Camisa de lino',
+      description: 'Talla M, color arena',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 12,
+      active: false,
+    })
+    expect(cleared?.archivedAt).toBeUndefined()
+    // The shop's other product was never offered, so the transition is not its business.
+    expect(after.find(row => row.name === 'Pantalón sastre'))
+      .toEqual(before.find(row => row.name === 'Pantalón sastre'))
+  })
 })
 
 // T1 (issue #60): the socket moves to Electron's main process, which must never hold the master key.

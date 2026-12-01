@@ -1,6 +1,7 @@
 import { ConvexError, v } from 'convex/values'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import type { Doc, Id } from '../_generated/dataModel'
+import { isReading } from './liveConnection'
 import { requireUser } from './requireUser'
 
 // P1 (issue #74): the rules of the shop's own catalogue, kept beside the module that owns the
@@ -54,6 +55,7 @@ type ValidationCode =
   | 'product-quantity-invalid'
   | 'product-not-found'
   | 'product-archived'
+  | 'product-live-required'
 
 // A stable code per failure instead of prose: the screen owns the operator-facing copy, the same
 // contract `shops.ts` publishes.
@@ -116,6 +118,43 @@ export function shopCurrency(shop: Doc<'shops'>): Currency {
 }
 
 /**
+ * Whether the shop is broadcasting right now, as the only notion of «live» this app stores: the
+ * newest transmission of the shop is `connected`, which is what «connected and reading» means in
+ * `lib/liveConnection` when the handshake arrived and frames are arriving (S9, L13). A shop with no
+ * transmission at all, one that is only `reconnecting`, and one whose live is over answer no.
+ *
+ * The newest row is the transmission the panel paints and the one `lives:stopReading` closes, so
+ * «a live» here and «the live» on screen are the same row. Nothing new is invented: the six states
+ * were already the vocabulary.
+ */
+export async function shopIsLive(ctx: QueryCtx | MutationCtx, shopId: Id<'shops'>): Promise<boolean> {
+  const live = await ctx.db
+    .query('lives')
+    .withIndex('by_shop_started', q => q.eq('shopId', shopId))
+    .order('desc')
+    .first()
+  return live !== null && isReading(live.status)
+}
+
+/**
+ * Takes the shop's offer away (S9, L13): «mientras no haya un live no puede haber un producto
+ * ofreciéndose». It is called from the write that ends the transmission, never from a scheduled job,
+ * so the offer cannot outlive the live because a later call failed on its own — one transaction ends
+ * both.
+ *
+ * Only the shop's offered row moves, and only when it changes: a row that is not being offered keeps
+ * its `updatedAt`, so an ending with nothing to correct is not a write of the catalogue.
+ */
+export async function clearOffer(ctx: MutationCtx, shopId: Id<'shops'>, at: number): Promise<number> {
+  const offered = await ctx.db
+    .query('products')
+    .withIndex('by_shop_active', q => q.eq('shopId', shopId).eq('active', true))
+    .collect()
+  for (const row of offered) await ctx.db.patch(row._id, { active: false, updatedAt: at })
+  return offered.length
+}
+
+/**
  * The shop of the caller, or the refusal every identity-derived module already makes. One owner per
  * shop, and reading it here — never from an argument — is what makes the functions below incapable
  * of touching another shop's catalogue (S8).
@@ -149,6 +188,14 @@ export async function ownedProduct(ctx: MutationCtx, productId: Id<'products'>) 
 export function currentProduct(product: Doc<'products'>) {
   if (product.archivedAt !== undefined) invalid('product-archived', 'productId')
   return product
+}
+
+/**
+ * The refusal of an offer with no live behind it (S9, L13). It lives beside the closed set, like the
+ * other refusals, so the code is spelled in one place and the screen translates one contract.
+ */
+export function liveRequired(): never {
+  invalid('product-live-required', 'productId')
 }
 
 // The public shape carries only what the column renders. `order` stays inside: the list is already

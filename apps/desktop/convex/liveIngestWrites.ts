@@ -3,8 +3,9 @@ import type { Infer, ObjectType } from 'convex/values'
 import { internalMutation, internalQuery } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import { counterFor, type LiveCounters } from './lib/liveIngest'
-import { liveConnection, type LiveConnectionState } from './lib/liveConnection'
+import { isOver, liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
+import { clearOffer } from './lib/products'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
 // has no `ctx.db`, so everything it read off the socket arrives here in batches through
@@ -225,14 +226,13 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   // reviving the row also revived its window chain, because `isReading` answered yes again. This
   // is how a reading outlived its live and how a superseded channel came back.
   //
-  // Only a terminal ending wins over a running status. The reverse is allowed: a batch carrying a
-  // terminal status is how a live ends in the first place. `openTransmission` reopens a row with a
-  // direct patch, so a deliberate reopen is never blocked by this.
-  const TERMINAL_STATUSES: LiveConnectionState[] = ['offline', 'ended', 'disconnected']
+  // Only a transmission that is over wins over a running status, and "over" is the one list of
+  // `lib/liveConnection` — the same list the catalogue reads to know a live has ended (S9). A risk
+  // suspension is on it, as `classifyClose` already decided: the socket is not coming back. The
+  // reverse is allowed: a batch carrying an ending status is how a live ends in the first place.
+  // `openTransmission` reopens a row with a direct patch, so a deliberate reopen is never blocked.
   const nextStatus: LiveConnectionState =
-    TERMINAL_STATUSES.includes(live.status) && !TERMINAL_STATUSES.includes(batch.status)
-      ? live.status
-      : batch.status
+    isOver(live.status) && !isOver(batch.status) ? live.status : batch.status
 
   await ctx.db.patch(batch.liveId, {
     status: nextStatus,
@@ -243,6 +243,11 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
     ...(batch.endReason === undefined ? {} : { endReason: batch.endReason }),
     ...(batch.failure === undefined ? {} : { failure: batch.failure }),
   })
+
+  // S9 (L13): the offer does not outlive the live. Ending the transmission and taking the shop's
+  // offer away are one write in one transaction, never a scheduled follow-up that could fail on its
+  // own and leave a product offered with nobody watching.
+  if (isOver(nextStatus)) await clearOffer(ctx, batch.shopId, Date.now())
 
   return { insertedComments, duplicateComments, insertedEvents: batch.events.length, nextSequence: sequence }
 }
@@ -290,6 +295,8 @@ export const supersedeReading = internalMutation({
       endedAt: superseded.at,
       endReason: 'SUPERSEDED',
     })
+    // S9: a superseded transmission is a live that ended, so the shop's offer ends with it.
+    await clearOffer(ctx, live.shopId, superseded.at)
     return null
   },
 })
@@ -318,6 +325,9 @@ export const recordFailure = internalMutation({
       status: failure.status,
       failure: { code: failure.code, meaning: failure.meaning, at: failure.at },
     })
+    // S9: a failure that ends the reading ends the offer with it, in the same write. One that only
+    // says the socket dropped (`reconnecting`) ends nothing, so it leaves the catalogue alone.
+    if (isOver(failure.status)) await clearOffer(ctx, live.shopId, failure.at)
     return null
   },
 })
@@ -397,6 +407,9 @@ export const stopReading = internalMutation({
       endedAt: stopped.at,
       endReason: 'STOPPED',
     })
+    // S9: the operator closed the reading, so the offer the shop was making ends here — in the same
+    // transaction, not when the surface gets around to it.
+    await clearOffer(ctx, live.shopId, stopped.at)
     return null
   },
 })
