@@ -32,9 +32,9 @@ export type LiveFeedLive = {
 export type LiveFeed = {
   live: LiveFeedLive | null
   comments: LiveFeedComment[]
-  // One ordered thread: the newest comments and the newest gifts, joins and likes, by the time each
-  // was said. `comments` stays because the rail's header counts what was read and the two lists
-  // answer different questions.
+  // One ordered thread: the newest comments and the newest gifts and likes, by the time each was
+  // said. `comments` stays because the rail's header counts what was read and the two lists answer
+  // different questions. A join is not one of them (R3.6, issue #68).
   timeline: TimelineItem[]
   hasMore: boolean
 }
@@ -52,11 +52,11 @@ export type RailUser = {
   level?: number
 }
 
-/** One item of the thread, as `convex/lib/liveTimeline.ts` projects it. */
+/** One item of the thread, as `convex/lib/liveTimeline.ts` projects it. A join is not one of the
+ * kinds (R3.6, issue #68): the frame is stored, and the rail no longer draws it. */
 export type TimelineItem =
   | { kind: 'comment'; id: string; at: number; user: RailUser | null; text: string; language?: string }
   | { kind: 'gift'; id: string; at: number; user: RailUser | null; giftName: string; diamondCount?: number; repeatCount: number }
-  | { kind: 'member'; id: string; at: number; user: RailUser | null }
   | { kind: 'like'; id: string; at: number; user: RailUser | null; likeCount?: number; totalLikes?: number }
 
 /**
@@ -67,7 +67,6 @@ export type TimelineItem =
 export type RailRow =
   | { kind: 'comment'; id: string; at: number; user: RailUser | null; text: string }
   | { kind: 'gift'; id: string; at: number; user: RailUser | null; giftName: string; diamondCount?: number; repeatCount: number }
-  | { kind: 'member'; id: string; at: number; user: RailUser | null }
   | { kind: 'likes'; id: string; at: number; users: RailUser[]; count: number }
 
 function distinct(users: RailUser[]): RailUser[] {
@@ -80,7 +79,7 @@ function distinct(users: RailUser[]): RailUser[] {
 }
 
 /**
- * Turns the thread into rows: one per comment, gift and join, and one per run of consecutive likes.
+ * Turns the thread into rows: one per comment and gift, and one per run of consecutive likes.
  * A like nobody signed (the vendor sends likes without a user sometimes) still counts as a like, it
  * just has no name to show.
  */
@@ -107,10 +106,6 @@ export function timelineRows(items: TimelineItem[]): RailRow[] {
         ...(item.diamondCount === undefined ? {} : { diamondCount: item.diamondCount }),
         repeatCount: item.repeatCount,
       })
-      continue
-    }
-    if (item.kind === 'member') {
-      rows.push({ kind: 'member', id: item.id, at: item.at, user: item.user })
       continue
     }
     rows.push({ kind: 'comment', id: item.id, at: item.at, user: item.user, text: item.text })

@@ -1442,7 +1442,9 @@ describe('panel — the live card regions', () => {
     expect(retryStarts()).toBe(1)
   })
 
-  // Issue #59: the thread carries more than comments, and each kind is drawn by what it is.
+  // Issue #59: the thread carries more than comments, and each kind is drawn by what it is. A join
+  // is no longer one of the kinds (R3.6, issue #68): the frame is stored and the rail never draws it,
+  // so the copy and the test that drew «se unió» are gone with the row.
   it('draws a gift with its name and how many, and says who sent it', () => {
     renderWithSurface({
       feed: readingFeed({
@@ -1457,18 +1459,6 @@ describe('panel — the live card regions', () => {
     expect(within(log).getByText('david')).toBeTruthy()
     expect(within(log).getByText('Cono de helado')).toBeTruthy()
     expect(within(log).getByText('×1')).toBeTruthy()
-  })
-
-  it('says a person joined, quieter than a comment', () => {
-    renderWithSurface({
-      feed: readingFeed({
-        timeline: [{ kind: 'member', id: 'm1', at: at(20, 46), user: railUser('valeria') }],
-      }),
-    })
-    const log = within(commentsRegion()).getByRole('log')
-
-    expect(within(log).getByText('valeria')).toBeTruthy()
-    expect(within(log).getByText('se unió')).toBeTruthy()
   })
 
   // S3: a burst of forty likes must not become forty rows and bury the comment under them.

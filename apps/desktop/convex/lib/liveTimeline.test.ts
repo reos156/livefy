@@ -38,6 +38,9 @@ const project = (frame: Frame, overrides: Partial<{ id: string; type: string; pa
   })
 
 describe('the interactions fixture is worth testing against', () => {
+  // R3.6 (issue #68): the `member` frame stays in the fixture although the rail stopped drawing it.
+  // The fixture records what the vendor sends, and the vendor still sends a join — dropping it from
+  // the fixture would hide the frame the projection now refuses, and the refusal would go untested.
   it('carries at least one gift, one member and one like frame, all of them sanitized', () => {
     expect(framesOf('gift').length).toBeGreaterThan(0)
     expect(framesOf('member').length).toBeGreaterThan(0)
@@ -75,15 +78,21 @@ describe('projectEvent — one real frame of each kind the timeline draws', () =
     }
   })
 
-  it('projects a member as somebody joining', () => {
+  // R3.6 (issue #68): a join is not something the operator can sell against, and the person who
+  // joined said nothing — publishing their name exposes somebody who only walked in. The frame keeps
+  // being stored; it just stops being a row the rail draws.
+  it('projects no member frame at all, not even the real one that joins', () => {
     const frame = firstOf('member')
 
-    const item = project(frame, { id: 'event-member' })
-
-    expect(item).toMatchObject({ kind: 'member', id: 'event-member', at: frame.receivedAt })
-    expect((item as any).user).toMatchObject({ handle: expect.stringMatching(/^synthetic_user_\d+$/) })
-    // The real frame states its action; the projection keeps no field the row does not use.
+    // The frame still says somebody joined: it is the projection that stopped drawing it.
     expect(frame.payload.data.action).toBe('join')
+    expect(project(frame, { id: 'event-member' })).toBeNull()
+  })
+
+  it('projects none of the member frames the fixture carries, which is why the rail has no join', () => {
+    for (const frame of framesOf('member')) {
+      expect(project(frame)).toBeNull()
+    }
   })
 
   it('projects a like with the frame’s count and the running total', () => {
@@ -129,21 +138,23 @@ describe('projectEvent — a frame that cannot carry its kind’s minimum fact',
     expect(project(frame, { payload })).toMatchObject({ repeatCount: 1 })
   })
 
-  it('drops a member whose action is a leave, because a departure is not somebody arriving', () => {
-    const payload = derived(firstOf('member').payload, copy => {
+  it('drops a member frame whatever its data says, because no join is drawn any more', () => {
+    const frame = firstOf('member')
+    // A departure was never a row, an arrival is one no longer, and a build that sends no `action`
+    // says nothing the type does not already say.
+    const leaving = derived(frame.payload, copy => {
       copy.data.action = 'leave'
     })
-
-    expect(project(firstOf('member'), { payload })).toBeNull()
-  })
-
-  it('projects a member frame that states no action at all', () => {
-    const frame = firstOf('member')
-    const payload = derived(frame.payload, copy => {
+    const joining = derived(frame.payload, copy => {
+      copy.data.action = 'join'
+    })
+    const silent = derived(frame.payload, copy => {
       delete copy.data.action
     })
 
-    expect(project(frame, { payload })).toMatchObject({ kind: 'member' })
+    expect(project(frame, { payload: leaving })).toBeNull()
+    expect(project(frame, { payload: joining })).toBeNull()
+    expect(project(frame, { payload: silent })).toBeNull()
   })
 })
 

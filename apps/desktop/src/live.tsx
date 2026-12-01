@@ -391,8 +391,8 @@ function RailWho({ user, at }: { user: RailUser | null; at: number }) {
 }
 
 /**
- * One row of the thread, drawn by its kind. A gift says what was sent and how many, a join says the
- * person joined and stays quiet, and a run of likes is one row rather than forty.
+ * One row of the thread, drawn by its kind. A gift says what was sent and how many, and a run of
+ * likes is one row rather than forty. A join is not a row (R3.6, issue #68).
  */
 function RailRowView({ row }: { row: RailRow }) {
   if (row.kind === 'comment') {
@@ -420,29 +420,6 @@ function RailRowView({ row }: { row: RailRow }) {
             {row.diamondCount === undefined ? null : (
               <span className="text-[0.625rem] text-muted-foreground tabular-nums">· {row.diamondCount} 💎</span>
             )}
-          </p>
-        </div>
-      </li>
-    )
-  }
-
-  if (row.kind === 'member') {
-    // Quieter than a comment on purpose: a join is news about the room, not something someone said.
-    return (
-      <li className="grid grid-cols-[1.5rem_minmax(0,1fr)] items-start gap-2">
-        <span
-          aria-hidden="true"
-          className="grid size-6 place-items-center rounded-full border border-dashed border-border text-[0.6rem] text-muted-foreground"
-        >
-          ⟶
-        </span>
-        <div className="min-w-0">
-          <p className="flex items-baseline gap-1.5 text-xs text-muted-foreground">
-            <b className="truncate font-medium text-foreground">{nameOf(row.user)}</b>
-            <span>se unió</span>
-            <time dateTime={new Date(row.at).toISOString()} className="text-[0.625rem] tabular-nums">
-              {clockOf(row.at)}
-            </time>
           </p>
         </div>
       </li>
@@ -511,7 +488,7 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   const state = railStateOf(feed)
   const live = feed?.live ?? null
   const comments = feed?.comments ?? []
-  // One thread: comments, gifts, joins and runs of likes in the order things happened.
+  // One thread: comments, gifts and runs of likes in the order things happened.
   const rows = timelineRows(feed?.timeline ?? [])
   const total = live?.comments ?? 0
 
