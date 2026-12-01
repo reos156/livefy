@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  catalogueFailure,
   formatPrice,
   priceText,
   formatQuantity,
@@ -145,19 +146,16 @@ describe('products — what a refused write is told with', () => {
   })
 })
 
-// P3 (issue #76), L3: the column's writes can now be refused with the live's list codes too — the
-// one it can actually reach is offering a product that is not in this live's list (S4) — so the
-// column's mapper has to translate them instead of reading as the generic fallback. «lineup-no-live»
-// is not reachable from the column (its writes raise `product-live-required` when no live is
-// reading), and it is translated anyway so no published code ends up in the unknown branch.
+// P3 (issue #76), L3: the column's writes can be refused with the live's list code too — the one it can
+// actually reach is offering a product that is not in this live's list (S4) — so the column's mapper
+// translates it instead of reading as the generic fallback. S8 (L12) removed the other code the list
+// once published: preparing the list needs no live, so `lineup-no-live` is not a refusal the backend
+// can raise any more and neither mapper keeps a sentence for it.
 describe('products — the refusals of the live’s list', () => {
-  it('translates the two codes of the list in the operator’s words', () => {
+  it('translates the code the list still publishes in the operator’s words', () => {
     // S4: the sentence names what is missing and the step that fixes it.
     expect(lineupMessage('product-not-in-lineup')).toMatch(/no está en la lista de este live/i)
     expect(lineupMessage('product-not-in-lineup')).toMatch(/Sumalo primero/i)
-    // S1: without a live there is no list, and asking again changes nothing until one starts.
-    expect(lineupMessage('lineup-no-live')).toMatch(/No hay un live en curso/i)
-    expect(lineupMessage('lineup-no-live')).toMatch(/reintentar ahora no/i)
   })
 
   it('tells a refused offer of a product outside the list with that sentence', () => {
@@ -165,10 +163,14 @@ describe('products — the refusals of the live’s list', () => {
     expect(productFailure(cause)).toBe(lineupMessage('product-not-in-lineup'))
   })
 
-  it('tells a refusal with no live in progress with its own sentence', () => {
+  // S8 (L12): adding to the list stopped refusing for having no live, and the code that said so left
+  // the backend with the rule. A stale deployment that still sent it reads as the unknown failure
+  // the mappers already answer — which says the input survived — instead of naming a rule that does
+  // not exist any more.
+  it('no longer names a list refusal for having no live', () => {
     const cause = Object.assign(new Error('rejected'), { data: { code: 'lineup-no-live' } })
-    expect(productFailure(cause)).toBe(lineupMessage('lineup-no-live'))
-    // Neither one fell into the fallback: a published code is never read as an unknown failure.
-    expect(productFailure(cause)).not.toMatch(/No pudimos guardar el producto/)
+    expect(productFailure(cause)).toMatch(/No pudimos guardar el producto/)
+    expect(productFailure(cause)).toMatch(/probá de nuevo/i)
+    expect(catalogueFailure(cause)).toMatch(/No pudimos completar esa acción/)
   })
 })

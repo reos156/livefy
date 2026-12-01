@@ -371,7 +371,9 @@ it('opens the catalogue from the sidebar item and marks it as the current destin
   // Its own path, next to `/app/store`, and the screen the shop's catalogue is read on.
   expect(router.state.location.pathname).toBe('/app/products')
   expect(await screen.findByRole('heading', { level: 1, name: 'Productos' })).toBeTruthy()
-  expect(await screen.findByRole('button', { name: /Faja moldeadora alta/ })).toBeTruthy()
+  // The card names two controls after its product — the drag handle and «Editar» — so the assertion
+  // names the one it is about instead of matching both (S8: the handle exists with no live too).
+  expect(await screen.findByRole('button', { name: 'Editar Faja moldeadora alta' })).toBeTruthy()
 
   const sidebar = screen.getByRole('complementary', { name: 'Principal' })
   expect(within(sidebar).getByRole('button', { name: 'Productos' }).getAttribute('aria-current')).toBe('page')

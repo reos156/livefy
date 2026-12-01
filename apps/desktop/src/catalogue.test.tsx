@@ -1,15 +1,20 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { CatalogueProductView, LineupView, ProductView } from './lib/product-api'
-import { lineupMessage, productMessage } from './lib/product-api'
+import { productMessage } from './lib/product-api'
 
-// P3 (issue #76), L2: the catalogue screen as a two-lane board — the catalogue on the left, «En este
-// live» on the right with the offer pinned at the top — and the product's detail over the board in a
+// P3 (issue #76), L2: the catalogue screen as a two-lane board — the catalogue on the left, the shop's
+// list on the right with the offer pinned at the top — and the product's detail over the board in a
 // sheet. What is proven here is the screen's own promise: the waiting state before the queries
 // answer, the cards and their actions, the four moves between the lanes (with a button each, so
 // dragging is never the only path), «Enviar todos», the editable detail, the three states as
 // readings, the refusal that keeps the operator's place, the keyboard and the narrow window. The
 // visual result and the acceptance are the human's (S7).
+//
+// S8 (L12) gives the right lane two readings of one lane: «En este live» while a transmission is being
+// read, «Lista preparada» while none is — the shop's list for the next live, which is exactly what the
+// catalogue is for. Assembling it is preparation, so adding, removing, sending everything and dragging
+// work in both readings; what still needs a transmission is offering (S8.4).
 
 const at = 1_700_000_000_000
 
@@ -234,9 +239,13 @@ function catalogueLane(): HTMLElement {
   return screen.getByRole('region', { name: 'Catálogo' })
 }
 
-/** The lane of the live in progress, with the offer pinned inside it. */
+/**
+ * The right lane, with the offer pinned inside it. It is one lane with two readings (S8): «En este
+ * live» while a live is being read, «Lista preparada» while none is, and neither is claimed while the
+ * list is still being read.
+ */
 function liveLane(): HTMLElement {
-  return screen.getByRole('region', { name: 'En este live' })
+  return screen.getByRole('region', { name: /(En este live|Lista preparada|La lista)/ })
 }
 
 /** The card of one product, found by the name it shows, inside the lane it belongs to. */
@@ -357,8 +366,9 @@ describe('tablero — los carriles', () => {
     expect(rest[1].textContent).toContain('Vestido midi satinado')
   })
 
-  // S6: without a live there is no list, so nothing can be offered — and the slot says so instead of
-  // painting an offer nobody is watching.
+  // S6/S8.4: what a transmission enables is offering, not choosing, so without a live the slot says
+  // that instead of painting an offer nobody is watching — and the lane is the prepared list, not an
+  // absence.
   it('sin live la oferta fija explica que no se puede ofrecer', () => {
     state.catalogue = offering('p1')
     state.lineup = lineup([], null)
@@ -366,7 +376,8 @@ describe('tablero — los carriles', () => {
 
     expect(plain(offerSlot().textContent)).toContain('No hay un live en curso')
     expect(within(liveLane()).queryByRole('list', { name: 'Productos de este live' })).toBeNull()
-    expect(plain(within(liveLane()).getByText(/Sin live no hay lista/).textContent)).toContain('Sin live no hay lista')
+    expect(screen.queryByText(/Sin live no hay lista/)).toBeNull()
+    expect(screen.getByRole('region', { name: 'Lista preparada' })).toBeTruthy()
   })
 
   // S3/L9: the archived products belong to the catalogue lane — they are the shop's history and the
@@ -466,19 +477,6 @@ describe('tablero — los cuatro movimientos', () => {
     expect(plain(offerSlot().textContent)).toContain('Nada se está ofreciendo')
   })
 
-  // The screen does not offer a write it knows will be refused: without a live, adding is disabled
-  // and the reason is readable text, not a disabled button with no explanation.
-  it('deshabilita sumar al live sin live y dice por qué', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([], null)
-    renderScreen()
-
-    const add = within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Sumar al live' }) as HTMLButtonElement
-    expect(add.disabled).toBe(true)
-    // The reason is the lane's own sentence, and the card's heading is read with it.
-    expect(add.getAttribute('aria-describedby')).toContain('catalogue-no-live-reason')
-    expect(plain(document.getElementById('catalogue-no-live-reason')?.textContent ?? '')).toContain('sin live')
-  })
 })
 
 describe('tablero — arrastrar y soltar', () => {
@@ -494,11 +492,15 @@ describe('tablero — arrastrar y soltar', () => {
     expect(dropIntent('live', DROP_TARGETS.live, withLive)).toBeNull()
     expect(dropIntent('catalogue', DROP_TARGETS.catalogue, withLive)).toBeNull()
     expect(dropIntent('catalogue', DROP_TARGETS.offer, withLive)).toBeNull()
-    // No live, no list: nothing to add and nothing to offer.
-    expect(dropIntent('catalogue', DROP_TARGETS.live, { live: false, canOffer: false })).toBeNull()
-    expect(dropIntent('live', DROP_TARGETS.offer, { live: false, canOffer: false })).toBeNull()
+    // S8: assembling the list is preparation, so a catalogue card dropped in the lane still adds and a
+    // listed card still goes back — with no live as well. What a transmission enables is the offer.
+    const withoutLive = { live: false, canOffer: true }
+    expect(dropIntent('catalogue', DROP_TARGETS.live, withoutLive)).toBe('add')
+    expect(dropIntent('live', DROP_TARGETS.catalogue, withoutLive)).toBe('remove')
+    expect(dropIntent('live', DROP_TARGETS.offer, withoutLive)).toBeNull()
     // A drop outside every lane writes nothing.
     expect(dropIntent('catalogue', null, withLive)).toBeNull()
+    expect(dropIntent('catalogue', null, withoutLive)).toBeNull()
   })
 
   // The keyboard path of a drag: the handle is a real button, focused with the tab key, and dnd-kit's
@@ -548,16 +550,104 @@ describe('tablero — enviar todos', () => {
     expect(plain(screen.getByText('No faltaba nada: el live ya tenía todo el catálogo.').textContent)).toBe('No faltaba nada: el live ya tenía todo el catálogo.')
   })
 
-  // Without a live there is nothing to send the catalogue to, and a disabled button has to say why.
-  it('está deshabilitado sin live con su razón legible', () => {
+})
+
+describe('tablero — la lista se prepara sin live', () => {
+  // S8/L12: el humano miraba el tablero sin live y leía una restricción que no tiene sentido, porque
+  // la lista es justamente lo que se prepara en el catálogo antes del live. Sumar y quitar son
+  // preparación, así que sin live están habilitados y llaman al backend.
+  it('suma y quita sin live, porque la lista es la preparada', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([], null)
     renderScreen()
 
+    const add = within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Sumar al live' }) as HTMLButtonElement
+    expect(add.disabled).toBe(false)
+    // No queda ninguna razón de «no hay live» colgada del control.
+    expect(add.getAttribute('aria-describedby') ?? '').not.toContain('catalogue-no-live-reason')
+
+    fireEvent.click(add)
+    await act(async () => {})
+    expect(state.adds).toEqual(['p1'])
+    // La tarjeta entra al carril derecho, que sin live es la lista preparada.
+    expect(card('live', 'Faja moldeadora alta')).toBeTruthy()
+
+    fireEvent.click(within(card('live', 'Faja moldeadora alta')).getByRole('button', { name: 'Quitar del live' }))
+    await act(async () => {})
+    expect(state.removes).toEqual(['p1'])
+    expect(within(liveLane()).queryByRole('article', { name: 'Faja moldeadora alta' })).toBeNull()
+  })
+
+  // S8.1: «Enviar todos» es la acción de bloque con la que se arma la lista, así que sin live también
+  // funciona, y su reporte nombra la lista que llenó en vez de un live que no existe.
+  it('envía todo el catálogo sin live y dice cuántos sumó a la lista preparada', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'], null)
+    renderScreen()
+
     const send = within(catalogueLane()).getByRole('button', { name: 'Enviar todos' }) as HTMLButtonElement
-    expect(send.disabled).toBe(true)
-    const reason = document.getElementById(send.getAttribute('aria-describedby') ?? '')
-    expect(plain(reason?.textContent ?? '')).toContain('Enviar todos necesita un live en curso')
+    expect(send.disabled).toBe(false)
+    expect(send.getAttribute('aria-describedby')).toBeNull()
+
+    fireEvent.click(send)
+    await act(async () => {})
+
+    expect(state.sends).toHaveLength(1)
+    const report = screen.getByText('Sumamos 1 producto a tu lista preparada.')
+    expect(report.getAttribute('role')).toBe('status')
+    expect(card('live', 'Faja moldeadora alta')).toBeTruthy()
+  })
+
+  // S8.2: sin live el carril derecho no es un carril vacío de razón: es la lista preparada de la
+  // tienda, la que el próximo live va a usar, y el encabezado lo dice.
+  it('nombra el carril derecho como la lista preparada del próximo live', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'], null)
+    renderScreen()
+
+    const lane = screen.getByRole('region', { name: 'Lista preparada' })
+    expect(within(lane).getByRole('heading', { name: 'Lista preparada' })).toBeTruthy()
+    expect(plain(lane.textContent)).toContain('1 de 2')
+    expect(plain(lane.textContent)).toContain('lista preparada de tu tienda')
+    // S8.3: lo que pasa al terminar el live se dice — la lista se vacía — en vez de insinuarse.
+    expect(plain(lane.textContent)).toContain('el próximo live arranca con ella y la vacía cuando termina')
+  })
+
+  it('dice que la lista preparada está vacía sin decir que no hay lista', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([], null)
+    renderScreen()
+
+    expect(screen.queryByText(/Sin live no hay lista/i)).toBeNull()
+    expect(screen.getByText(/Tu lista preparada está vacía/)).toBeTruthy()
+  })
+
+  // S8.1: el arrastre tampoco es de la transmisión. La manija existe y soltar en el carril es «sumar»
+  // con o sin live; jsdom no tiene layout, así que lo que se prueba es la manija y el mapeo del
+  // destino, que es lo que decide la escritura (L11).
+  it('deja arrastrar una tarjeta del catálogo al carril del live sin live', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([], null)
+    renderScreen()
+
+    expect(within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Arrastrar Faja moldeadora alta' })).toBeTruthy()
+    expect(dropIntent('catalogue', DROP_TARGETS.live, { live: false, canOffer: true })).toBe('add')
+  })
+
+  // S8.4: ofrecer es lo único que necesita una transmisión. Sin live el control queda deshabilitado con
+  // su razón legible, y soltar sobre la oferta fija no escribe nada.
+  it('deja ofrecer deshabilitado con su razón y el destino de la oferta sin efecto', () => {
+    state.catalogue = offering('p1')
+    state.lineup = lineup(['p1', 'p2'], null)
+    renderScreen()
+
+    const offer = within(card('live', 'Vestido midi satinado')).getByRole('button', { name: 'Ofrecer' }) as HTMLButtonElement
+    expect(offer.disabled).toBe(true)
+    const [reasonId] = (offer.getAttribute('aria-describedby') ?? '').split(' ')
+    expect(plain(document.getElementById(reasonId)?.textContent ?? '')).toContain('No hay un live en curso, así que nada se puede ofrecer')
+    expect(dropIntent('live', DROP_TARGETS.offer, { live: false, canOffer: true })).toBeNull()
+    // La oferta guardada en los datos no se pinta sin live: nadie la está viendo.
+    expect(within(offerSlot()).queryByRole('article')).toBeNull()
   })
 })
 
@@ -761,19 +851,19 @@ describe('tablero — los rechazos', () => {
     expect(plain(document.body.textContent)).toContain('$ 159.900 COP')
   })
 
-  // The live ends between the read and the click: the board maps that refusal and keeps the card
-  // where it was, so the operator can look at the list that no longer exists.
-  it('pinta el rechazo de la lista del live sin mover la tarjeta', async () => {
+  // The product leaves the catalogue between the read and the click: the board maps that refusal and
+  // keeps the card where it was, so the operator's place survives a refused write.
+  it('pinta el rechazo de una escritura de la lista sin mover la tarjeta', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
-    state.rejection = { on: 'add', code: 'lineup-no-live' }
+    state.rejection = { on: 'add', code: 'product-not-found' }
     renderScreen()
 
     fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: 'Sumar al live' }))
     await act(async () => {})
 
     const alert = screen.getByRole('alert')
-    expect(alert.textContent).toContain(lineupMessage('lineup-no-live'))
+    expect(alert.textContent).toContain(productMessage('product-not-found'))
     // The operator's place: both lanes are still there, and the card did not move.
     expect(card('catálogo', 'Vestido midi satinado')).toBeTruthy()
     expect(within(liveLane()).queryByRole('article', { name: 'Vestido midi satinado' })).toBeNull()

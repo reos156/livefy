@@ -49,8 +49,15 @@ import {
 // list.
 //
 // Everything is read from `products:catalogue` (every row, archived included, with its archive mark)
-// and `lineup:current` (the current live and its list in order); a product is in the right lane when
-// the lineup names it. `undefined` from either query is a wait and never an empty board.
+// and `lineup:current` (the shop's list in order); a product is in the right lane when the lineup
+// names it. `undefined` from either query is a wait and never an empty board.
+//
+// S8 (L12) gives that right lane two readings of one lane, because the list is prepared at the
+// catalogue and each live adopts it: with a live being read it is «En este live»; with none it is the
+// shop's **prepared list**, the one the next live will use. Assembling it is preparation and not
+// transmission, so «Sumar al live», «Quitar del live», «Enviar todos» and the drag between the lanes
+// work in both readings — what still needs a transmission is offering, which is putting a product on
+// the air and not choosing it (S8.4).
 //
 // Every move has a button, because a drag is never the only path (L7): the pointer and the keyboard
 // can both drag a card between the lanes with `@dnd-kit/core`, and each card carries the same four
@@ -64,12 +71,16 @@ const ONLY_ARCHIVED = 'No tenés productos vigentes. Restaurá uno de los archiv
 const NEW_PRODUCT_NOTE = 'Un producto nuevo entra al catálogo y no se ofrece: sumalo al live desde el tablero cuando quieras ofrecerlo.'
 const OFFER_NOTE = 'Ofrecer o dejar de ofrecer se decide en el tablero. Acá se edita el producto sin salir de la pantalla.'
 const ARCHIVED_NOTE = 'Un producto archivado se conserva en tu catálogo y no se puede editar. Restauralo para volver a tenerlo vigente: vuelve sin ofrecerse.'
-const NO_LIVE_OFFER = 'No hay un live en curso, así que nada se puede ofrecer: la oferta se fija arriba de este carril durante un live.'
-const NO_LIVE_LANE = 'Sin live no hay lista: el catálogo sigue disponible para administrar tus productos.'
-const NO_LIVE_REASON = 'Enviar todos necesita un live en curso: sin live no hay lista a la que sumar el catálogo, y por eso tampoco se puede sumar un producto solo.'
+// S8.4: the offer is the one thing a transmission enables, so the slot keeps saying so — and it is the
+// reason the disabled «Ofrecer» of a prepared card points to.
+const NO_LIVE_OFFER = 'No hay un live en curso, así que nada se puede ofrecer: la oferta se fija arriba de este carril durante un live. Preparar la lista no necesita live.'
 const OFFER_SLOT_EMPTY = 'Nada se está ofreciendo. Arrastrá una tarjeta de este carril acá, o usá «Ofrecer» en su tarjeta.'
 const LIVE_LANE_EMPTY = 'La lista de este live está vacía: sumá productos desde el catálogo.'
+// S8.3: what happens when the transmission ends is stated, not left to surprise: the list empties and
+// is assembled again. The prepared reading keeps that sentence in the lane, next to the empty state.
+const PREPARED_LANE_EMPTY = 'Tu lista preparada está vacía: sumá productos del catálogo y el próximo live arranca con ellos.'
 const LIVE_NOTE = 'Arrastrá una tarjeta del catálogo a este carril para sumarla, o sacá una a la izquierda para dejarla fuera de este live. Cada tarjeta también tiene su botón.'
+const PREPARED_NOTE = 'Esta es la lista preparada de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Arrastrá una tarjeta del catálogo a este carril para sumarla, o sacá una a la izquierda para dejarla fuera. Cada tarjeta también tiene su botón.'
 const DRAG_INSTRUCTIONS = 'Para mover una tarjeta, enfocá su manija y presioná espacio. Movete con las flechas y presioná espacio para soltarla; escape cancela. Cada tarjeta también tiene su botón.'
 
 // The failure titles, one per transition, so a refusal says which write it was about.
@@ -81,14 +92,19 @@ const REMOVE_FAILURE = 'No pudimos quitar el producto del live'
 const OFFER_FAILURE = 'No pudimos ofrecer el producto'
 const WITHDRAW_FAILURE = 'No pudimos dejar de ofrecer el producto'
 const SEND_FAILURE = 'No pudimos enviar el catálogo al live'
+const SEND_PREPARED_FAILURE = 'No pudimos sumar el catálogo a tu lista preparada'
 
 // The two lanes of the board, and what a drop targets.
 const CATALOGUE_LANE = 'Catálogo'
+// The right lane's three titles: the live's list, the shop's prepared one, and neither claim while the
+// list is still being read (S8).
 const LIVE_LANE = 'En este live'
+const PREPARED_LANE = 'Lista preparada'
+const WAITING_LANE = 'La lista'
 const OFFER_SLOT = 'Oferta fijada'
 const CATALOGUE_LIST = 'Productos del catálogo'
 const LIVE_LIST = 'Productos de este live'
-const NO_LIVE_REASON_ID = 'catalogue-no-live-reason'
+const OFFER_REASON_ID = 'catalogue-offer-reason'
 const SEND_ALL = 'Enviar todos'
 const OPEN_DETAIL_ID = 'catalogue-detail'
 
@@ -111,20 +127,23 @@ type Pending = { key: PendingKey; productId: string | null } | null
 export type DropIntent = 'add' | 'remove' | 'offer' | null
 
 /**
- * The meaning of one drop. A card carries its lane, so a catalogue card dropped on the live's lane
- * is «sumar», a live card dropped back on the catalogue is «quitar», and a live card dropped on the
- * offer slot is «ofrecer». Everything else writes nothing on purpose: the backend refuses an offer
- * of a product that is not in the list, so a catalogue card on the offer slot is not a shortcut to
- * two writes, and dropping a card on the lane it already belongs to is not a move.
+ * The meaning of one drop. A card carries its lane, so a catalogue card dropped on the right lane is
+ * «sumar», a card of that lane dropped back on the catalogue is «quitar», and a card of that lane
+ * dropped on the offer slot is «ofrecer». Everything else writes nothing on purpose: the backend
+ * refuses an offer of a product that is not in the list, so a catalogue card on the offer slot is not
+ * a shortcut to two writes, and dropping a card on the lane it already belongs to is not a move.
+ *
+ * S8: assembling the list is preparation, so adding and removing do not depend on a live — the lane is
+ * the live's list while one is being read and the shop's prepared one otherwise, and both take a
+ * product. What a transmission enables is the offer, which is why only `offer` reads `live`.
  */
 export function dropIntent(
   from: CardLane,
   target: string | null,
   { live, canOffer }: { live: boolean; canOffer: boolean },
 ): DropIntent {
-  // Without a live there is no list, so neither adding nor offering exists.
-  if (target === null || !live) return null
-  if (target === DROP_TARGETS.offer) return from === 'live' && canOffer ? 'offer' : null
+  if (target === null) return null
+  if (target === DROP_TARGETS.offer) return from === 'live' && live && canOffer ? 'offer' : null
   if (target === DROP_TARGETS.live) return from === 'catalogue' ? 'add' : null
   if (target === DROP_TARGETS.catalogue) return from === 'live' ? 'remove' : null
   return null
@@ -138,6 +157,16 @@ const STATE_LABEL: Record<CardState, string> = {
   listed: 'En este live',
   catalogued: 'En catálogo',
   archived: 'Archivado',
+}
+
+/**
+ * The words one state is read as. S8: the same membership reads differently by transmission, because
+ * «En este live» with no live in progress would name a live that is not happening — the list is the
+ * shop's prepared one, and the chip says which list the product is in.
+ */
+function stateLabel(state: CardState, live: boolean): string {
+  if (state === 'listed') return live ? 'En este live' : 'En la lista preparada'
+  return STATE_LABEL[state]
 }
 
 const STATE_BADGE: Record<CardState, 'default' | 'outline' | 'secondary'> = {
@@ -317,18 +346,25 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   }
 
   /**
-   * «Enviar todos»: fills the live's list with everything the catalogue has and the list is missing.
-   * The count is read from the answer and the list the screen had, so the sentence says what the
-   * backend did instead of what the click hoped for; a second press with nothing missing says so.
+   * «Enviar todos»: fills the shop's list with everything the catalogue has and the list is missing —
+   * the live's list while one is being read, the prepared one otherwise (S8.1), which is the same
+   * preparation one product at a time would do. The count is read from the answer and the list the
+   * screen had, so the sentence says what the backend did instead of what the click hoped for, and it
+   * names the list it filled: with no live there is no live to report about.
    */
   async function sendAll() {
     const before = lineup?.items.length ?? 0
-    const after = await attempt('addAll', null, SEND_FAILURE, () => sendLineup({}))
+    const after = await attempt('addAll', null, live ? SEND_FAILURE : SEND_PREPARED_FAILURE, () => sendLineup({}))
     if (after === null) return
     const added = Math.max(0, after.items.length - before)
+    const count = added === 1 ? '1 producto' : `${added} productos`
     setSent(added === 0
-      ? 'No faltaba nada: el live ya tenía todo el catálogo.'
-      : `Sumamos ${added === 1 ? '1 producto' : `${added} productos`} al live.`)
+      ? live
+        ? 'No faltaba nada: el live ya tenía todo el catálogo.'
+        : 'No faltaba nada: tu lista preparada ya tenía todo el catálogo.'
+      : live
+        ? `Sumamos ${count} al live.`
+        : `Sumamos ${count} a tu lista preparada.`)
   }
 
   function handleDragEnd(event: DragEndEvent) {
@@ -352,6 +388,10 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
     ? `${currentProducts.length} ${currentProducts.length === 1 ? 'producto' : 'productos'}`
     : `${currentProducts.length} productos · ${archivedProducts.length} ${archivedProducts.length === 1 ? 'archivado' : 'archivados'}`
   const liveCount = `${listed.length} de ${currentProducts.length}${live ? ' · se vacía al terminar' : ''}`
+  // S8: the right lane's title is its reading — the live's list, the shop's prepared one, or neither
+  // while the list is still being read, because a title is a claim and a wait is not a fact about the
+  // shop.
+  const laneTitle = lineupWaiting ? WAITING_LANE : live ? LIVE_LANE : PREPARED_LANE
 
   const sheetTitle = editing?.kind === 'new'
     ? 'Nuevo producto'
@@ -428,10 +468,9 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
                 size="sm"
                 variant="outline"
                 className="ml-auto"
-                disabled={catalogueWaiting || lineupWaiting || !live || pending?.key === 'addAll'}
-                // A disabled control has to say why, in words the keyboard can reach too — but a
-                // wait is not a fact about the live, so the reason is painted only once it answered.
-                aria-describedby={!lineupWaiting && !live ? NO_LIVE_REASON_ID : undefined}
+                // S8.1: sending the whole catalogue fills the list, and the list exists with or without
+                // a live — only a wait forbids it, because nothing is known yet.
+                disabled={catalogueWaiting || lineupWaiting || pending?.key === 'addAll'}
                 onClick={() => { void sendAll() }}
                 data-icon={pending?.key === 'addAll' ? 'inline-start' : undefined}
               >
@@ -439,7 +478,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
                 {SEND_ALL}
               </Button>
             </div>
-            {!lineupWaiting && !live && <p id={NO_LIVE_REASON_ID} className="text-xs text-pretty text-muted-foreground">{NO_LIVE_REASON}</p>}
             {sent !== null && <p role="status" className="text-xs text-pretty text-muted-foreground">{sent}</p>}
 
             <CatalogueLaneBody
@@ -459,9 +497,9 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
             />
           </section>
 
-          <section aria-label={LIVE_LANE} className="flex min-w-0 flex-col gap-2">
+          <section aria-label={laneTitle} className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">En este live</h2>
+              <h2 className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">{laneTitle}</h2>
               {!lineupWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{liveCount}</span>}
             </div>
 
@@ -494,7 +532,7 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
                   onOffer={product => { void offerRow(product) }}
                 />
 
-                <p className="text-xs text-pretty text-muted-foreground">{LIVE_NOTE}</p>
+                <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_NOTE : PREPARED_NOTE}</p>
               </>}
           </section>
         </div>
@@ -622,7 +660,8 @@ function OfferSlot({ offered, live, busy, pending, onEdit, onArchive, onRemove, 
   onRemove: (product: CatalogueProductView) => void
   onWithdraw: (product: CatalogueProductView) => void
 }) {
-  // Without a live there is nothing to offer, so the slot is not a drop target at all.
+  // S8.4: offering is what needs a transmission, so without one the slot is not a drop target at all
+  // and its sentence is the reason the prepared lane's «Ofrecer» controls point to.
   const { setNodeRef, isOver } = useDroppable({ id: DROP_TARGETS.offer, disabled: !live })
 
   return <section
@@ -636,7 +675,7 @@ function OfferSlot({ offered, live, busy, pending, onEdit, onArchive, onRemove, 
     )}
   >
     {offered === null
-      ? <p className="px-1 py-2 text-xs text-pretty text-muted-foreground">{live ? OFFER_SLOT_EMPTY : NO_LIVE_OFFER}</p>
+      ? <p id={live ? undefined : OFFER_REASON_ID} className="px-1 py-2 text-xs text-pretty text-muted-foreground">{live ? OFFER_SLOT_EMPTY : NO_LIVE_OFFER}</p>
       : <ul aria-label="Producto en vivo">
         <li>
           <ProductCard
@@ -657,7 +696,11 @@ function OfferSlot({ offered, live, busy, pending, onEdit, onArchive, onRemove, 
   </section>
 }
 
-/** The rest of the list, after the offer: what this live can offer next. */
+/**
+ * The list itself, after the offer. S8: it is one lane with two readings — this live's list while a
+ * transmission is being read, the shop's prepared one otherwise — so it accepts a drop and paints an
+ * empty state in both, and only the empty state's words change with the reading.
+ */
 function LineupLaneBody({ products, live, busy, pending, onEdit, onArchive, onRemove, onOffer }: {
   products: CatalogueProductView[]
   live: boolean
@@ -668,18 +711,16 @@ function LineupLaneBody({ products, live, busy, pending, onEdit, onArchive, onRe
   onRemove: (product: CatalogueProductView) => void
   onOffer: (product: CatalogueProductView) => void
 }) {
-  const { setNodeRef, isOver } = useDroppable({ id: DROP_TARGETS.live, disabled: !live })
+  const { setNodeRef, isOver } = useDroppable({ id: DROP_TARGETS.live })
 
   return <div
     ref={setNodeRef}
     data-slot="lineup-lane"
     className={cn('flex min-h-24 flex-col gap-2.5 rounded-xl', isOver && 'bg-muted/60')}
   >
-    {!live
-      ? <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{NO_LIVE_LANE}</p>
-      : products.length === 0
-        ? <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{LIVE_LANE_EMPTY}</p>
-        : <ul aria-label={LIVE_LIST} className="flex flex-col gap-2.5">
+    {products.length === 0
+      ? <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{live ? LIVE_LANE_EMPTY : PREPARED_LANE_EMPTY}</p>
+      : <ul aria-label={LIVE_LIST} className="flex flex-col gap-2.5">
           {products.map(product => <li key={product.productId}>
             <ProductCard
               product={product}
@@ -725,10 +766,10 @@ function ProductCard({ product, lane, state, live, busy, pending, pinned = false
   // «Sumar al live» is offered only when the product is not in the list already: the backend answers
   // an add of a listed product with a no-op, and a button that writes nothing would be a lie.
   const addable = state === 'catalogued'
-  // What a drag of this card could do at all: a card of the live's lane can always go back to the
-  // catalogue, and a catalogue card can only be dragged when it can be added — an archived product is
-  // not offerable, a listed one is already there, and without a live there is no lane to drop into.
-  const draggable = lane === 'live' || (addable && live)
+  // What a drag of this card could do at all: a card of the right lane can always go back to the
+  // catalogue, and a catalogue card can be dragged whenever it can be added — an archived product is
+  // not offerable and a listed one is already there, but preparing the list needs no live (S8).
+  const draggable = lane === 'live' || addable
   const { setNodeRef, setActivatorNodeRef, attributes, listeners, isDragging } = useDraggable({
     id: `${lane}:${product.productId}`,
     data: { lane, productId: product.productId },
@@ -760,7 +801,7 @@ function ProductCard({ product, lane, state, live, busy, pending, pinned = false
       </Button>}
       {/* The money travels with the product, code included: `$` alone is COP, MXN and USD at once. */}
       <span className="text-xs text-muted-foreground tabular-nums">{priceText(product.priceMinor, product.currency)}</span>
-      <Badge variant={STATE_BADGE[state]} className="ml-auto">{STATE_LABEL[state]}</Badge>
+      <Badge variant={STATE_BADGE[state]} className="ml-auto">{stateLabel(state, live)}</Badge>
     </div>
 
     <h3 id={titleId} className="text-[0.9375rem] leading-snug font-medium break-words">{product.name}</h3>
@@ -811,8 +852,8 @@ function ProductCard({ product, lane, state, live, busy, pending, pinned = false
         {lane === 'catalogue' && addable && onAdd !== undefined && <Button
           size="sm"
           variant="outline"
-          disabled={busy || !live}
-          aria-describedby={!live ? `${NO_LIVE_REASON_ID} ${titleId}` : titleId}
+          disabled={busy}
+          aria-describedby={titleId}
           onClick={() => onAdd(product)}
           data-icon={acting('add') ? 'inline-start' : undefined}
         >
@@ -844,8 +885,10 @@ function ProductCard({ product, lane, state, live, busy, pending, pinned = false
         {lane === 'live' && !pinned && !archived && onOffer !== undefined && <Button
           size="sm"
           variant="outline"
-          disabled={busy}
-          aria-describedby={titleId}
+          // S8.4: offering a product of the prepared list is the one move that needs a transmission, so
+          // the control is disabled and says why — in words the keyboard can reach too.
+          disabled={busy || !live}
+          aria-describedby={!live ? `${OFFER_REASON_ID} ${titleId}` : titleId}
           onClick={() => onOffer(product)}
           data-icon={acting('offer') ? 'inline-start' : undefined}
         >
