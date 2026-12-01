@@ -1,6 +1,18 @@
-import { useState, type FormEvent } from 'react'
+import { useId, useState, type FormEvent } from 'react'
 import { useMutation, useQuery } from 'convex/react'
-import { PlusIcon } from 'lucide-react'
+import {
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useDraggable,
+  useDroppable,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from '@dnd-kit/core'
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
+import { GripVerticalIcon, PlusIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -8,208 +20,367 @@ import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
+import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { Sidebar, useNarrowWorkspace } from './panel'
 import { shopFunctions } from './lib/shop-api'
 import {
+  catalogueFailure,
   catalogueFunctions,
   formatQuantity,
+  lineupFunctions,
   pesosText,
   priceMinorFromPesos,
   priceText,
-  productFailure,
   productFunctions,
   productMessage,
-  productState,
-  productStateLabel,
   quantityFromText,
   quantityText,
   type CatalogueProductView,
   type ProductInput,
-  type ProductState,
 } from './lib/product-api'
 
-// P2 (issue #75), T3: the catalogue's own screen, in the direction the human chose
-// (`design/productos-catalogo/03-lista-y-detalle.html`): the shop's products on the left, the chosen
-// one's editable detail on the right. It is the place where the catalogue is administered — create,
-// edit, archive, restore. Offering is **not** here (L7): what is on offer is decided in the live panel,
-// so this screen reads the state and never changes it.
+// P3 (issue #76), L2: the catalogue screen as the board the human chose
+// (`design/lista-del-live/02-dos-carriles-oferta-fijada.html`). The catalogue administers and the
+// live's list chooses, so the screen is two lanes read at once — everything the shop has on the
+// left, «En este live» on the right with the offer pinned at the top of that lane instead of a
+// column of its own. The catalogue is where a product is written, so «Editar» opens the editable
+// detail in a sheet **over** the board: the operator never leaves the screen that is showing the
+// list.
 //
-// Everything it renders comes from `products:catalogue`, which returns the shop's products including
-// the archived ones; `undefined` is a wait and never an empty catalogue. The money is the product's
-// own currency, which the backend resolved from the shop when the row was created, so the screen
-// states it and never offers to change it.
+// Everything is read from `products:catalogue` (every row, archived included, with its archive mark)
+// and `lineup:current` (the current live and its list in order); a product is in the right lane when
+// the lineup names it. `undefined` from either query is a wait and never an empty board.
+//
+// Every move has a button, because a drag is never the only path (L7): the pointer and the keyboard
+// can both drag a card between the lanes with `@dnd-kit/core`, and each card carries the same four
+// actions its drag would make — «Sumar al live», «Quitar del live», «Ofrecer» and «Dejar de ofrecer»
+// — so a keyboard user who never picks up a card loses nothing.
 
-// The copy S2/S3 fix, kept as constants so the screen, its tests and the README name one sentence.
+// The copy the screen, its tests and the README name together.
 const EMPTY_CATALOGUE = 'Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.'
 const EMPTY_CATALOGUE_ACTION = 'Crear el primer producto'
-const ONLY_ARCHIVED = 'No tenés productos vigentes. Cambiá a «Archivados» y restaurá uno para volver a tenerlo en el catálogo.'
-const NO_SELECTION = 'Elegí un producto de la lista, o creá uno nuevo.'
-const NO_ARCHIVED = 'No hay productos archivados.'
-// S4/L7: the screen never implies it decides the offer, and a new product is emphatically not on it.
-const NEW_PRODUCT_NOTE = 'Un producto nuevo entra al catálogo y no se ofrece: eso se decide en el panel del live.'
-const OFFER_NOTE = 'Ofrecer o dejar de ofrecer se decide en el panel del live. Acá se edita el producto.'
+const ONLY_ARCHIVED = 'No tenés productos vigentes. Restaurá uno de los archivados para volver a tenerlo en el catálogo.'
+const NEW_PRODUCT_NOTE = 'Un producto nuevo entra al catálogo y no se ofrece: sumalo al live desde el tablero cuando quieras ofrecerlo.'
+const OFFER_NOTE = 'Ofrecer o dejar de ofrecer se decide en el tablero. Acá se edita el producto sin salir de la pantalla.'
 const ARCHIVED_NOTE = 'Un producto archivado se conserva en tu catálogo y no se puede editar. Restauralo para volver a tenerlo vigente: vuelve sin ofrecerse.'
+const NO_LIVE_OFFER = 'No hay un live en curso, así que nada se puede ofrecer: la oferta se fija arriba de este carril durante un live.'
+const NO_LIVE_LANE = 'Sin live no hay lista: el catálogo sigue disponible para administrar tus productos.'
+const NO_LIVE_REASON = 'Enviar todos necesita un live en curso: sin live no hay lista a la que sumar el catálogo, y por eso tampoco se puede sumar un producto solo.'
+const OFFER_SLOT_EMPTY = 'Nada se está ofreciendo. Arrastrá una tarjeta de este carril acá, o usá «Ofrecer» en su tarjeta.'
+const LIVE_LANE_EMPTY = 'La lista de este live está vacía: sumá productos desde el catálogo.'
+const LIVE_NOTE = 'Arrastrá una tarjeta del catálogo a este carril para sumarla, o sacá una a la izquierda para dejarla fuera de este live. Cada tarjeta también tiene su botón.'
+const DRAG_INSTRUCTIONS = 'Para mover una tarjeta, enfocá su manija y presioná espacio. Movete con las flechas y presioná espacio para soltarla; escape cancela. Cada tarjeta también tiene su botón.'
 
 // The failure titles, one per transition, so a refusal says which write it was about.
 const SAVE_FAILURE = 'No pudimos guardar el producto'
 const ARCHIVE_FAILURE = 'No pudimos archivar el producto'
 const RESTORE_FAILURE = 'No pudimos restaurar el producto'
+const ADD_FAILURE = 'No pudimos sumar el producto al live'
+const REMOVE_FAILURE = 'No pudimos quitar el producto del live'
+const OFFER_FAILURE = 'No pudimos ofrecer el producto'
+const WITHDRAW_FAILURE = 'No pudimos dejar de ofrecer el producto'
+const SEND_FAILURE = 'No pudimos enviar el catálogo al live'
 
-// L9: the master list has two views, never both at once. The archived rows used to sit behind a
-// disclosure inside the catalogue; a list that says it is the catalogue cannot carry what was removed
-// from it, so each product lives in the view it belongs to and the count says which one is being read.
-type CatalogueView = 'catalogue' | 'archived'
-const CATALOGUE_VIEW = 'En catálogo'
-const ARCHIVED_VIEW = 'Archivados'
-const VIEW_SWITCH_LABEL = 'Qué productos ver'
-const LIST_LABEL = 'Productos de tu tienda'
-const ARCHIVED_LIST_LABEL = 'Productos archivados'
-const LIST_PANE_LABEL = 'Productos de la tienda'
+// The two lanes of the board, and what a drop targets.
+const CATALOGUE_LANE = 'Catálogo'
+const LIVE_LANE = 'En este live'
+const OFFER_SLOT = 'Oferta fijada'
+const CATALOGUE_LIST = 'Productos del catálogo'
+const LIVE_LIST = 'Productos de este live'
+const NO_LIVE_REASON_ID = 'catalogue-no-live-reason'
+const SEND_ALL = 'Enviar todos'
+const OPEN_DETAIL_ID = 'catalogue-detail'
 
-// Ids the screen needs to point at: the title names the page, the detail's heading names the region,
-// and `aria-controls` connects a row with the pane it opens.
-const DETAIL_ID = 'catalogue-detail'
-const DETAIL_TITLE_ID = 'catalogue-detail-title'
+/**
+ * The droppable ids the board reads. They are exported so the drop mapping can be proven without a
+ * browser: a drag ends with one of these under the pointer and nothing else.
+ */
+export const DROP_TARGETS = {
+  catalogue: 'catalogue-lane',
+  live: 'lineup-lane',
+  offer: 'offer-slot',
+} as const
+
+type CardLane = 'catalogue' | 'live'
+type DropTarget = typeof DROP_TARGETS[keyof typeof DROP_TARGETS]
+type PendingKey = 'save' | 'archive' | 'restore' | 'add' | 'remove' | 'offer' | 'withdraw' | 'addAll'
+type Pending = { key: PendingKey; productId: string | null } | null
+
+/** What one drop writes, or `null` when it writes nothing. */
+export type DropIntent = 'add' | 'remove' | 'offer' | null
+
+/**
+ * The meaning of one drop. A card carries its lane, so a catalogue card dropped on the live's lane
+ * is «sumar», a live card dropped back on the catalogue is «quitar», and a live card dropped on the
+ * offer slot is «ofrecer». Everything else writes nothing on purpose: the backend refuses an offer
+ * of a product that is not in the list, so a catalogue card on the offer slot is not a shortcut to
+ * two writes, and dropping a card on the lane it already belongs to is not a move.
+ */
+export function dropIntent(
+  from: CardLane,
+  target: string | null,
+  { live, canOffer }: { live: boolean; canOffer: boolean },
+): DropIntent {
+  // Without a live there is no list, so neither adding nor offering exists.
+  if (target === null || !live) return null
+  if (target === DROP_TARGETS.offer) return from === 'live' && canOffer ? 'offer' : null
+  if (target === DROP_TARGETS.live) return from === 'catalogue' ? 'add' : null
+  if (target === DROP_TARGETS.catalogue) return from === 'live' ? 'remove' : null
+  return null
+}
+
+// The three states a card reads, plus the one only the live's lane has: listed for this live.
+type CardState = 'on-air' | 'listed' | 'catalogued' | 'archived'
+
+const STATE_LABEL: Record<CardState, string> = {
+  'on-air': 'En vivo',
+  listed: 'En este live',
+  catalogued: 'En catálogo',
+  archived: 'Archivado',
+}
+
+const STATE_BADGE: Record<CardState, 'default' | 'outline' | 'secondary'> = {
+  'on-air': 'default',
+  listed: 'outline',
+  catalogued: 'outline',
+  archived: 'secondary',
+}
+
 const NAME_ID = 'producto-nombre'
 const DESCRIPTION_ID = 'producto-descripcion'
 const PRICE_ID = 'producto-precio'
 const QUANTITY_ID = 'producto-cantidad'
 
-// The badge each state reads as. They say the state and nothing else: none of them is a control, and
-// the offer's badge is the only one the screen can see but cannot change.
-const STATE_BADGE: Record<ProductState, 'default' | 'outline' | 'secondary'> = {
-  offering: 'default',
-  catalogued: 'outline',
-  archived: 'secondary',
+/**
+ * Which state one card is drawn in, from the row and from the live's list. The list wins over the
+ * lane: the catalogue lane holds the whole catalogue, so a product that is also listed for this live
+ * reads «En este live» there too instead of pretending it is only catalogued.
+ */
+function cardState(product: CatalogueProductView, live: boolean, inLineup: boolean): CardState {
+  if (product.archivedAt !== null) return 'archived'
+  // An offer cannot exist without a live (`products:clearOffersWithoutLive` corrects the data that
+  // says otherwise), so a row that still carries the flag is read as what it is on this board.
+  if (product.active && live) return 'on-air'
+  return inLineup ? 'listed' : 'catalogued'
 }
 
 /**
  * The catalogue screen. It mounts the panel's own sidebar (so both shells navigate the same way) and
- * owns the master-detail pair, the three catalogue transitions and the refusal they can answer with.
+ * owns the board, the four moves between its lanes, the bulk send and the editable detail.
  */
 export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   onOpenPanel: () => void
   onOpenStore: () => void
 }) {
   const products = useQuery(catalogueFunctions.catalogue)
+  const lineup = useQuery(lineupFunctions.current)
   // The shop's money, read for a product that does not exist yet: after creation the currency is the
   // product's own and the shop is never asked again (S5).
   const shop = useQuery(shopFunctions.current)
-  const create = useMutation(productFunctions.create)
-  const update = useMutation(productFunctions.update)
-  const archive = useMutation(catalogueFunctions.archive)
-  const restore = useMutation(catalogueFunctions.restore)
+
+  const createProduct = useMutation(productFunctions.create)
+  const updateProduct = useMutation(productFunctions.update)
+  const archiveProduct = useMutation(catalogueFunctions.archive)
+  const restoreProduct = useMutation(catalogueFunctions.restore)
+  const addToLineup = useMutation(lineupFunctions.add)
+  const sendLineup = useMutation(lineupFunctions.addAll)
+  const removeFromLineup = useMutation(lineupFunctions.remove)
+  const offerProduct = useMutation(productFunctions.activate)
+  const withdrawProduct = useMutation(productFunctions.deactivate)
 
   // The shell's width belongs to the screen that draws it, the way the panel's does.
   const [collapsed, setCollapsed] = useState(false)
   const narrow = useNarrowWorkspace()
-  // Which product the detail is about. `null` is "the operator has not chosen": the first vigente
-  // product opens, which is what makes the screen useful on its first paint instead of a list with an
-  // empty pane next to it.
-  const [chosenId, setChosenId] = useState<string | null>(null)
-  // The detail may also be the empty form of a product that does not exist yet.
-  const [creating, setCreating] = useState(false)
-  // S3/L9: the archived products are in the same screen, in their own view. The catalogue opens by
-  // default, because the living catalogue is what the operator works on.
-  const [view, setView] = useState<CatalogueView>('catalogue')
-  // The refusal of the last write, with the transition it was about. A write that goes through clears
-  // it, and a refusal keeps every field the operator filled (the form is not remounted).
+  // Which product the sheet is about, or the empty form of one that does not exist yet.
+  const [editing, setEditing] = useState<{ kind: 'new' } | { kind: 'product'; productId: string } | null>(null)
+  // The write in flight, with the product it is about, so each card paints its own pending state.
+  const [pending, setPending] = useState<Pending>(null)
+  // The refusal of the last write, with the transition it was about. A write that goes through
+  // clears it, and a refusal keeps every field the operator filled (the form is not remounted).
   const [failure, setFailure] = useState<{ title: string; message: string } | null>(null)
-  const [pending, setPending] = useState<'save' | 'archive' | 'restore' | null>(null)
+  // What «Enviar todos» did, said once: the operator should not have to count cards to know.
+  const [sent, setSent] = useState<string | null>(null)
   const busy = pending !== null
 
-  const currentProducts = (products ?? []).filter(product => product.archivedAt === null)
-  const archivedProducts = (products ?? []).filter(product => product.archivedAt !== null)
-  // What the open view lists, and therefore what the header counts.
-  const listed = view === 'archived' ? archivedProducts : currentProducts
-  // The detail belongs to the list on screen: a row that is not in the open view cannot be the one it
-  // shows. Switching views keeps the last choice if it is still listed and otherwise opens the first
-  // row of the view, which is what makes each view useful on its first paint.
-  const chosen = creating
-    ? null
-    : listed.find(product => product.productId === chosenId) ?? listed[0] ?? null
-  // L9: «5 en catálogo», not the size of the whole table: the count says what is being listed.
-  const countText = view === 'archived'
-    ? (archivedProducts.length === 1 ? '1 archivado' : `${archivedProducts.length} archivados`)
-    : `${currentProducts.length} en catálogo`
+  const rows = products ?? []
+  const currentProducts = rows.filter(product => product.archivedAt === null)
+  const archivedProducts = rows.filter(product => product.archivedAt !== null)
+  // The list names which products are in this live, in its own order; the catalogue row is what the
+  // card paints, so both queries feed one card and the row stays the authority on the product.
+  const listed = (lineup?.items ?? []).flatMap(item => {
+    const row = rows.find(product => product.productId === item.productId)
+    return row === undefined ? [] : [row]
+  })
+  // S1: `undefined` is a wait, and it is never an empty lane. The two queries are read by different
+  // lanes, so each lane states its own wait instead of the screen hiding the one that already
+  // answered: a catalogue that arrived paints its cards while the list is still being read.
+  const catalogueWaiting = products === undefined
+  const lineupWaiting = lineup === undefined
+  const live = lineup !== undefined && lineup.liveId !== null
+  // S6: the offer is pinned above the lane, and it is the product the backend says is being offered
+  // — which, without a live, is nothing at all: the slot explains that instead of painting an offer
+  // nobody is watching.
+  const offered = live ? rows.find(product => product.active && product.archivedAt === null) ?? null : null
+  // The pinned card is the offer; the rest of the list follows it, in the list's own order.
+  const restOfLineup = listed.filter(product => product.productId !== offered?.productId)
+  // The detail belongs to the catalogue lane: it is the row being edited, read from the query.
+  const editingProduct = editing?.kind === 'product'
+    ? rows.find(product => product.productId === editing.productId) ?? null
+    : null
+  const sheetOpen = editing !== null && (editing.kind === 'new' || editingProduct !== null)
+
+  const sensors = useSensors(
+    // The handle is the activator and a click on the card's buttons must stay a click, so a drag
+    // only starts after a few pixels of movement.
+    useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
+    // S6/L7: the same drag from the keyboard — space picks the card up, the arrows move it, space
+    // drops it and escape cancels. The arrow keys jump to the droppable in that direction instead of
+    // stepping across the board by pixels, which is what makes a lane-to-lane move one key press.
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  )
 
   /**
-   * Runs one transition and turns its refusal into the sentence the operator reads. It answers the
-   * stored row on success and `null` on a refusal, which is the only thing the caller needs: a refusal
-   * leaves the input and the catalogue exactly as they were (S7).
+   * Runs one transition and turns its refusal into the sentence the operator reads. It answers what
+   * the write answered on success and `null` on a refusal, which is the only thing the caller needs:
+   * a refusal leaves the board and the form exactly as they were (S7).
    */
-  async function attempt<T>(kind: 'save' | 'archive' | 'restore', title: string, run: () => Promise<T>): Promise<T | null> {
-    setPending(kind)
-    // A new attempt supersedes the last refusal: the sentence is about the write in flight, never about
-    // one the operator already moved on from.
+  async function attempt<T>(
+    key: PendingKey,
+    productId: string | null,
+    title: string,
+    run: () => Promise<T>,
+  ): Promise<T | null> {
+    setPending({ key, productId })
+    // A new attempt supersedes the last refusal and the last report: both are about a write the
+    // operator already moved on from.
     setFailure(null)
+    setSent(null)
     try {
       return await run()
     } catch (cause) {
-      setFailure({ title, message: productFailure(cause) })
+      setFailure({ title, message: catalogueFailure(cause) })
       return null
     } finally {
       setPending(null)
     }
   }
 
-  function startCreate() {
+  function openDetail(productId: string) {
     setFailure(null)
-    // A product that does not exist yet belongs to the catalogue, so the form opens over that view.
-    setView('catalogue')
-    setCreating(true)
+    setEditing({ kind: 'product', productId })
   }
 
-  function choose(productId: string) {
+  function startCreate() {
     setFailure(null)
-    setCreating(false)
-    setChosenId(productId)
+    setEditing({ kind: 'new' })
   }
 
   async function save(input: ProductInput) {
-    if (creating) {
-      const created = await attempt('save', SAVE_FAILURE, () => create(input))
-      // Only a create that went through leaves the empty form: a refusal keeps every field. The
-      // created product lands in the catalogue view, which is where the operator looks for it.
-      if (created !== null) {
-        setCreating(false)
-        setView('catalogue')
-        setChosenId(created.productId)
-      }
+    if (editing?.kind === 'new') {
+      const created = await attempt('save', null, SAVE_FAILURE, () => createProduct(input))
+      // A create that went through keeps the sheet open on the created product: a refusal keeps the
+      // empty form with every field the operator filled.
+      if (created !== null) setEditing({ kind: 'product', productId: created.productId })
       return
     }
-    if (chosen === null) return
-    await attempt('save', SAVE_FAILURE, () => update({ productId: chosen.productId, ...input }))
+    if (editingProduct === null) return
+    await attempt('save', editingProduct.productId, SAVE_FAILURE, () => updateProduct({
+      productId: editingProduct.productId,
+      ...input,
+    }))
   }
 
-  async function archiveChosen() {
-    if (chosen === null) return
-    const archived = await attempt('archive', ARCHIVE_FAILURE, () => archive({ productId: chosen.productId }))
-    // Archiving takes the row out of the living catalogue: the archived view opens so the product the
-    // operator just archived does not disappear from the screen that archived it.
-    if (archived !== null) setView('archived')
+  async function archiveRow(product: CatalogueProductView) {
+    await attempt('archive', product.productId, ARCHIVE_FAILURE, () => archiveProduct({ productId: product.productId }))
   }
 
-  async function restoreChosen() {
-    if (chosen === null) return
-    const restored = await attempt('restore', RESTORE_FAILURE, () => restore({ productId: chosen.productId }))
-    // Restoring is not offering: the row comes back into the catalogue — the view switches with it,
-    // because a restored product that stayed in the archived list would look like it was not back —
-    // and stays out of the offer.
-    if (restored !== null) {
-      setView('catalogue')
-      setChosenId(restored.productId)
-    }
+  async function restoreRow(product: CatalogueProductView) {
+    // Restoring is not offering: the row comes back into the catalogue and stays out of the offer.
+    await attempt('restore', product.productId, RESTORE_FAILURE, () => restoreProduct({ productId: product.productId }))
   }
 
-  const detailTitle = creating ? 'Nuevo producto' : chosen?.name ?? 'Ningún producto elegido'
+  async function addRow(product: CatalogueProductView) {
+    await attempt('add', product.productId, ADD_FAILURE, () => addToLineup({ productId: product.productId }))
+  }
+
+  async function removeRow(product: CatalogueProductView) {
+    await attempt('remove', product.productId, REMOVE_FAILURE, () => removeFromLineup({ productId: product.productId }))
+  }
+
+  async function offerRow(product: CatalogueProductView) {
+    await attempt('offer', product.productId, OFFER_FAILURE, () => offerProduct({ productId: product.productId }))
+  }
+
+  async function withdrawRow(product: CatalogueProductView) {
+    await attempt('withdraw', product.productId, WITHDRAW_FAILURE, () => withdrawProduct({ productId: product.productId }))
+  }
+
+  /**
+   * «Enviar todos»: fills the live's list with everything the catalogue has and the list is missing.
+   * The count is read from the answer and the list the screen had, so the sentence says what the
+   * backend did instead of what the click hoped for; a second press with nothing missing says so.
+   */
+  async function sendAll() {
+    const before = lineup?.items.length ?? 0
+    const after = await attempt('addAll', null, SEND_FAILURE, () => sendLineup({}))
+    if (after === null) return
+    const added = Math.max(0, after.items.length - before)
+    setSent(added === 0
+      ? 'No faltaba nada: el live ya tenía todo el catálogo.'
+      : `Sumamos ${added === 1 ? '1 producto' : `${added} productos`} al live.`)
+  }
+
+  function handleDragEnd(event: DragEndEvent) {
+    const from = event.active.data.current?.lane as CardLane | undefined
+    const productId = event.active.data.current?.productId as string | undefined
+    if (from === undefined || productId === undefined) return
+    const product = rows.find(row => row.productId === productId)
+    if (product === undefined) return
+    const intent = dropIntent(from, event.over === null ? null : String(event.over.id), {
+      live,
+      canOffer: product.archivedAt === null,
+    })
+    if (intent === 'add') void addRow(product)
+    if (intent === 'remove') void removeRow(product)
+    if (intent === 'offer') void offerRow(product)
+  }
+
+  // The count of the catalogue lane says what the lane lists: the living catalogue and, when there
+  // is any, the history it keeps beside it.
+  const catalogueCount = archivedProducts.length === 0
+    ? `${currentProducts.length} ${currentProducts.length === 1 ? 'producto' : 'productos'}`
+    : `${currentProducts.length} productos · ${archivedProducts.length} ${archivedProducts.length === 1 ? 'archivado' : 'archivados'}`
+  const liveCount = `${listed.length} de ${currentProducts.length}${live ? ' · se vacía al terminar' : ''}`
+
+  const sheetTitle = editing?.kind === 'new'
+    ? 'Nuevo producto'
+    : editingProduct?.name ?? 'Ningún producto elegido'
+  const sheetNote = editing?.kind === 'new'
+    ? NEW_PRODUCT_NOTE
+    : editingProduct?.archivedAt != null
+      ? ARCHIVED_NOTE
+      : OFFER_NOTE
+  const sheetPending: 'save' | 'archive' | 'restore' | null = pending === null
+    ? null
+    : pending.key === 'save' && pending.productId === (editingProduct?.productId ?? null)
+      ? 'save'
+      : pending.key === 'archive' && pending.productId === editingProduct?.productId
+        ? 'archive'
+        : pending.key === 'restore' && pending.productId === editingProduct?.productId
+          ? 'restore'
+          : null
+
+  // The refusal is painted where the operator is looking: inside the sheet when it is open, above the
+  // board when it is not, and in both cases without taking the operator out of the screen.
+  const refusal = failure === null ? null : <Alert variant="destructive">
+    <AlertTitle>{failure.title}</AlertTitle>
+    <AlertDescription>{failure.message}</AlertDescription>
+  </Alert>
 
   return <div className={cn(
     'grid bg-background text-foreground',
     collapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
-    // The catalogue is a page, not a viewport-sized pane: the document scrolls it, which is the same
-    // thing the panel does once it stacks.
     'min-h-svh',
   )}>
     <Sidebar
@@ -220,182 +391,482 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
       onOpenStore={onOpenStore}
     />
     <main aria-labelledby="catalogue-title" className="flex min-h-0 min-w-0 flex-col">
-      {/* The refusal of the last write sits above both panes: the sentence says whether asking again
-          is safe, and the list and the form are still there to look at. */}
-      {failure !== null && <div className="px-4 pt-4">
-        <Alert variant="destructive">
-          <AlertTitle>{failure.title}</AlertTitle>
-          <AlertDescription>{failure.message}</AlertDescription>
-        </Alert>
-      </div>}
+      {!sheetOpen && refusal !== null && <div className="px-4 pt-4">{refusal}</div>}
 
-      {/* The artboard's tradeoff, stated instead of hidden: this direction costs width, so below the
-          panel's stacking breakpoint the two panes become one column, list first, and the document
-          scrolls. The list keeps a bounded height there so the detail stays within reach. */}
-      <div
-        data-slot="catalogue-panes"
-        className={cn('grid items-start gap-x-6 gap-y-4 px-4 pt-4 pb-5', narrow ? 'grid-cols-1' : 'grid-cols-[22rem_minmax(0,1fr)]')}
+      <header className="flex flex-wrap items-baseline gap-2 px-4 pt-4">
+        <h1 id="catalogue-title" className="text-base font-medium text-foreground">Productos</h1>
+        {!lineupWaiting && <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className={cn('size-1.5 rounded-full', live ? 'bg-primary' : 'bg-muted-foreground')} aria-hidden="true" />
+          {live ? 'Live en curso' : 'Sin live en curso'}
+        </span>}
+        <div className="ml-auto">
+          <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
+            <PlusIcon aria-hidden="true" />
+            Nuevo
+          </Button>
+        </div>
+      </header>
+
+      {/* The artboard's tradeoff, stated instead of hidden: this board costs width, so below the
+          panel's stacking breakpoint the lanes stack — catalogue first, the live under it — and the
+          document scrolls. */}
+      <DndContext
+        sensors={sensors}
+        collisionDetection={closestCenter}
+        accessibility={{ screenReaderInstructions: { draggable: DRAG_INSTRUCTIONS } }}
+        onDragEnd={handleDragEnd}
       >
-        <section aria-label={LIST_PANE_LABEL} className="flex min-w-0 flex-col gap-2">
-          {/* L9: the master list's header is two rows — the title with the count of what is listed,
-              then the view switch and «Nuevo producto» as the primary action. */}
-          <div className="flex items-baseline gap-2">
-            <h1 id="catalogue-title" className="text-base font-medium text-foreground">Productos</h1>
-            {products !== undefined && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{countText}</span>}
-          </div>
-          <div className="flex flex-wrap items-center gap-1.5 border-b border-border pb-2">
-            {/* A small exclusive option set, drawn with the primitive the project already uses for
-                one (the shop wizard's chips): two `Button`s, the chosen one `default` and the other
-                `outline`, with `aria-pressed` saying which view is on. No hand-made control. */}
-            <div role="group" aria-label={VIEW_SWITCH_LABEL} className="flex items-center gap-1">
+        <div
+          data-slot="catalogue-board"
+          className={cn('grid items-start gap-4 px-4 pt-4 pb-5', narrow ? 'grid-cols-1' : 'grid-cols-2')}
+        >
+          <section aria-label={CATALOGUE_LANE} className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Catálogo</h2>
+              {!catalogueWaiting && <span className="text-xs text-muted-foreground tabular-nums">{catalogueCount}</span>}
               <Button
                 size="sm"
-                variant={view === 'catalogue' ? 'default' : 'outline'}
-                aria-pressed={view === 'catalogue'}
-                onClick={() => setView('catalogue')}
+                variant="outline"
+                className="ml-auto"
+                disabled={catalogueWaiting || lineupWaiting || !live || pending?.key === 'addAll'}
+                // A disabled control has to say why, in words the keyboard can reach too — but a
+                // wait is not a fact about the live, so the reason is painted only once it answered.
+                aria-describedby={!lineupWaiting && !live ? NO_LIVE_REASON_ID : undefined}
+                onClick={() => { void sendAll() }}
+                data-icon={pending?.key === 'addAll' ? 'inline-start' : undefined}
               >
-                {CATALOGUE_VIEW}
-              </Button>
-              <Button
-                size="sm"
-                variant={view === 'archived' ? 'default' : 'outline'}
-                aria-pressed={view === 'archived'}
-                onClick={() => setView('archived')}
-              >
-                {ARCHIVED_VIEW}
+                {pending?.key === 'addAll' && <Spinner data-icon="inline-start" />}
+                {SEND_ALL}
               </Button>
             </div>
-            {/* The form is already open when it is open; its own actions close it. A second «Nuevo
-                producto» next to it would ask for what is on screen twice. */}
-            <Button size="sm" className="ml-auto" disabled={creating} onClick={startCreate}>
-              <PlusIcon aria-hidden="true" />
-              Nuevo
-            </Button>
-          </div>
+            {!lineupWaiting && !live && <p id={NO_LIVE_REASON_ID} className="text-xs text-pretty text-muted-foreground">{NO_LIVE_REASON}</p>}
+            {sent !== null && <p role="status" className="text-xs text-pretty text-muted-foreground">{sent}</p>}
 
-          <div className={cn('flex min-w-0 flex-col gap-2', narrow && 'max-h-[min(45svh,22rem)] overflow-y-auto pr-1')}>
-            {products === undefined
-              // S1: the query has not answered. This is not an empty catalogue, so no row and no
-              // empty-catalogue invitation is drawn; the pane beside this one carries the wait.
-              ? null
-              : view === 'archived'
-                // S3: the archived rows live in their own view, which is what makes restoring one
-                // possible at all and keeps them out of the list that says it is the catalogue.
-                ? (archivedProducts.length > 0
-                  ? <ul aria-label={ARCHIVED_LIST_LABEL} className="flex flex-col border-t border-border">
-                    {archivedProducts.map(product => <ProductRow
-                      key={product.productId}
-                      product={product}
-                      chosen={product.productId === chosen?.productId}
-                      onChoose={choose}
-                    />)}
-                  </ul>
-                  : <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{NO_ARCHIVED}</p>)
-                : (currentProducts.length > 0
-                  ? <ul aria-label={LIST_LABEL} className="flex flex-col border-t border-border">
-                    {currentProducts.map(product => <ProductRow
-                      key={product.productId}
-                      product={product}
-                      chosen={product.productId === chosen?.productId}
-                      onChoose={choose}
-                    />)}
-                  </ul>
-                  : (archivedProducts.length > 0
-                    // A catalogue whose products are all archived is not empty: what is missing is a
-                    // restore, and inviting the operator to create the first product would be false.
-                    ? <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{ONLY_ARCHIVED}</p>
-                    : <div className="flex flex-col items-start gap-2 border border-dashed border-border p-3">
-                      <p className="text-xs text-pretty text-muted-foreground">{EMPTY_CATALOGUE}</p>
-                      {!creating && <Button size="sm" onClick={startCreate}>{EMPTY_CATALOGUE_ACTION}</Button>}
-                    </div>))}
-          </div>
-        </section>
+            <CatalogueLaneBody
+              products={rows}
+              inLineup={new Set(listed.map(product => product.productId))}
+              currentCount={currentProducts.length}
+              archivedCount={archivedProducts.length}
+              waiting={catalogueWaiting}
+              live={live}
+              busy={busy}
+              pending={pending}
+              onEdit={openDetail}
+              onArchive={product => { void archiveRow(product) }}
+              onRestore={product => { void restoreRow(product) }}
+              onAdd={product => { void addRow(product) }}
+              onCreate={startCreate}
+            />
+          </section>
 
-        {products === undefined
-          // The wait is not a fact about the shop, and it is not the detail of any product either.
-          // One status for the whole screen: it sits where the detail would be and says so.
-          ? <div className="flex items-center justify-center gap-2 py-16 text-xs text-muted-foreground">
-            <Spinner className="size-3.5" aria-label="Cargando tu catálogo" />
-            <p>Buscando tu catálogo…</p>
-          </div>
-          : <section id={DETAIL_ID} aria-labelledby={DETAIL_TITLE_ID} className="flex min-w-0 flex-col gap-3">
-            <div className="flex items-start gap-2">
-              <div className="min-w-0">
-                {/* The price and the count are not repeated here: they are the first two fields of
-                    the form below, and a heading that repeats them is read twice for one fact. */}
-                <h2 id={DETAIL_TITLE_ID} className="text-base leading-snug font-medium break-words">{detailTitle}</h2>
+          <section aria-label={LIVE_LANE} className="flex min-w-0 flex-col gap-2">
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">En este live</h2>
+              {!lineupWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">{liveCount}</span>}
+            </div>
+
+            {lineupWaiting
+              // The list has not answered: it is not an empty list, and it is not «no live» either.
+              ? <div className="flex items-center gap-2 border border-dashed border-border p-3 text-xs text-muted-foreground">
+                <Spinner className="size-3.5" aria-label="Cargando la lista del live" />
+                <p>Buscando la lista del live…</p>
               </div>
-              {/* L8: the state is information. It sits beside the name as a label, and the screen
-                  offers nothing to change it. */}
-              {chosen !== null && <div className="ml-auto shrink-0">
-                <Badge variant={STATE_BADGE[productState(chosen)]}>{productStateLabel(productState(chosen))}</Badge>
-              </div>}
-            </div>
+              : <>
+                <OfferSlot
+                  offered={offered}
+                  live={live}
+                  busy={busy}
+                  pending={pending}
+                  onEdit={openDetail}
+                  onArchive={product => { void archiveRow(product) }}
+                  onWithdraw={product => { void withdrawRow(product) }}
+                  onRemove={product => { void removeRow(product) }}
+                />
 
-            {chosen === null && !creating
-              ? <p className="border border-dashed border-border p-4 text-xs text-pretty text-muted-foreground">{NO_SELECTION}</p>
-              : <ProductDetailForm
-                // A new form per product: opening another product must not inherit the text of the
-                // previous one, which is what a stable key would do.
-                key={creating ? 'nuevo' : chosen?.productId}
-                initial={chosen}
-                // S5: an existing product states the currency it was recorded in; a new one inherits
-                // the shop's, because that is where the backend resolves it.
-                currency={chosen?.currency ?? shop?.currency ?? null}
-                archived={chosen !== null && chosen.archivedAt !== null}
-                pending={pending}
-                busy={busy}
-                onSubmit={input => { void save(input) }}
-                onArchive={() => { void archiveChosen() }}
-                onRestore={() => { void restoreChosen() }}
-              />}
-          </section>}
-      </div>
+                <LineupLaneBody
+                  products={restOfLineup}
+                  live={live}
+                  busy={busy}
+                  pending={pending}
+                  onEdit={openDetail}
+                  onArchive={product => { void archiveRow(product) }}
+                  onRemove={product => { void removeRow(product) }}
+                  onOffer={product => { void offerRow(product) }}
+                />
+
+                <p className="text-xs text-pretty text-muted-foreground">{LIVE_NOTE}</p>
+              </>}
+          </section>
+        </div>
+      </DndContext>
+
+      <Sheet open={sheetOpen} onOpenChange={open => { if (!open) setEditing(null) }}>
+        {sheetOpen && <SheetContent
+          // The id is what the cards' `aria-controls` names: the detail opens over the board, and the
+          // control that opened it says which pane it belongs to.
+          id={OPEN_DETAIL_ID}
+          side="right"
+          showCloseButton={false}
+          className="w-full data-[side=right]:sm:max-w-md"
+        >
+          <SheetHeader>
+            <SheetTitle>{sheetTitle}</SheetTitle>
+            <SheetDescription>{sheetNote}</SheetDescription>
+          </SheetHeader>
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4">
+            {refusal}
+            <ProductDetailForm
+              // A new form per product: opening another product must not inherit the text of the
+              // previous one, which is what a stable key would do.
+              key={editing?.kind === 'new' ? 'nuevo' : editingProduct?.productId}
+              initial={editingProduct}
+              // S5: an existing product states the currency it was recorded in; a new one inherits
+              // the shop's, because that is where the backend resolves it.
+              currency={editingProduct?.currency ?? shop?.currency ?? null}
+              archived={editingProduct !== null && editingProduct.archivedAt !== null}
+              pending={sheetPending}
+              busy={busy}
+              onSubmit={input => { void save(input) }}
+              onArchive={() => { if (editingProduct !== null) void archiveRow(editingProduct) }}
+              onRestore={() => { if (editingProduct !== null) void restoreRow(editingProduct) }}
+            />
+          </div>
+          <SheetFooter>
+            {/* The sheet's own way out, drawn with the registry's close primitive: a drawer an
+                operator cannot leave with a button would be a trap, and its label is in Spanish. */}
+            <SheetClose render={<Button type="button" variant="ghost" size="sm" />} disabled={busy}>Cerrar</SheetClose>
+          </SheetFooter>
+        </SheetContent>}
+      </Sheet>
     </main>
   </div>
 }
 
 /**
- * One row of the master list: the name, the price as the operator reads it and the state (S2, S5). It
- * is a native button — the same choice the sidebar's items make — so the list is one tab stop per
- * product, `Enter`/`Space` select, focus is visible and choosing a row never moves the focus into the
- * form it opens. `aria-current` is what says which product the detail is about.
+ * The catalogue lane: everything the shop has, living products first and the archived ones after
+ * them, because the archive is the catalogue's history and not another screen (S3/L9). It is the
+ * droppable that takes a product out of the live's list.
  */
-function ProductRow({ product, chosen, onChoose }: {
-  product: CatalogueProductView
-  chosen: boolean
-  onChoose: (productId: string) => void
+function CatalogueLaneBody({ products, inLineup, currentCount, archivedCount, waiting, live, busy, pending, onEdit, onArchive, onRestore, onAdd, onCreate }: {
+  products: CatalogueProductView[]
+  // The products of this live's list: the whole catalogue is listed here, so each card has to know
+  // whether it is also in the live before it offers to add itself.
+  inLineup: Set<string>
+  currentCount: number
+  archivedCount: number
+  waiting: boolean
+  live: boolean
+  busy: boolean
+  pending: Pending
+  onEdit: (productId: string) => void
+  onArchive: (product: CatalogueProductView) => void
+  onRestore: (product: CatalogueProductView) => void
+  onAdd: (product: CatalogueProductView) => void
+  onCreate: () => void
 }) {
-  const state = productState(product)
-  return <li className="border-b border-border last:border-b-0">
-    <button
-      type="button"
-      aria-current={chosen ? 'true' : undefined}
-      aria-controls={DETAIL_ID}
-      onClick={() => onChoose(product.productId)}
-      className={cn(
-        'grid w-full grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-2 px-2 py-2 text-left transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50',
-        chosen ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
-      )}
-    >
-      <span className="min-w-0 truncate text-[0.8125rem] font-medium">{product.name}</span>
-      <span className="shrink-0 text-[0.8125rem] tabular-nums">{priceText(product.priceMinor, product.currency)}</span>
-      <span className={cn('col-span-2 text-xs tabular-nums', chosen ? 'text-accent-foreground' : 'text-muted-foreground')}>
-        {productStateLabel(state)}{' · '}{formatQuantity(product.quantity)}
-      </span>
-    </button>
-  </li>
+  const { setNodeRef, isOver } = useDroppable({ id: DROP_TARGETS.catalogue })
+
+  return <div
+    ref={setNodeRef}
+    data-slot="catalogue-lane"
+    className={cn('flex min-h-24 flex-col gap-2.5 rounded-xl', isOver && 'bg-muted/60')}
+  >
+    {waiting
+      // S1: the catalogue has not answered. This is not an empty catalogue, so no card and no
+      // empty-catalogue invitation is drawn; the lane says it is reading.
+      ? <div className="flex items-center gap-2 border border-dashed border-border p-3 text-xs text-muted-foreground">
+        <Spinner className="size-3.5" aria-label="Cargando tu catálogo" />
+        <p>Buscando tu catálogo…</p>
+      </div>
+      : products.length === 0
+        ? <div className="flex flex-col items-start gap-2 border border-dashed border-border p-3">
+          <p className="text-xs text-pretty text-muted-foreground">{EMPTY_CATALOGUE}</p>
+          <Button size="sm" onClick={onCreate}>{EMPTY_CATALOGUE_ACTION}</Button>
+        </div>
+        : <>
+          {currentCount === 0 && archivedCount > 0
+            // A catalogue whose products are all archived is not empty: what is missing is a restore,
+            // and inviting the operator to create the first product would be false.
+            && <p className="text-xs text-pretty text-muted-foreground">{ONLY_ARCHIVED}</p>}
+          <ul aria-label={CATALOGUE_LIST} className="flex flex-col gap-2.5">
+            {/* Living products first, then the archived ones: the catalogue lane keeps the history it
+                owns, and an archived card is never offerable because it has no lane action to offer. */}
+            {[...products.filter(product => product.archivedAt === null), ...products.filter(product => product.archivedAt !== null)]
+              .map(product => <li key={product.productId}>
+                <ProductCard
+                  product={product}
+                  lane="catalogue"
+                  state={cardState(product, live, inLineup.has(product.productId))}
+                  live={live}
+                  busy={busy}
+                  pending={pending}
+                  onEdit={onEdit}
+                  onArchive={onArchive}
+                  onRestore={onRestore}
+                  onAdd={onAdd}
+                />
+              </li>)}
+          </ul>
+        </>}
+  </div>
+}
+
+/** The offer of this live, held at the top of its lane: the one card a drop here offers. */
+function OfferSlot({ offered, live, busy, pending, onEdit, onArchive, onRemove, onWithdraw }: {
+  offered: CatalogueProductView | null
+  live: boolean
+  busy: boolean
+  pending: Pending
+  onEdit: (productId: string) => void
+  onArchive: (product: CatalogueProductView) => void
+  onRemove: (product: CatalogueProductView) => void
+  onWithdraw: (product: CatalogueProductView) => void
+}) {
+  // Without a live there is nothing to offer, so the slot is not a drop target at all.
+  const { setNodeRef, isOver } = useDroppable({ id: DROP_TARGETS.offer, disabled: !live })
+
+  return <section
+    ref={setNodeRef}
+    aria-label={OFFER_SLOT}
+    data-slot="offer-slot"
+    className={cn(
+      'flex flex-col gap-2 rounded-xl border border-dashed border-border p-2',
+      offered !== null && 'border-solid bg-muted/40',
+      isOver && 'border-ring bg-accent/40',
+    )}
+  >
+    {offered === null
+      ? <p className="px-1 py-2 text-xs text-pretty text-muted-foreground">{live ? OFFER_SLOT_EMPTY : NO_LIVE_OFFER}</p>
+      : <ul aria-label="Producto en vivo">
+        <li>
+          <ProductCard
+            product={offered}
+            lane="live"
+            state="on-air"
+            live={live}
+            busy={busy}
+            pending={pending}
+            pinned
+            onEdit={onEdit}
+            onArchive={onArchive}
+            onRemove={onRemove}
+            onWithdraw={onWithdraw}
+          />
+        </li>
+      </ul>}
+  </section>
+}
+
+/** The rest of the list, after the offer: what this live can offer next. */
+function LineupLaneBody({ products, live, busy, pending, onEdit, onArchive, onRemove, onOffer }: {
+  products: CatalogueProductView[]
+  live: boolean
+  busy: boolean
+  pending: Pending
+  onEdit: (productId: string) => void
+  onArchive: (product: CatalogueProductView) => void
+  onRemove: (product: CatalogueProductView) => void
+  onOffer: (product: CatalogueProductView) => void
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: DROP_TARGETS.live, disabled: !live })
+
+  return <div
+    ref={setNodeRef}
+    data-slot="lineup-lane"
+    className={cn('flex min-h-24 flex-col gap-2.5 rounded-xl', isOver && 'bg-muted/60')}
+  >
+    {!live
+      ? <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{NO_LIVE_LANE}</p>
+      : products.length === 0
+        ? <p className="border border-dashed border-border p-3 text-xs text-pretty text-muted-foreground">{LIVE_LANE_EMPTY}</p>
+        : <ul aria-label={LIVE_LIST} className="flex flex-col gap-2.5">
+          {products.map(product => <li key={product.productId}>
+            <ProductCard
+              product={product}
+              lane="live"
+              state={cardState(product, live, true)}
+              live={live}
+              busy={busy}
+              pending={pending}
+              onEdit={onEdit}
+              onArchive={onArchive}
+              onRemove={onRemove}
+              onOffer={onOffer}
+            />
+          </li>)}
+        </ul>}
+  </div>
+}
+
+/**
+ * One card, the same shape in both lanes: price with its currency code and the state chip on the top
+ * row, the name, the description, the units as a chip, and the actions behind a hairline. The grip is
+ * the drag affordance and a real button, so the keyboard sensor has something to focus; «Editar» and
+ * «Archivar» are the catalogue's, and the action on the right is the one the card's lane owns.
+ */
+function ProductCard({ product, lane, state, live, busy, pending, pinned = false, onEdit, onArchive, onRestore, onAdd, onRemove, onOffer, onWithdraw }: {
+  product: CatalogueProductView
+  lane: CardLane
+  state: CardState
+  live: boolean
+  busy: boolean
+  pending: Pending
+  pinned?: boolean
+  onEdit: (productId: string) => void
+  onArchive: (product: CatalogueProductView) => void
+  onRestore?: (product: CatalogueProductView) => void
+  onAdd?: (product: CatalogueProductView) => void
+  onRemove?: (product: CatalogueProductView) => void
+  onOffer?: (product: CatalogueProductView) => void
+  onWithdraw?: (product: CatalogueProductView) => void
+}) {
+  const titleId = useId()
+  const archived = product.archivedAt !== null
+  // «Sumar al live» is offered only when the product is not in the list already: the backend answers
+  // an add of a listed product with a no-op, and a button that writes nothing would be a lie.
+  const addable = state === 'catalogued'
+  // What a drag of this card could do at all: a card of the live's lane can always go back to the
+  // catalogue, and a catalogue card can only be dragged when it can be added — an archived product is
+  // not offerable, a listed one is already there, and without a live there is no lane to drop into.
+  const draggable = lane === 'live' || (addable && live)
+  const { setNodeRef, setActivatorNodeRef, attributes, listeners, isDragging } = useDraggable({
+    id: `${lane}:${product.productId}`,
+    data: { lane, productId: product.productId },
+    disabled: !draggable,
+  })
+
+  const acting = (key: PendingKey) => pending?.key === key && pending.productId === product.productId
+
+  return <article
+    ref={setNodeRef}
+    aria-labelledby={titleId}
+    data-slot="product-card"
+    className={cn(
+      'flex flex-col gap-1.5 rounded-xl border border-border bg-card p-3 transition-colors',
+      pinned && 'ring-2 ring-foreground',
+      isDragging && 'opacity-60',
+    )}
+  >
+    <div className="flex items-center gap-2">
+      {draggable && <Button
+        ref={setActivatorNodeRef}
+        variant="ghost"
+        size="icon-xs"
+        {...attributes}
+        {...listeners}
+        aria-label={`Arrastrar ${product.name}`}
+      >
+        <GripVerticalIcon aria-hidden="true" />
+      </Button>}
+      {/* The money travels with the product, code included: `$` alone is COP, MXN and USD at once. */}
+      <span className="text-xs text-muted-foreground tabular-nums">{priceText(product.priceMinor, product.currency)}</span>
+      <Badge variant={STATE_BADGE[state]} className="ml-auto">{STATE_LABEL[state]}</Badge>
+    </div>
+
+    <h3 id={titleId} className="text-[0.9375rem] leading-snug font-medium break-words">{product.name}</h3>
+    {product.description !== '' && <p className="text-xs text-pretty text-muted-foreground">{product.description}</p>}
+    <div className="flex flex-wrap gap-1.5">
+      <Badge variant="secondary">{formatQuantity(product.quantity)}</Badge>
+    </div>
+
+    <div className="mt-0.5 flex flex-wrap items-center gap-1 border-t border-border pt-2">
+      {/* «Editar» opens the product, so it names it: «Editar» alone, repeated down a lane, says which
+          action but not which card. The other controls keep their verb as the accessible name and
+          are described by the card's heading, so the product is read with them too. */}
+      <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        aria-controls={OPEN_DETAIL_ID}
+        aria-label={`Editar ${product.name}`}
+        onClick={() => onEdit(product.productId)}
+      >
+        Editar
+      </Button>
+      {!archived && <Button
+        size="sm"
+        variant="ghost"
+        disabled={busy}
+        aria-describedby={titleId}
+        onClick={() => onArchive(product)}
+        data-icon={acting('archive') ? 'inline-start' : undefined}
+      >
+        {acting('archive') && <Spinner data-icon="inline-start" />}
+        Archivar
+      </Button>}
+      {/* The lane's own action on the right. An archived card keeps the way back instead of an
+          action it could not complete. */}
+      <div className="ml-auto flex flex-wrap items-center gap-1">
+        {lane === 'catalogue' && archived && onRestore !== undefined && <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          aria-describedby={titleId}
+          onClick={() => onRestore(product)}
+          data-icon={acting('restore') ? 'inline-start' : undefined}
+        >
+          {acting('restore') && <Spinner data-icon="inline-start" />}
+          Restaurar
+        </Button>}
+        {lane === 'catalogue' && addable && onAdd !== undefined && <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !live}
+          aria-describedby={!live ? `${NO_LIVE_REASON_ID} ${titleId}` : titleId}
+          onClick={() => onAdd(product)}
+          data-icon={acting('add') ? 'inline-start' : undefined}
+        >
+          {acting('add') && <Spinner data-icon="inline-start" />}
+          Sumar al live
+        </Button>}
+        {pinned && onWithdraw !== undefined && <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          aria-describedby={titleId}
+          onClick={() => onWithdraw(product)}
+          data-icon={acting('withdraw') ? 'inline-start' : undefined}
+        >
+          {acting('withdraw') && <Spinner data-icon="inline-start" />}
+          Dejar de ofrecer
+        </Button>}
+        {lane === 'live' && onRemove !== undefined && <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          aria-describedby={titleId}
+          onClick={() => onRemove(product)}
+          data-icon={acting('remove') ? 'inline-start' : undefined}
+        >
+          {acting('remove') && <Spinner data-icon="inline-start" />}
+          Quitar del live
+        </Button>}
+        {lane === 'live' && !pinned && !archived && onOffer !== undefined && <Button
+          size="sm"
+          variant="outline"
+          disabled={busy}
+          aria-describedby={titleId}
+          onClick={() => onOffer(product)}
+          data-icon={acting('offer') ? 'inline-start' : undefined}
+        >
+          {acting('offer') && <Spinner data-icon="inline-start" />}
+          Ofrecer
+        </Button>}
+      </div>
+    </div>
+  </article>
 }
 
 /**
  * The editable detail of the chosen product, and the empty form of one that does not exist yet. It
  * sends the backend's own shape — name, description, the price as integer minor units and the whole
  * count of units on hand — and the backend stays the authority on every rule. The price and the
- * count are read for the wire here, so text that is not an amount of pesos or a whole count is refused
- * before it travels as `NaN`; the sentence is the backend's code, not a second wording of the rule.
+ * count are read for the wire here, so text that is not an amount of pesos or a whole count is
+ * refused before it travels as `NaN`; the sentence is the backend's code, not a second wording of
+ * the rule.
  *
- * An archived product is drawn read-only: the backend refuses to edit it (`product-archived`), so the
- * screen does not offer a save it knows will be refused — it offers the transition that exists.
+ * An archived product is drawn read-only: the backend refuses to edit it (`product-archived`), so
+ * the screen does not offer a save it knows will be refused — it offers the transition that exists.
  */
 function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmit, onArchive, onRestore }: {
   initial: CatalogueProductView | null
@@ -433,8 +904,8 @@ function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmi
     if (saving || archived) return
     const priceMinor = priceMinorFromPesos(price)
     const units = quantityFromText(quantity)
-    // Both fields are checked before either sentence is painted, so a form with two problems tells the
-    // operator about both instead of fixing one to discover the other.
+    // Both fields are checked before either sentence is painted, so a form with two problems tells
+    // the operator about both instead of fixing one to discover the other.
     setPriceProblem(priceMinor === null ? productMessage('product-price-invalid') : null)
     setQuantityProblem(units === null ? productMessage('product-quantity-invalid') : null)
     if (priceMinor === null || units === null) return
@@ -469,8 +940,8 @@ function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmi
       </Field>
       <Field data-invalid={priceProblem !== null ? true : undefined}>
         <FieldLabel htmlFor={PRICE_ID}>Precio</FieldLabel>
-        {/* S5: the money is stated where the amount is read, as a suffix inside the field, instead of a
-            section of its own. It is text, not a control and not a disabled one pretending to be. */}
+        {/* S5: the money is stated where the amount is read, as a suffix inside the field, instead of
+            a section of its own. It is text, not a control and not a disabled one pretending to be. */}
         <InputGroup>
           <InputGroupInput
             id={PRICE_ID}
@@ -540,9 +1011,5 @@ function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmi
           </Button>}
         </>}
     </div>
-
-    <p className="text-xs text-pretty text-muted-foreground">
-      {archived ? ARCHIVED_NOTE : initial === null ? NEW_PRODUCT_NOTE : OFFER_NOTE}
-    </p>
   </form>
 }
