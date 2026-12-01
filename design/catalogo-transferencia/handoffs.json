@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-tabla-con-seleccion.html",
+  "handoffs": {
+    "02-tabla-con-seleccion.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-01T23:33:18.979Z",
+      "startedAt": "2026-12-01T23:33:45.708Z",
+      "implementedAt": null,
+      "note": "Implementando la tabla con selección y barra de acciones: se van los botones por fila, entra el checkbox oficial, la barra actúa sobre lo marcado y el riel del live queda al costado."
+    }
+  }
+}

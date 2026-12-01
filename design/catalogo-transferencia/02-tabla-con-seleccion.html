@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Catálogo — tabla con selección y lista al costado</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0); --foreground: oklch(0.2850 0 0); --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229); --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218); --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0); --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959); --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392); --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477); --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --radius: 1rem; --radius-lg: var(--radius); --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; font-size: 14px; line-height: 1.45; }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+
+  main { padding: 16px 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .page-head { display: flex; align-items: baseline; gap: 10px; }
+  .page-head h1 { margin: 0; font-size: 1.0625rem; font-weight: 500; }
+  .page-head .live { font-size: 0.75rem; color: var(--muted-foreground); }
+  .page-head .right { margin-left: auto; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 30px; padding: 0 11px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-sm { height: 24px; font-size: 0.75rem; padding: 0 8px; }
+
+  .toolbar { display: flex; align-items: center; gap: 8px; }
+  .toolbar input { height: 30px; width: 20rem; border: 1px solid var(--input); border-radius: var(--radius-lg); padding: 0 9px; font: inherit; font-size: 0.8125rem; background: transparent; color: inherit; }
+  .toolbar input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .chips { display: flex; gap: 6px; }
+  .fchip { height: 26px; padding: 0 10px; border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--card); font: inherit; font-size: 0.75rem; color: var(--muted-foreground); }
+  .fchip.on { background: var(--foreground); color: var(--background); border-color: var(--foreground); font-weight: 500; }
+
+  .split { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 12px; min-height: 0; flex: 1; }
+  .tablewrap { border: 1px solid var(--border); border-radius: var(--radius-xl); overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; }
+  thead th { text-align: left; font-weight: 500; font-size: 0.7rem; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted-foreground); padding: 9px 10px; border-bottom: 1px solid var(--border); background: var(--muted); position: sticky; top: 0; }
+  tbody td { padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+  tbody tr:hover { background: var(--muted); }
+  tbody tr.sel { background: var(--accent); color: var(--accent-foreground); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .name { font-weight: 500; }
+  .sub { display: block; font-size: 0.7rem; color: var(--muted-foreground); font-weight: 400; }
+  tr.sel .sub { color: var(--accent-foreground); }
+  .box { width: 16px; height: 16px; border: 1px solid var(--muted-foreground); border-radius: 4px; display: inline-grid; place-items: center; font-size: 0.7rem; }
+  .box.on { background: var(--foreground); color: var(--background); border-color: var(--foreground); }
+  .chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; border: 1px solid var(--border); white-space: nowrap; }
+  .chip.in { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+
+  /* The bulk bar appears when the selection is not empty: it is the reason selection exists. */
+  .bulkbar { margin-top: auto; border-top: 1px solid var(--border); background: var(--card); padding: 10px 12px; display: flex; align-items: center; gap: 10px; font-size: 0.8125rem; }
+  .bulkbar .count { font-weight: 500; }
+  .bulkbar .right { margin-left: auto; display: flex; gap: 6px; }
+
+  .rail { border: 1px solid var(--border); border-radius: var(--radius-xl); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .rail-head { padding: 10px 12px 8px; display: flex; align-items: baseline; gap: 8px; }
+  .rail-head h2 { margin: 0; font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); font-weight: 500; }
+  .rail-head .n { margin-left: auto; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .rail-list { border-top: 1px solid var(--border); padding: 6px; display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+  .ritem { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: var(--radius-lg); }
+  .ritem:hover { background: var(--muted); }
+  .order { width: 1rem; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .ritem .name { font-size: 0.8125rem; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; }
+  .rail-foot { margin-top: auto; border-top: 1px solid var(--border); padding: 8px 12px; display: flex; gap: 6px; }
+  .rail-note { padding: 8px 12px; font-size: 0.7rem; color: var(--muted-foreground); margin: 0; }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav current" aria-current="page">Panel</div>
+    <div class="nav soon">Leads<span class="tag">pronto</span></div>
+    <div class="nav soon">Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav">Productos</div>
+    <div class="nav">Tienda</div>
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <h1>Productos</h1>
+      <span class="live">Sin live en curso · se prepara para el próximo</span>
+      <div class="right"><button class="btn btn-primary" type="button">Nuevo</button></div>
+    </header>
+
+    <div class="toolbar">
+      <input type="search" placeholder="Buscar por nombre…" aria-label="Buscar productos">
+      <div class="chips" role="group" aria-label="Filtrar">
+        <button class="fchip on" type="button">Todos</button>
+        <button class="fchip" type="button">En la lista</button>
+        <button class="fchip" type="button">Archivados</button>
+      </div>
+      <span style="margin-left:auto;font-size:0.75rem;color:var(--muted-foreground)">48 productos</span>
+    </div>
+
+    <div class="split">
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col" style="width:2.5rem"><span class="box" aria-hidden="true"></span></th>
+              <th scope="col">Producto</th>
+              <th scope="col" class="num">Precio</th>
+              <th scope="col" class="num">Unidades</th>
+              <th scope="col">Estado</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="sel"><td><span class="box on" aria-hidden="true">✓</span></td><td><span class="name">Faja moldeadora alta</span><span class="sub">Control suave, tallas S a XL</span></td><td class="num">$ 89.900 COP</td><td class="num">24</td><td><span class="chip">En catálogo</span></td></tr>
+            <tr class="sel"><td><span class="box on" aria-hidden="true">✓</span></td><td><span class="name">Blusa oversize en lino</span></td><td class="num">$ 89.900 COP</td><td class="num">18</td><td><span class="chip">En catálogo</span></td></tr>
+            <tr><td><span class="box" aria-hidden="true"></span></td><td><span class="name">Vestido midi satinado</span><span class="sub">Negro y vino</span></td><td class="num">$ 159.900 COP</td><td class="num">6</td><td><span class="chip">En catálogo</span></td></tr>
+            <tr><td><span class="box" aria-hidden="true"></span></td><td><span class="name">Squishy Queso</span></td><td class="num">$ 25.000 COP</td><td class="num">10</td><td><span class="chip in">En la lista</span></td></tr>
+            <tr><td><span class="box" aria-hidden="true"></span></td><td><span class="name">Peluche Sencillo</span></td><td class="num">$ 35.000 COP</td><td class="num">40</td><td><span class="chip in">En la lista</span></td></tr>
+            <tr><td><span class="box" aria-hidden="true"></span></td><td><span class="name">Conjunto deportivo top + legging</span></td><td class="num">$ 119.900 COP</td><td class="num">12</td><td><span class="chip">En catálogo</span></td></tr>
+            <tr><td><span class="box" aria-hidden="true"></span></td><td><span class="name">Jean mom fit tiro alto</span></td><td class="num">$ 139.900 COP</td><td class="num">0</td><td><span class="chip">En catálogo</span></td></tr>
+            <tr><td><span class="box" aria-hidden="true"></span></td><td><span class="name">Blazer largo oversize</span><span class="sub">Archivado el 28 de noviembre</span></td><td class="num">$ 189.900 COP</td><td class="num">3</td><td><span class="chip">Archivado</span></td></tr>
+          </tbody>
+        </table>
+        <div class="bulkbar">
+          <span class="box on" aria-hidden="true">✓</span>
+          <span class="count">2 seleccionados</span>
+          <div class="right">
+            <button class="btn btn-primary btn-sm" type="button">Sumar 2 a la lista</button>
+            <button class="btn btn-outline btn-sm" type="button">Editar</button>
+            <button class="btn btn-outline btn-sm" type="button">Limpiar</button>
+          </div>
+        </div>
+      </div>
+
+      <section class="rail" aria-labelledby="r">
+        <div class="rail-head"><h2 id="r">Lista preparada</h2><span class="n">2</span></div>
+        <div class="rail-list">
+          <div class="ritem"><span class="order" aria-hidden="true">1</span><p class="name">Squishy Queso</p></div>
+          <div class="ritem"><span class="order" aria-hidden="true">2</span><p class="name">Peluche Sencillo</p></div>
+        </div>
+        <div class="rail-foot">
+          <button class="btn btn-outline btn-sm" type="button">↑</button>
+          <button class="btn btn-outline btn-sm" type="button">↓</button>
+          <button class="btn btn-outline btn-sm" type="button" style="margin-left:auto">Vaciar</button>
+        </div>
+        <p class="rail-note">El próximo live arranca con esta lista y la vacía cuando termina.</p>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>
