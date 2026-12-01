@@ -267,6 +267,43 @@ export default defineSchema({
     .index('by_live_type', ['liveId', 'type'])
     .index('by_live_sequence', ['liveId', 'sequence']),
 
+  // P1 (issue #74): the shop's own catalogue, which fills the panel's Productos column. It is ours
+  // because Colombia has no TikTok Shop and the vendor's reconciliation endpoint is PRO+ (L5), so no
+  // part of this table depends on that vendor. A row hangs from the shop the same way `lives` and
+  // `channelAccounts` do — the shop is resolved from the authenticated identity and never from an
+  // argument, which is what keeps one shop's catalogue out of another's reach (S8).
+  products: defineTable({
+    shopId: v.id('shops'),
+    name: v.string(),
+    // The detail the ficha shows (S3). Empty is a legal value: S7 requires a name, and a product
+    // whose operator wrote no detail is a product, not a rejected one.
+    description: v.string(),
+    // The price as an integer in minor units, never a decimal: 89.900 COP is `8990000`. A floating
+    // point price is a number that cannot be added up, and `lib/products.ts` is the boundary that
+    // bounds it (S7).
+    priceMinor: v.number(),
+    // The code of the closed list the shop prices in (S7), stored as the code and not as a row
+    // reference: that list is a rule of the boundary, not a catalogue the operator edits.
+    currency: v.string(),
+    // The offer (S6): at most one row per shop is `true`, and activating one steps the previous one
+    // down in the same mutation. `false` is the ordinary state of a product that is in the catalogue
+    // without being offered, so every flag being false is a legal catalogue — the one whose ficha
+    // says nothing is being offered.
+    active: v.boolean(),
+    // Presentation order in the column. The server assigns it on insert — appended after the last
+    // row stored — so the operator never sends a position, exactly as `order` on the configuration
+    // catalogues is not the client's to choose.
+    order: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    // S9: taking a product out of the catalogue is this mark and never a deletion, so the row and
+    // what it said survive it. Absent means the product is current; a timestamp is what distinguishes
+    // a retired row from a vigente one.
+    archivedAt: v.optional(v.number()),
+  })
+    .index('by_shop_order', ['shopId', 'order'])
+    .index('by_shop_active', ['shopId', 'active']),
+
   // S11: the identities a shop broadcasts as. One is used today, but the model already holds
   // several so a second account is a row and not a migration, and so a comment can name which one
   // said it. Nothing here sends yet — the scope excludes replying — but the shape is the one a send

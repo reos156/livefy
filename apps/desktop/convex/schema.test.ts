@@ -12,7 +12,8 @@ function fieldNames(
     | 'lives'
     | 'liveComments'
     | 'liveEvents'
-    | 'channelAccounts',
+    | 'channelAccounts'
+    | 'products',
 ) {
   const { fields } = schema.tables[table].validator as unknown as { fields: Record<string, unknown> }
   return Object.keys(fields).sort()
@@ -29,6 +30,7 @@ describe('Clerk-only application schema', () => {
       'lives',
       'liveComments',
       'liveEvents',
+      'products',
       'channelAccounts',
     ])
   })
@@ -277,5 +279,41 @@ describe('the publishing identity a shop broadcasts as (S11)', () => {
     }
     expect(fields.status.kind).toBe('union')
     expect(fields.status.members.map(member => member.value)).toEqual(['active', 'expired', 'revoked'])
+  })
+})
+
+describe('the shop\'s own catalogue (P1, issue #74)', () => {
+  // S1 + S7 + S9: the column reads a name, a detail, a price in minor units and which product is
+  // being offered, and the shop is the scope every query starts from — which is the index that
+  // answers it. The archive is a column and not a deletion, so the row keeps everything it said.
+  it('stores each product scoped to its shop, priced in minor units and marked when archived', () => {
+    expect(fieldNames('products')).toEqual([
+      'active',
+      'archivedAt',
+      'createdAt',
+      'currency',
+      'description',
+      'name',
+      'order',
+      'priceMinor',
+      'shopId',
+      'updatedAt',
+    ])
+    const { indexes } = schema.tables.products as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_shop_order', 'by_shop_active'])
+    expect(indexes[0].fields).toEqual(['shopId', 'order'])
+    expect(indexes[1].fields).toEqual(['shopId', 'active'])
+  })
+
+  // S9: taking a product out of the catalogue is a mark, so the field has to be optional — a live
+  // product carries no mark, and that is what tells the two apart.
+  it('marks an archived product with an optional timestamp instead of dropping the row', () => {
+    const { fields } = schema.tables.products.validator as unknown as {
+      fields: Record<string, { isOptional?: string } | undefined>
+    }
+
+    expect(fields.archivedAt?.isOptional).toBe('optional')
   })
 })
