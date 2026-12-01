@@ -2,7 +2,6 @@ import { useState, type ReactNode } from 'react'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { Outlet, useNavigate, useSearch } from '@tanstack/react-router'
 import { WaitingScreen } from './components/waiting-screen'
-import { Panel } from './panel'
 import { ShopWizard, type WizardStep } from './shop-wizard'
 import { LogoutButton } from './lib/session'
 import {
@@ -136,13 +135,6 @@ export function AppEntry() {
   // S12/D2: a configured shop lands on the routed surface. The choice of panel or form
   // lives in the URL, so a transient remount re-reads it instead of a lost `useState`.
   return <Outlet />
-}
-
-export function PanelSurface() {
-  const navigate = useNavigate()
-  // S2: the panel reopens the form that created the shop, prefilled, for later edits.
-  // A fresh edit opens on the first step, whatever step the previous one was left on.
-  return <Panel onEditStore={() => { void navigate({ to: '/app/store', search: { paso: 1 } }) }} />
 }
 
 // The store form has its own path under the panel. Entering it is what says the operator is
