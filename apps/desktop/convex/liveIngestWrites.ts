@@ -5,7 +5,7 @@ import type { MutationCtx } from './_generated/server'
 import { counterFor, type LiveCounters } from './lib/liveIngest'
 import { isOver, liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
-import { clearOffer } from './lib/products'
+import { clearLineup, clearOffer } from './lib/products'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
 // has no `ctx.db`, so everything it read off the socket arrives here in batches through
@@ -247,7 +247,12 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   // S9 (L13): the offer does not outlive the live. Ending the transmission and taking the shop's
   // offer away are one write in one transaction, never a scheduled follow-up that could fail on its
   // own and leave a product offered with nobody watching.
-  if (isOver(nextStatus)) await clearOffer(ctx, batch.shopId, Date.now())
+  // P3 (issue #76), S1: the live's list ends with it, in the same batch. A list that outlived its live
+  // would be the next transmission's, which is exactly what «cada live tiene su lista» forbids.
+  if (isOver(nextStatus)) {
+    await clearOffer(ctx, batch.shopId, Date.now())
+    await clearLineup(ctx, batch.liveId)
+  }
 
   return { insertedComments, duplicateComments, insertedEvents: batch.events.length, nextSequence: sequence }
 }
@@ -297,6 +302,8 @@ export const supersedeReading = internalMutation({
     })
     // S9: a superseded transmission is a live that ended, so the shop's offer ends with it.
     await clearOffer(ctx, live.shopId, superseded.at)
+    // P3 (issue #76), S1: and so does the live's list — superseded is one of the endings.
+    await clearLineup(ctx, superseded.liveId)
     return null
   },
 })
@@ -327,7 +334,12 @@ export const recordFailure = internalMutation({
     })
     // S9: a failure that ends the reading ends the offer with it, in the same write. One that only
     // says the socket dropped (`reconnecting`) ends nothing, so it leaves the catalogue alone.
-    if (isOver(failure.status)) await clearOffer(ctx, live.shopId, failure.at)
+    // P3 (issue #76), S1: the same answer for the live's list — an ending is an ending, by any of the
+    // five writes that produce one, and only the states `isOver` names empty it.
+    if (isOver(failure.status)) {
+      await clearOffer(ctx, live.shopId, failure.at)
+      await clearLineup(ctx, failure.liveId)
+    }
     return null
   },
 })
@@ -410,6 +422,8 @@ export const stopReading = internalMutation({
     // S9: the operator closed the reading, so the offer the shop was making ends here — in the same
     // transaction, not when the surface gets around to it.
     await clearOffer(ctx, live.shopId, stopped.at)
+    // P3 (issue #76), S1: and the live's list goes with it, in the same transaction.
+    await clearLineup(ctx, stopped.liveId)
     return null
   },
 })

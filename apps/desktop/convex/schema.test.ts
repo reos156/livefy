@@ -13,7 +13,8 @@ function fieldNames(
     | 'liveComments'
     | 'liveEvents'
     | 'channelAccounts'
-    | 'products',
+    | 'products'
+    | 'lineupItems',
 ) {
   const { fields } = schema.tables[table].validator as unknown as { fields: Record<string, unknown> }
   return Object.keys(fields).sort()
@@ -32,6 +33,7 @@ describe('Clerk-only application schema', () => {
       'liveEvents',
       'products',
       'channelAccounts',
+      'lineupItems',
     ])
   })
 })
@@ -317,6 +319,34 @@ describe('the shop\'s own catalogue (P1, issue #74)', () => {
     }
 
     expect(fields.archivedAt?.isOptional).toBe('optional')
+  })
+})
+
+describe('the live\'s list (P3, issue #76)', () => {
+  // S1: the list belongs to one transmission, so every row is keyed by its live and there is no
+  // shop-wide list that a new live would inherit. It carries its own order, because the column
+  // paints the list in the order the operator chose and not in the catalogue's.
+  it('keys each entry by the live it belongs to, with its own order', () => {
+    expect(fieldNames('lineupItems')).toEqual(['liveId', 'order', 'productId'])
+    const { indexes } = schema.tables.lineupItems as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live_order', 'by_live_product'])
+    expect(indexes[0].fields).toEqual(['liveId', 'order'])
+    expect(indexes[1].fields).toEqual(['liveId', 'productId'])
+  })
+
+  // S1: the live is required. A row without one would be a list that survives a live ending, which
+  // is exactly what «se vacía con el live» forbids — so the field is not optional and no row can
+  // spell the state the model refuses.
+  it('requires the live on every entry and carries no archive mark to filter', () => {
+    const { fields } = schema.tables.lineupItems.validator as unknown as {
+      fields: Record<string, { kind?: string; isOptional?: string } | undefined>
+    }
+
+    expect(fields.liveId?.isOptional).toBe('required')
+    expect(fields.productId?.isOptional).toBe('required')
+    expect(fields.order?.isOptional).toBe('required')
   })
 })
 

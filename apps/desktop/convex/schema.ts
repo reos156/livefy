@@ -350,4 +350,27 @@ export default defineSchema({
   })
     .index('by_shop', ['shopId'])
     .index('by_shop_status', ['shopId', 'status']),
+
+  // P3 (issue #76), S1: the products this transmission is selling, in their own order. The list
+  // belongs to one live and to no one else: `liveId` is required and every read is keyed by it, so a
+  // new live begins with no rows of its own instead of inheriting a shop-wide list — «cada
+  // transmisión tiene su propia lista arranca vacía y se vacía cuando termina». That is structural:
+  // there is no row a live could read that was not written for it.
+  //
+  // A row is an entry, not a copy (S2): the product stays the catalogue's, with its name, its price
+  // and its stock in exactly one place, and this table only says that this live offers it and in
+  // which position. The shop is not stored here on purpose — it is the live's, and the live already
+  // carries it, so the two cannot disagree.
+  lineupItems: defineTable({
+    liveId: v.id('lives'),
+    productId: v.id('products'),
+    // The order the column paints. The server assigns it on insert — appended after the last entry
+    // of that live — so the operator never sends a position, exactly as `order` on the catalogue is
+    // not the client's to choose. It is the list's order, not the catalogue's.
+    order: v.number(),
+  })
+    .index('by_live_order', ['liveId', 'order'])
+    // One entry per product per live: the pair is the identity a second add is recognised by, and
+    // what a removal and a membership check read.
+    .index('by_live_product', ['liveId', 'productId']),
 })

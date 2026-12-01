@@ -366,6 +366,37 @@ describe('liveIngest.finish — the transmission says the live is over', () => {
     expect(after.find(row => row.name === 'Pantalón sastre'))
       .toEqual(before.find(row => row.name === 'Pantalón sastre'))
   })
+
+  // P3 (issue #76), S1: «se vacía cuando termina». The list of the live is emptied by the same write
+  // that ends it — never by a later job — so a live that ended cannot leave entries behind for the
+  // next one to inherit.
+  it('empties the live’s list in the same write that ends it', async () => {
+    const { t, firstShop, liveId } = await seeded()
+    const product = await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId: firstShop,
+        name: 'Camisa de lino',
+        description: 'Talla M, color arena',
+        priceMinor: 8_990_000,
+        currency: 'COP',
+        quantity: 12,
+        active: false,
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    await t.run(async ctx => ctx.db.insert('lineupItems', { liveId, productId: product, order: 0 }))
+    const before = await t.run(async ctx => ctx.db.query('lineupItems').collect())
+    expect(before).toHaveLength(1)
+
+    expect(await t.withIdentity(first).mutation(finish, { liveId })).toBeNull()
+
+    // Zero entries for that live, and the catalogue row is untouched: emptying the list is not an
+    // edit of the product.
+    expect(await t.run(async ctx => ctx.db.query('lineupItems').collect())).toEqual([])
+    expect(await t.run(async ctx => ctx.db.get(product))).toMatchObject({ name: 'Camisa de lino', quantity: 12 })
+  })
 })
 
 describe('liveIngest.append — the batch is written under the caller’s shop', () => {

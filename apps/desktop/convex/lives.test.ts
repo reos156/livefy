@@ -320,6 +320,43 @@ describe('lives.stopReading — the power control closes the capture', () => {
     expect(after.find(row => row.name === 'Pantalón sastre'))
       .toEqual(before.find(row => row.name === 'Pantalón sastre'))
   })
+
+  // P3 (issue #76), S1: «se vacía cuando termina». Closing the viewer is one of the ways a
+  // transmission ends, so it empties the live's list in the same transition — the next live starts
+  // with nothing to offer, which is what the list belonging to one live means.
+  it('empties the live’s list when the operator closes the viewer', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7665123456789012345',
+        channelHandle: 'balespi.import1',
+        status: 'connected' as const,
+        startedAt: 1_000,
+      }),
+    )
+    const product = await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId,
+        name: 'Camisa de lino',
+        description: 'Talla M, color arena',
+        priceMinor: 8_990_000,
+        currency: 'COP',
+        quantity: 12,
+        active: false,
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    await t.run(async ctx => ctx.db.insert('lineupItems', { liveId, productId: product, order: 0 }))
+
+    expect(await t.withIdentity(first).mutation(stopReading, {})).toEqual({ stopped: true })
+
+    expect(await t.run(async ctx => ctx.db.query('lineupItems').collect())).toEqual([])
+    // Emptying the list is not an edit of the catalogue row it named.
+    expect(await t.run(async ctx => ctx.db.get(product))).toMatchObject({ name: 'Camisa de lino', quantity: 12 })
+  })
 })
 
 // T1 (issue #60): the socket moves to Electron's main process, which must never hold the master key.

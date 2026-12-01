@@ -3,7 +3,7 @@ import { ConvexError, v } from 'convex/values'
 import { mutation } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Doc, Id } from './_generated/dataModel'
-import { clearOffer } from './lib/products'
+import { clearLineup, clearOffer } from './lib/products'
 import { requireUser } from './lib/requireUser'
 import { batchResultShape, ingestComment, ingestEvent, writeBatch } from './liveIngestWrites'
 
@@ -147,6 +147,10 @@ export const finish = mutation({
     // The offer goes in the same write, never in a follow-up: an ending that could fail alone would
     // leave a product offered with nobody broadcasting.
     await clearOffer(ctx, shop._id, now)
+    // P3 (issue #76), S1: «se vacía cuando termina». The live's list is emptied by the same write that
+    // ends it, so the next live starts with nothing to offer — never by a later job that could fail
+    // on its own and leave one live's products listed for the next one.
+    await clearLineup(ctx, over.liveId)
     return null
   },
 })

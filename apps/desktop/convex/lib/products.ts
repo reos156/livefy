@@ -56,6 +56,10 @@ type ValidationCode =
   | 'product-not-found'
   | 'product-archived'
   | 'product-live-required'
+  // P3 (issue #76), S4: the offer may only come from the live's own list.
+  | 'product-not-in-lineup'
+  // P3 (issue #76), S1: a list without a live is a state the model cannot hold.
+  | 'lineup-no-live'
 
 // A stable code per failure instead of prose: the screen owns the operator-facing copy, the same
 // contract `shops.ts` publishes.
@@ -118,8 +122,8 @@ export function shopCurrency(shop: Doc<'shops'>): Currency {
 }
 
 /**
- * Whether the shop is broadcasting right now, as the only notion of «live» this app stores: the
- * newest transmission of the shop is `connected`, which is what «connected and reading» means in
+ * The shop is broadcasting right now, as the only notion of «live» this app stores: the newest
+ * transmission of the shop is `connected`, which is what «connected and reading» means in
  * `lib/liveConnection` when the handshake arrived and frames are arriving (S9, L13). A shop with no
  * transmission at all, one that is only `reconnecting`, and one whose live is over answer no.
  *
@@ -127,13 +131,21 @@ export function shopCurrency(shop: Doc<'shops'>): Currency {
  * «a live» here and «the live» on screen are the same row. Nothing new is invented: the six states
  * were already the vocabulary.
  */
-export async function shopIsLive(ctx: QueryCtx | MutationCtx, shopId: Id<'shops'>): Promise<boolean> {
+export async function currentLive(
+  ctx: QueryCtx | MutationCtx,
+  shopId: Id<'shops'>,
+): Promise<Doc<'lives'> | null> {
   const live = await ctx.db
     .query('lives')
     .withIndex('by_shop_started', q => q.eq('shopId', shopId))
     .order('desc')
     .first()
-  return live !== null && isReading(live.status)
+  return live !== null && isReading(live.status) ? live : null
+}
+
+/** The same question as a yes or no, for the callers that only gate on it. */
+export async function shopIsLive(ctx: QueryCtx | MutationCtx, shopId: Id<'shops'>): Promise<boolean> {
+  return (await currentLive(ctx, shopId)) !== null
 }
 
 /**
@@ -198,6 +210,120 @@ export function liveRequired(): never {
   invalid('product-live-required', 'productId')
 }
 
+/**
+ * The refusal of an offer that does not come from the live's own list (S4). It is the one rule the
+ * list exists for: without it the list would be decoration, and a product removed from it could
+ * still be the shop's offer. It lives beside the closed set like the other refusals, so the code is
+ * spelled once and the screen translates one contract.
+ */
+export function notInLineup(): never {
+  invalid('product-not-in-lineup', 'productId')
+}
+
+/**
+ * The refusal of a list operation on a shop with no live (S1). The list belongs to a transmission,
+ * so there is nothing to add to or remove from while none is happening — the row would be an entry
+ * with nobody to show it and no ending that could ever empty it.
+ */
+export function lineupNoLive(): never {
+  invalid('lineup-no-live', 'liveId')
+}
+
+// P3 (issue #76), S1: the live's list, read and written in one place. `products.ts`, `lineup.ts` and
+// the five ending writes all go through these helpers, so the ordering rule, the identity of an
+// entry and the emptying are stated once.
+
+/** The entries of one transmission, in the order the column paints them. */
+export async function lineupOf(
+  ctx: QueryCtx | MutationCtx,
+  liveId: Id<'lives'>,
+): Promise<Doc<'lineupItems'>[]> {
+  return await ctx.db
+    .query('lineupItems')
+    .withIndex('by_live_order', q => q.eq('liveId', liveId))
+    .collect()
+}
+
+/**
+ * The entry this transmission stores for one product, or `null`. One entry per product per live is
+ * what makes a second add a no-op instead of a duplicate, and what a removal reads to know whether
+ * there is one.
+ */
+export async function lineupEntry(
+  ctx: QueryCtx | MutationCtx,
+  liveId: Id<'lives'>,
+  productId: Id<'products'>,
+): Promise<Doc<'lineupItems'> | null> {
+  return await ctx.db
+    .query('lineupItems')
+    .withIndex('by_live_product', q => q.eq('liveId', liveId).eq('productId', productId))
+    .first()
+}
+
+/**
+ * Appends products to one transmission's list, in the order it receives them, after everything
+ * already there. Products already listed are skipped, so a repeated request is a no-op and never a
+ * second row — the same identity `lineupEntry` reads.
+ *
+ * It is the **only** place that computes the next position (P3, L1). `lineup:add`, `lineup:addAll`
+ * and the quick create all call it with the products they mean, so the ordering cannot drift into
+ * two rules that disagree about where a new entry goes. The entries are read once and the floor is
+ * the highest stored position plus one, not the count: an ending deletes rows, and a list whose
+ * positions were reused would reorder itself after the next add.
+ *
+ * The answer counts the products it actually wrote, so a caller can tell a fill from a no-op.
+ */
+export async function appendToLineup(
+  ctx: MutationCtx,
+  liveId: Id<'lives'>,
+  productIds: readonly Id<'products'>[],
+): Promise<number> {
+  const existing = await lineupOf(ctx, liveId)
+  const listed = new Set<Id<'products'>>(existing.map(row => row.productId))
+  let next = existing.reduce((floor, row) => Math.max(floor, row.order), -1) + 1
+
+  let added = 0
+  for (const productId of productIds) {
+    // Skipping before the insert is what keeps a re-delivered request from writing, and the set
+    // makes one request that names the same product twice write it once.
+    if (listed.has(productId)) continue
+    listed.add(productId)
+    await ctx.db.insert('lineupItems', { liveId, productId, order: next })
+    next += 1
+    added += 1
+  }
+  return added
+}
+
+/**
+ * Takes one product out of a transmission's list. It answers the entry it removed, or `null` when
+ * the product was not listed — which is a success for the screen (its meaning is «quitar») and not
+ * a second transition.
+ */
+export async function removeFromLineup(
+  ctx: MutationCtx,
+  liveId: Id<'lives'>,
+  productId: Id<'products'>,
+): Promise<Doc<'lineupItems'> | null> {
+  const entry = await lineupEntry(ctx, liveId, productId)
+  if (entry === null) return null
+  await ctx.db.delete(entry._id)
+  return entry
+}
+
+/**
+ * Empties the list of one transmission (S1): «se vacía cuando termina». It is called from the write
+ * that ends the live, in the same transaction, so a finished live never leaves entries for the next
+ * one to inherit and the cleanup cannot fail on its own.
+ *
+ * The catalogue rows are not touched: this empties the list, it does not edit a product.
+ */
+export async function clearLineup(ctx: MutationCtx, liveId: Id<'lives'>): Promise<number> {
+  const entries = await lineupOf(ctx, liveId)
+  for (const entry of entries) await ctx.db.delete(entry._id)
+  return entries.length
+}
+
 // The public shape carries only what the column renders. `order` stays inside: the list is already
 // in presentation order because the index applies it, and `archivedAt` stays inside because an
 // archived row never reaches the screen — the panel reads the catalogue, which is the unarchived
@@ -247,4 +373,31 @@ export const catalogueView = v.object({
 /** The stored row in the catalogue shape: every field of the view plus when it was archived. */
 export function toCatalogueView(product: Doc<'products'>) {
   return { ...toView(product), archivedAt: product.archivedAt ?? null }
+}
+
+// P3 (issue #76), S2: the list the column paints. The items are the same `productView` the catalogue
+// reads — one product shape, never a second — and `liveId` says which transmission the list belongs
+// to, or `null` when none is happening, in which case the list is empty because there is no list.
+export type LineupView = { liveId: Id<'lives'> | null; items: ReturnType<typeof toView>[] }
+
+/**
+ * The list of the transmission in progress, as the column reads it (S2): the products listed for
+ * this live, in the list's own order, shaped by the same `toView` the catalogue uses.
+ *
+ * The live is resolved from the shop and never from an argument, and the entries from that live, so
+ * no client can ask about another shop's list. An entry whose product row no longer exists is
+ * skipped instead of painted: the list says which products this live offers, and a vanished product
+ * is not one of them.
+ */
+export async function lineupViewOf(ctx: QueryCtx | MutationCtx, shopId: Id<'shops'>): Promise<LineupView> {
+  const live = await currentLive(ctx, shopId)
+  if (live === null) return { liveId: null, items: [] }
+
+  const items: ReturnType<typeof toView>[] = []
+  for (const entry of await lineupOf(ctx, live._id)) {
+    const product = await ctx.db.get(entry.productId)
+    if (product === null) continue
+    items.push(toView(product))
+  }
+  return { liveId: live._id, items }
 }
