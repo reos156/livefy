@@ -552,19 +552,9 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
   const channelReadable =
     (shop?.tiktokBotHandle ?? '').length > 0 &&
     (shop?.tiktokVerifiedAt != null || gate?.allowUnverifiedChannel === true)
-  const startReading = useAction(liveFeedFunctions.startReading)
-  const startReadingLatest = useRef(startReading)
-  startReadingLatest.current = startReading
-  useEffect(() => {
-    if (!channelReadable) return
-    void (async () => {
-      try {
-        await startReadingLatest.current({})
-      } catch {
-        // The rail renders the reading's own state; a refusal here must not break the panel.
-      }
-    })()
-  }, [channelReadable])
+  // The reading starts with the power control and nowhere else: it opens a socket in the main
+  // process, so a panel that merely mounted has nothing to start and no viewer to read for. The
+  // Convex producer this used to call is no longer the thing that reads.
   const [collapsed, setCollapsed] = useState(false)
   const { dark, toggle: toggleTheme } = useThemeToggle()
   const narrow = useNarrowWorkspace()

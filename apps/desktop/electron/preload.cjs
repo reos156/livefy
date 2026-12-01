@@ -21,3 +21,29 @@ contextBridge.exposeInMainWorld('livefyLive', {
     return () => ipcRenderer.off('livefy:live-surface-status', forward)
   },
 })
+// The ingest bridge (issue #60): one reader per live lives in main, so the renderer only names a
+// channel, hands over the minted ticket once and receives frames. The token is never kept here,
+// never read back and never part of a push event: `start` is the only call that carries it, and
+// only on its way to main. The three push channels share one subscription, and every event says
+// which one it is in `channel` ('batch', 'status' or 'ticket-needed'), with its payload beside it.
+const INGEST_EVENTS = [
+  ['livefy:ingest-batch', 'batch'],
+  ['livefy:ingest-status', 'status'],
+  ['livefy:ingest-ticket-needed', 'ticket-needed'],
+]
+contextBridge.exposeInMainWorld('livefyIngest', {
+  start: request => ipcRenderer.invoke('livefy:ingest-start', request),
+  attach: request => ipcRenderer.invoke('livefy:ingest-attach', request),
+  stop: request => ipcRenderer.invoke('livefy:ingest-stop', request),
+  pending: request => ipcRenderer.invoke('livefy:ingest-pending', request),
+  ack: request => ipcRenderer.invoke('livefy:ingest-ack', request),
+  sessions: () => ipcRenderer.invoke('livefy:ingest-sessions'),
+  onEvent: listener => {
+    const forwards = INGEST_EVENTS.map(([channel, type]) => {
+      const forward = (_event, payload) => listener({ channel: type, ...payload })
+      ipcRenderer.on(channel, forward)
+      return () => ipcRenderer.off(channel, forward)
+    })
+    return () => { for (const forward of forwards) forward() }
+  },
+})

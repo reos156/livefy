@@ -4,8 +4,12 @@ const Store = require('electron-store')
 const { createTokenStorage } = require('./clerk-storage.cjs')
 const { rendererHandler } = require('./protocol.cjs')
 const path = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } = require('node:fs')
 const { DEV_URL, webPreferences, secureContents } = require('./security.cjs')
 const { createLiveSurface, requireLiveChannel, toViewBounds } = require('./live-surface.cjs')
+const { createOutbox } = require('./ingest-outbox.cjs')
+const { createReader } = require('./ingest-reader.cjs')
 
 const development = !app.isPackaged && process.argv.includes('--livefy-dev')
 // This file is bundled to dist/main.cjs (electron/build-main.mjs); the unbundled
@@ -58,6 +62,334 @@ function requireRenderer(event) {
       frame !== event.sender.mainFrame || frame.url?.split('#')[0] !== entry) throw new Error('Denied')
 }
 
+// ---------------------------------------------------------------------------------------------
+// Live ingest (T5, issue #60)
+//
+// The reader that costs one vendor socket per live lives here, in main, because the connection
+// allowance of the plan is shared by every client: a renderer that read the socket itself would
+// cost a connection per interval instead of one per live. What crosses this boundary is a raw
+// frame and a status, never a credential: the channel-scoped ticket arrives with
+// `livefy:ingest-start`, is handed to the reader, and is written, logged and echoed nowhere (S3).
+//
+// One session is one reader and one outbox file under `userData/live-outbox`. The outbox is
+// scoped to the session and not to the transmission, because `start` happens before the renderer
+// knows which transmission it will write into: the attachment (`livefy:ingest-attach`) is
+// persisted in a small JSON file beside the outbox, so a restart can still say where the batches
+// of a session belong. The file on disk is what survives a window, a reader and the process.
+// ---------------------------------------------------------------------------------------------
+const INGEST_ROOT_DIRECTORY = 'live-outbox'
+const INGEST_DB_SUFFIX = '.sqlite'
+const INGEST_ATTACHMENT_SUFFIX = '.json'
+// A session id is a path segment, so it is checked against the exact shape `randomUUID` produces
+// before it can name a file: a renderer cannot walk out of the outbox directory with it.
+const INGEST_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+// One entry per session, from `livefy:ingest-start` until the window that owns it closes. The
+// SQLite handle lives here rather than in the reader, so the rows stay readable after the reader
+// is stopped and after the window is gone.
+const ingestEntries = new Map()
+
+function ingestDenied() {
+  return new Error('Denied')
+}
+
+function requireIngestText(value) {
+  if (typeof value !== 'string' || value.trim() === '') throw ingestDenied()
+  return value
+}
+
+function requireIngestSessionId(value) {
+  if (typeof value !== 'string' || !INGEST_SESSION.test(value)) throw ingestDenied()
+  return value
+}
+
+// `app` is only readable once the app is ready, so every path is derived here and not at load.
+function ingestRoot() {
+  return path.join(app.getPath('userData'), INGEST_ROOT_DIRECTORY)
+}
+
+function ingestDbPath(session) {
+  return path.join(ingestRoot(), `${session}${INGEST_DB_SUFFIX}`)
+}
+
+function ingestAttachmentPath(session) {
+  return path.join(ingestRoot(), `${session}${INGEST_ATTACHMENT_SUFFIX}`)
+}
+
+/** The transmission this session was attached to, as it survived the last run. */
+function readIngestLiveId(session) {
+  try {
+    const stored = JSON.parse(readFileSync(ingestAttachmentPath(session), 'utf8'))
+    return typeof stored?.liveId === 'string' && stored.liveId.trim() !== '' ? stored.liveId : null
+  } catch {
+    // A missing or half-written attachment is not a reason to refuse a replay: the batches are
+    // still in the outbox, and the renderer attaches again before it writes them anywhere.
+    return null
+  }
+}
+
+function writeIngestLiveId(session, liveId) {
+  mkdirSync(ingestRoot(), { recursive: true })
+  writeFileSync(ingestAttachmentPath(session), `${JSON.stringify({ session, liveId })}\n`, 'utf8')
+}
+
+function openIngestOutbox(session) {
+  return createOutbox({ dbPath: ingestDbPath(session), liveId: session })
+}
+
+function closeQuietly(target) {
+  if (target === null || target === undefined || typeof target.close !== 'function') return
+  try {
+    target.close()
+  } catch {
+    // A handle that is already closed answers nothing to close; there is nothing to report.
+  }
+}
+
+// The reader registers its own listeners in the same tick, so these run first and only mark the
+// status for a read one microtask later — by then the reader has seen the same event and moved.
+function openIngestSocket(entry, url) {
+  const socket = new WebSocket(url)
+  for (const name of ['open', 'close', 'error']) {
+    socket.addEventListener(name, () => scheduleIngestStatus(entry))
+  }
+  return socket
+}
+
+function ingestStatusOf(entry) {
+  if (entry.reader === null) return null
+  try {
+    return { session: entry.session, ...entry.reader.status() }
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The status the reader reports, forwarded to the window that owns the session whenever it
+ * changes. The reader has no subscription of its own, so the transitions that matter are the
+ * ones main already sees: a socket event, a delivered batch, and every call that changes a
+ * session. A status identical to the last one sent is not sent again.
+ */
+function publishIngestStatus(entry) {
+  const status = ingestStatusOf(entry)
+  const window = entry.owner
+  if (status === null || window === null || window.isDestroyed()) return
+  const serialized = JSON.stringify(status)
+  if (serialized === entry.published) return
+  entry.published = serialized
+  window.webContents.send('livefy:ingest-status', status)
+  // The reader exposes no "I need a ticket" callback: it asks its `ticket` function, and main
+  // cannot mint — the renderer mints, scoped to the channel, and starts again. So the need is
+  // derived from the status: `failed` (the socket closed or the ticket was refused) and
+  // `reconnecting` (the reader is replacing its socket) are the two states only a fresh mint can
+  // move. It is announced once per transition, not once per status read.
+  const wantsTicket = status.state === 'failed' || status.state === 'reconnecting'
+  if (!wantsTicket) {
+    entry.ticketAsked = null
+    return
+  }
+  if (entry.ticketAsked === status.state) return
+  entry.ticketAsked = status.state
+  window.webContents.send('livefy:ingest-ticket-needed', { session: entry.session })
+}
+
+function scheduleIngestStatus(entry) {
+  if (entry.scheduled) return
+  entry.scheduled = true
+  // Coalesced, so a drain of ten batches publishes one status instead of ten.
+  Promise.resolve().then(() => {
+    entry.scheduled = false
+    publishIngestStatus(entry)
+  })
+}
+
+function newIngestEntry({ session, owner, outbox, reader, liveId }) {
+  // `delivering` holds the batches handed to the renderer and not yet confirmed by it: the reader
+  // waits on them, so a renderer that never writes never gets the next batch.
+  return { session, owner, outbox, reader, liveId, acked: 0, delivering: new Map(), published: '', ticketAsked: null, scheduled: false }
+}
+
+/**
+ * Stops this session's reader and drops its resources, leaving the outbox rows on disk. The
+ * reader's `stop` runs to its end synchronously and never touches the disk, so the handle can be
+ * closed right after it; nothing is deleted, which is what `livefy:ingest-sessions` reads back.
+ */
+function releaseIngestSession(entry) {
+  ingestEntries.delete(entry.session)
+  // Nothing will confirm these any more, so their promises are rejected instead of left hanging:
+  // the reader unwinds and the rows stay on disk for the next session to replay.
+  for (const waiter of entry.delivering.values()) waiter.reject(new Error('the session was released'))
+  entry.delivering.clear()
+  const reader = entry.reader
+  entry.reader = null
+  if (reader !== null) reader.stop().catch(() => {})
+  const outbox = entry.outbox
+  entry.outbox = null
+  closeQuietly(outbox)
+}
+
+function releaseIngestWindow(window) {
+  for (const entry of [...ingestEntries.values()]) {
+    if (entry.owner !== window) continue
+    releaseIngestSession(entry)
+  }
+}
+
+/** A session main is already serving, or one adopted from the outbox it left behind. */
+function requireIngestEntry(session) {
+  const known = ingestEntries.get(session)
+  if (known !== undefined) return known
+  // After a restart, or after the window that owned it closed, a session exists only on disk. It
+  // is adopted without a reader because nothing is reading it: `pending` and `ack` are the whole
+  // interface the replay needs, and no socket may be opened for a session nobody asked to start.
+  if (!existsSync(ingestDbPath(session))) throw ingestDenied()
+  const adopted = newIngestEntry({
+    session,
+    owner: null,
+    outbox: openIngestOutbox(session),
+    reader: null,
+    liveId: readIngestLiveId(session),
+  })
+  ingestEntries.set(session, adopted)
+  return adopted
+}
+
+function startIngest({ owner, uniqueId, token }) {
+  const session = randomUUID()
+  mkdirSync(ingestRoot(), { recursive: true })
+  const entry = newIngestEntry({ session, owner, outbox: null, reader: null, liveId: null })
+  // The ticket arrives with the call and is spent here: it lives in this closure and in the
+  // socket URL the reader builds, and nowhere else — no file, no log, no event back to the
+  // renderer. A second request means the reader was told when the token expires and wants a
+  // replacement; main cannot mint one, so it fails the reading and the status says `failed`.
+  let spent = false
+  const ticket = async () => {
+    if (spent) throw new Error('a fresh ticket is needed')
+    spent = true
+    return { token }
+  }
+  try {
+    entry.outbox = openIngestOutbox(session)
+    entry.reader = createReader({
+      uniqueId,
+      ticket,
+      // Three seconds bounds what a hard kill can lose: the frames of the batch still open live in
+      // memory until the window closes, and only rows already written survive. The reader's default
+      // is ten, which is a longer blind spot than a live chat can afford.
+      flushMs: 3_000,
+      outbox: entry.outbox,
+      // A batch is delivered when the *writer* says it wrote it, not when the send returns. The
+      // reader acknowledges the row as soon as this resolves, so resolving on send would mark as
+      // written a batch that a renderer crash never persisted — the one loss S4 and S5 forbid.
+      // Resolving on `livefy:ingest-ack` costs nothing and turns a silent loss into backpressure:
+      // a renderer that stops confirming simply stops the chain, and the rows stay on disk.
+      deliver: batch =>
+        new Promise((resolve, reject) => {
+          const window = entry.owner
+          // A window that is gone leaves its batch in the outbox instead of acking it away: the
+          // next reader of this session delivers it, and nothing is lost (S4, S5).
+          if (window === null || window.isDestroyed()) {
+            reject(new Error('no window to deliver to'))
+            return
+          }
+          entry.delivering.set(batch.n, { resolve, reject })
+          window.webContents.send('livefy:ingest-batch', { session, n: batch.n, at: batch.at, frames: batch.frames })
+          scheduleIngestStatus(entry)
+        }),
+      socketFactory: url => openIngestSocket(entry, url),
+    })
+  } catch (error) {
+    releaseIngestSession(entry)
+    throw error
+  }
+  ingestEntries.set(session, entry)
+  return entry.reader.start().then(() => {
+    scheduleIngestStatus(entry)
+    return { session }
+  }, error => {
+    releaseIngestSession(entry)
+    throw error
+  })
+}
+
+function attachIngest(entry, liveId) {
+  entry.liveId = liveId
+  writeIngestLiveId(entry.session, liveId)
+}
+
+function ingestPending(entry) {
+  return entry.outbox.pending().map(row => ({
+    n: row.n,
+    at: row.at,
+    frames: row.frames,
+    ...(entry.liveId === null ? {} : { liveId: entry.liveId }),
+  }))
+}
+
+function ackIngest(entry, through) {
+  if (typeof through !== 'number' || !Number.isFinite(through)) throw ingestDenied()
+  // The writer's confirmation is what releases the batch it was handed: without this resolution
+  // the reader never acknowledges the row, and nothing after it is sent.
+  for (const [n, waiter] of entry.delivering) {
+    if (n > through) continue
+    entry.delivering.delete(n)
+    waiter.resolve()
+  }
+  // Only forward: an ack for rows already behind the watermark can arrive, and moving the mark back
+  // would re-expose nothing while confusing where the next batch sits in the order.
+  if (through <= entry.acked) return
+  entry.outbox.ack(through)
+  entry.acked = through
+  scheduleIngestStatus(entry)
+}
+
+function ingestStoredSessions() {
+  let names
+  try {
+    names = readdirSync(ingestRoot())
+  } catch {
+    // A profile with no outbox yet is a profile with nothing to replay.
+    return []
+  }
+  return names
+    .filter(name => name.endsWith(INGEST_DB_SUFFIX))
+    .map(name => name.slice(0, -INGEST_DB_SUFFIX.length))
+    .filter(session => INGEST_SESSION.test(session))
+}
+
+/**
+ * The sessions that still hold unacknowledged batches, read from the disk so a renderer that
+ * starts after a crash can replay them. A session main is already serving is counted through its
+ * own handle; the rest are opened, counted and closed, which is a read and never a write.
+ */
+function listIngestSessions() {
+  const answer = []
+  for (const session of ingestStoredSessions()) {
+    const entry = ingestEntries.get(session)
+    let count = 0
+    let liveId = null
+    if (entry !== undefined && entry.outbox !== null) {
+      count = entry.outbox.count()
+      liveId = entry.liveId
+    } else {
+      let stored = null
+      try {
+        stored = openIngestOutbox(session)
+        count = stored.count()
+        liveId = readIngestLiveId(session)
+      } catch {
+        // A file that cannot be read is not a session to replay; the others still are.
+        count = 0
+      } finally {
+        closeQuietly(stored)
+      }
+    }
+    if (count === 0) continue
+    answer.push({ session, ...(liveId === null ? {} : { liveId }), count })
+  }
+  return answer
+}
+
 function createWindow() {
   // A 15" laptop at its usual scaling gives the panel roughly 1536x864 CSS pixels, and the
   // three-column workspace needs the width. The window opens maximized, and these bounds
@@ -74,8 +406,13 @@ function createWindow() {
   trustedContents.add(window.webContents)
   window.webContents.on('destroyed', () => trustedContents.delete(window.webContents))
   secureContents(window.webContents, entry)
-  // Closing the window takes the guest with it; a recreated window mounts a fresh one.
-  window.on('closed', () => liveSurface.unmount(window))
+  // Closing the window takes the guest with it, and stops what it was reading: the sockets go
+  // with it and the rows its sessions wrote stay in the outbox for the next window (or the next
+  // run) to replay. A single listener, because both belong to the same lifetime.
+  window.on('closed', () => {
+    liveSurface.unmount(window)
+    releaseIngestWindow(window)
+  })
   const loaded = window.loadURL(entry)
   loaded.catch(() => {
     console.error('Unable to load the local Livefy renderer. Build it or start the development server.')
@@ -148,6 +485,50 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
     if (args.length) throw new Error('Denied')
     return liveSurface.status()
   })
+  // The ingest channels, all behind the same sender rule as everything above. `start` is the only
+  // one that takes a credential: it arrives here, is spent on the reader and is never returned.
+  ipcMain.handle('livefy:ingest-start', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    const request = args[0] === null || typeof args[0] !== 'object' ? {} : args[0]
+    const uniqueId = requireIngestText(request.uniqueId)
+    const token = requireIngestText(request.token)
+    const owner = BrowserWindow.fromWebContents(event.sender)
+    if (!owner) throw new Error('Denied')
+    return startIngest({ owner, uniqueId, token })
+  })
+  ipcMain.handle('livefy:ingest-attach', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    const session = requireIngestSessionId(args[0]?.session)
+    const liveId = requireIngestText(args[0]?.liveId)
+    attachIngest(requireIngestEntry(session), liveId)
+  })
+  ipcMain.handle('livefy:ingest-stop', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    const entry = requireIngestEntry(requireIngestSessionId(args[0]?.session))
+    if (entry.reader === null) return undefined
+    // The outbox is left open and untouched: the batches already written are still there to
+    // replay, and this session can still be read and acknowledged while it is stopped.
+    return entry.reader.stop().then(() => { scheduleIngestStatus(entry) })
+  })
+  ipcMain.handle('livefy:ingest-pending', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    return ingestPending(requireIngestEntry(requireIngestSessionId(args[0]?.session)))
+  })
+  ipcMain.handle('livefy:ingest-ack', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    const entry = requireIngestEntry(requireIngestSessionId(args[0]?.session))
+    ackIngest(entry, args[0]?.through)
+  })
+  ipcMain.handle('livefy:ingest-sessions', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length) throw new Error('Denied')
+    return listIngestSessions()
+  })
   createWindow()
   app.on('activate', () => {
     if (!logoutPending && !logoutComplete && BrowserWindow.getAllWindows().length === 0) createWindow()
@@ -160,6 +541,8 @@ app.on('before-quit', event => {
 })
 app.on('will-quit', () => {
   bridge?.cleanup()
+  // Every outbox handle is closed with the process that owns it; the files stay.
+  for (const entry of [...ingestEntries.values()]) releaseIngestSession(entry)
   ipcMain.removeHandler('livefy:session-persistence')
   ipcMain.removeHandler('livefy:session-logout')
   ipcMain.removeHandler('livefy:session-preserve-and-quit')
@@ -168,6 +551,12 @@ app.on('will-quit', () => {
   ipcMain.removeHandler('livefy:live-surface-visible')
   ipcMain.removeHandler('livefy:live-surface-unmount')
   ipcMain.removeHandler('livefy:live-surface-status')
+  ipcMain.removeHandler('livefy:ingest-start')
+  ipcMain.removeHandler('livefy:ingest-attach')
+  ipcMain.removeHandler('livefy:ingest-stop')
+  ipcMain.removeHandler('livefy:ingest-pending')
+  ipcMain.removeHandler('livefy:ingest-ack')
+  ipcMain.removeHandler('livefy:ingest-sessions')
   protocol.unhandle('livefy')
 })
 app.on('window-all-closed', () => {

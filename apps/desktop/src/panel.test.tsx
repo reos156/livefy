@@ -32,12 +32,14 @@ const state = vi.hoisted(() => ({
   shopReconnectRequired: false,
   // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
   feed: undefined as LiveFeed | undefined,
-  // How many times the rail asked to retry the reading, so a test can prove the button acts.
-  restarts: 0,
-  // R3.3 amendment: how many times the panel asked to start the shop's reading on open.
-  startReads: 0,
   // Issue #59: how many times the power control asked to stop it.
   stopReads: 0,
+  // Issue #60: how many times the main-process reader was asked for a socket.
+  ingestStarts: 0,
+  // T6 (issue #60): the public write path the renderer uses for the reading. `opens` counts the
+  // transmissions it opened and `appends` keeps the batches, so a test can read what was written.
+  opens: 0,
+  appends: [] as { liveId: string; n: number; comments: unknown[]; events: unknown[] }[],
 }))
 
 // A local wall-clock time, built from its own components so the rail's `HH:mm` reads the same in any
@@ -92,14 +94,25 @@ vi.mock('convex/react', () => {
       if (name === 'liveFeed:feed') return state.feed
       return state.stats
     },
-    // R3.3: the rail's only write. It records the call instead of scheduling anything, because a
-    // test proves the button asks, not that a deployment ran it.
-    useMutation: (ref: object) => async () => {
+    // Issue #59: the power control's write. It records the call instead of ending anything, because
+    // a test proves the button asks, not that a deployment ran it. It is the only rail write that
+    // survives issue #60: the reading itself is main's, and the surface no longer names a function
+    // that does not exist.
+    useMutation: (ref: object) => async (args: Record<string, never>) => {
       const name = referenced(ref)
-      if (name === 'lives:restartReading') state.restarts += 1
       if (name === 'lives:stopReading') {
         state.stopReads += 1
         return { stopped: true }
+      }
+      // T6: the renderer's two writes. `open` answers the transmission id and `append` records the
+      // batch, so a test reads exactly what the bridge would have sent to the deployment.
+      if (name === 'liveIngest:open') {
+        state.opens += 1
+        return 'live_1'
+      }
+      if (name === 'liveIngest:append') {
+        state.appends.push(args as unknown as (typeof state.appends)[number])
+        return { insertedComments: (args.comments as unknown[]).length, duplicateComments: 0, insertedEvents: 0, nextSequence: 1 }
       }
       return null
     },
@@ -108,10 +121,9 @@ vi.mock('convex/react', () => {
     // connection is asked once on mount and its answer is never waited for.
     useAction: (ref: object) => async () => {
       const name = referenced(ref)
-      if (name === 'lives:startReading') {
-        state.startReads += 1
-        return { started: false, reason: 'offline' }
-      }
+      // T6: the scoped ticket. It is the one thing the renderer receives from the vendor's key and
+      // the one thing it must never show, so the mock hands back a value a test can search for.
+      if (name === 'lives:mintTicket') return { uniqueId: 'mundokawaii', token: 'jwt-token', expiresAt: 1_700_000_300_000 }
       if (name === 'recheck:recheck') {
         state.rechecks += 1
         if (state.holdRecheck) await state.holdRecheck
@@ -153,9 +165,13 @@ afterEach(() => {
     rejectsRecheck: false,
     holdRecheck: null,
     shopReconnectRequired: false,
+    stopReads: 0,
+    opens: 0,
+    appends: [],
   })
   document.documentElement.classList.remove('dark')
   delete window.livefyLive
+  delete window.livefyIngest
   vi.unstubAllGlobals()
 })
 
@@ -200,15 +216,52 @@ function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = 
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const bridge = bridgeStub(mountFails)
   window.livefyLive = bridge.api
+  // T6/T7 (issue #60): the reading main hands over. The stub answers the IPC contract the preload
+  // bridge exposes, so the power control drives it exactly as it drives the real one.
+  const ingest = ingestStub()
+  window.livefyIngest = ingest.api
   state.stats = stats
   state.shopHandle = handle
   state.feed = feed
+  state.ingestStarts = 0
   const view = render(<Panel onEditStore={() => {}} />)
-  return { ...bridge, view }
+  return { ...bridge, ingest, view }
+}
+
+/** How many sockets the panel asked the main process to open. */
+function retryStarts(): number {
+  return state.ingestStarts
 }
 
 function openLiveButton(): HTMLButtonElement {
   return screen.getByRole('button', { name: 'Abrir el live' }) as HTMLButtonElement
+}
+
+/**
+ * T6/T7 (issue #60): the reading as the main process exposes it. Every method is a recorder, and
+ * `emit` plays main's side so a test can drive the batch path through the real bridge.
+ */
+function ingestStub() {
+  type Listener = (event: LivefyIngestEvent) => void
+  let listener: Listener | undefined
+  const api = {
+    start: vi.fn(async (_args: { uniqueId: string; token: string }): Promise<{ session: string }> => {
+      state.ingestStarts += 1
+      return { session: 's1' }
+    }),
+    attach: vi.fn(async (_args: { session: string; liveId: string }): Promise<void> => {}),
+    stop: vi.fn(async (_args: { session: string }): Promise<void> => {}),
+    pending: vi.fn(async (_args: { session: string }): Promise<{ n: number; at: number; frames: string[]; liveId?: string }[]> => []),
+    ack: vi.fn(async (_args: { session: string; through: number }): Promise<void> => {}),
+    sessions: vi.fn(async (): Promise<{ session: string; liveId?: string; count: number }[]> => []),
+    onEvent: (next: Listener) => {
+      listener = next
+      return () => {
+        listener = undefined
+      }
+    },
+  }
+  return { api, emit: (event: LivefyIngestEvent) => listener?.(event) }
 }
 
 function describedText(control: HTMLElement): string {
@@ -1366,7 +1419,7 @@ describe('panel — the live card regions', () => {
     expect(within(comments).queryByRole('log')).toBeNull()
   })
 
-  it('says it could not read, names the reason, and lets the operator retry', () => {
+  it('says it could not read, names the reason, and lets the operator retry', async () => {
     renderWithSurface({
       feed: readingFeed({
         comments: [],
@@ -1382,9 +1435,11 @@ describe('panel — the live card regions', () => {
     expect(within(comments).getByText(/la sesión de TikTok venció/)).toBeTruthy()
 
     const retry = within(comments).getByRole('button', { name: /Reintentar/ })
-    expect(state.restarts).toBe(0)
+    expect(retryStarts()).toBe(0)
     fireEvent.click(retry)
-    expect(state.restarts).toBe(1)
+    await act(async () => {})
+    // The reading lives in the main process now: a retry is a new socket, not a Convex action.
+    expect(retryStarts()).toBe(1)
   })
 
   // Issue #59: the thread carries more than comments, and each kind is drawn by what it is.
@@ -1441,33 +1496,98 @@ describe('panel — the live card regions', () => {
 
   // Issue #59: closing the live surface closes the capture with it. A reading that survives the
   // power button collects comments for a viewer nobody has open.
+  // T7 (issue #60): the capture is now the socket in the main process, so the same control is what
+  // cuts it, and it stops alongside the transmission that marks the live `STOPPED`.
   it('stops the reading when the power control closes the live', async () => {
-    state.startReads = 0
     state.stopReads = 0
-    renderWithSurface({ feed: NO_LIVE })
+    const { ingest } = renderWithSurface({ feed: NO_LIVE })
     await act(async () => {})
 
     fireEvent.click(openLiveButton())
     await act(async () => {})
-    const startedWhenOpened = state.startReads
+    // Turning the live on is what opens the socket, once.
+    expect(ingest.api.start).toHaveBeenCalledTimes(1)
+    expect(ingest.api.stop).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Cerrar el live' }))
     await act(async () => {})
 
     expect(state.stopReads).toBe(1)
+    expect(ingest.api.stop).toHaveBeenCalledTimes(1)
     // Opening the viewer is what starts a reading; closing it never starts another one.
-    expect(state.startReads).toBe(startedWhenOpened)
+    expect(ingest.api.start).toHaveBeenCalledTimes(1)
   })
 
-  // R3.3 amendment: the rail must show the live the viewer opens, so the panel — not a command
-  // with a handle typed by hand — starts the shop's reading when it opens.
-  it('asks the server to start the shop reading when the panel opens', async () => {
-    state.startReads = 0
-    renderWithSurface({ feed: NO_LIVE })
+  // The stale-reading heal: an app closed from a terminal leaves its transmission `connected`, and
+  // the rail would show those old comments as if they were arriving. It closed silently once
+  // because it was gated on the dashboard's `liveConnection`, which is always null — this test is
+  // what keeps it honest.
+  it('closes a transmission left running by a run that ended without the power control', async () => {
+    state.stopReads = 0
+    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
 
     await act(async () => {})
 
-    expect(state.startReads).toBe(1)
+    expect(state.stopReads).toBe(1)
+  })
+
+  it('leaves a transmission that is not running alone', async () => {
+    state.stopReads = 0
+    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+
+    await act(async () => {})
+
+    expect(state.stopReads).toBe(0)
+  })
+
+  // Issue #60: the reading starts with the power control and nowhere else. A panel that merely
+  // mounted has no viewer open, so nothing may open a socket — and there is no Convex action left
+  // that could read a live behind the operator's back.
+  it('does not start a reading just because the panel mounted', async () => {
+    const { ingest } = renderWithSurface({ feed: NO_LIVE })
+
+    await act(async () => {})
+
+    expect(ingest.api.start).not.toHaveBeenCalled()
+    // The only rail action left is the stop: the surface asks for nothing else on mount.
+    expect(state.stopReads).toBe(0)
+  })
+
+  // T6 (issue #60): what main hands over is normalised by the renderer, written through the public
+  // mutation and acknowledged only after the write answers. This is the wiring the bridge's own
+  // test cannot prove: the subscription, the three function references and the session's life.
+  it('writes the batches main hands over, and acknowledges them after the write', async () => {
+    state.opens = 0
+    state.appends = []
+    const { ingest } = renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(ingest.api.start).toHaveBeenCalledWith({ uniqueId: 'mundokawaii', token: 'jwt-token' })
+
+    // Main named the room: the transmission is opened once and the session attached to it.
+    await act(async () => {
+      ingest.emit({ channel: 'status', session: 's1', state: 'reading', roomId: 'room-7', buffered: 0 })
+    })
+    await vi.waitFor(() => expect(ingest.api.attach).toHaveBeenCalledWith({ session: 's1', liveId: 'live_1' }))
+    expect(state.opens).toBe(1)
+
+    const frame = JSON.stringify({
+      event: 'chat',
+      data: { messageUuid: 'm1', comment: 'hola', user: { id: '1', uniqueId: 'yuli', nickname: 'Yuli' } },
+    })
+    await act(async () => {
+      ingest.emit({ channel: 'batch', session: 's1', n: 4, at: 1_700_000_000_000, frames: [frame] })
+    })
+
+    await vi.waitFor(() => expect(ingest.api.ack).toHaveBeenCalledWith({ session: 's1', through: 4 }))
+    expect(state.appends).toHaveLength(1)
+    expect(state.appends[0]).toMatchObject({ liveId: 'live_1', n: 4 })
+    expect(state.appends[0].comments).toHaveLength(1)
+    expect(state.appends[0].comments[0]).toMatchObject({ messageUuid: 'm1', text: 'hola' })
+    // The token rode the start and stopped there (S3).
+    expect(screen.queryByText(/jwt-token/)).toBeNull()
   })
 })
 
