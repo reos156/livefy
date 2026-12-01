@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { DashboardStats, LiveStatusView } from './lib/shop-api'
+import type { LiveFeed } from './lib/live-feed'
 
 const state = vi.hoisted(() => ({
   stats: undefined as DashboardStats | undefined,
@@ -29,7 +30,38 @@ const state = vi.hoisted(() => ({
   // What the shop publishes about the last re-read: `true` means TikTok stopped accepting the
   // account, which is a notice and never a gate.
   shopReconnectRequired: false,
+  // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
+  feed: undefined as LiveFeed | undefined,
+  // How many times the rail asked to retry the reading, so a test can prove the button acts.
+  restarts: 0,
+  // R3.3 amendment: how many times the panel asked to start the shop's reading on open.
+  startReads: 0,
 }))
+
+// A local wall-clock time, built from its own components so the rail's `HH:mm` reads the same in any
+// timezone the suite runs in.
+const at = (hours: number, minutes: number) => new Date(2026, 10, 29, hours, minutes).getTime()
+
+const liveOf = (overrides: Partial<LiveFeed['live'] & object> = {}): NonNullable<LiveFeed['live']> => ({
+  liveId: '7711752005601594113',
+  channelHandle: 'mundokawaii',
+  status: 'connected',
+  startedAt: at(20, 39),
+  comments: 248,
+  ...overrides,
+})
+
+const NO_LIVE: LiveFeed = { live: null, comments: [], hasMore: false }
+
+const readingFeed = (overrides: Partial<LiveFeed> = {}): LiveFeed => ({
+  live: liveOf(),
+  comments: [
+    { id: 'c1', handle: 'yuli', nickname: 'yuli', text: 'hola!! hacen envío a Medellín?', sentAt: at(20, 44) },
+    { id: 'c2', handle: 'rochi', nickname: 'rochi', text: '💗', sentAt: at(20, 44) },
+  ],
+  hasMore: false,
+  ...overrides,
+})
 vi.mock('convex/react', () => {
   // The renderer subscribes with real function references; the name inside one is the only
   // stable key a mock can read without importing the module under test. The shop is a query
@@ -49,13 +81,24 @@ vi.mock('convex/react', () => {
         }
       }
       if (name === 'config:liveGate') return { allowUnverifiedChannel: state.allowUnverified }
+      if (name === 'liveFeed:feed') return state.feed
       return state.stats
+    },
+    // R3.3: the rail's only write. It records the call instead of scheduling anything, because a
+    // test proves the button asks, not that a deployment ran it.
+    useMutation: (ref: object) => async () => {
+      if (referenced(ref) === 'lives:restartReading') state.restarts += 1
+      return null
     },
     // T9: the panel asks the server whether the account is broadcasting before it mounts the
     // viewer, so every open in this file goes through this one answer. T10: the re-read of the
     // connection is asked once on mount and its answer is never waited for.
     useAction: (ref: object) => async () => {
       const name = referenced(ref)
+      if (name === 'lives:startReading') {
+        state.startReads += 1
+        return { started: false, reason: 'offline' }
+      }
       if (name === 'recheck:recheck') {
         state.rechecks += 1
         if (state.holdRecheck) await state.holdRecheck
@@ -136,15 +179,17 @@ function bridgeStub(mountFails = false) {
   return { api, calls, emit: (status: LiveSurfaceStatus) => emit?.(status) }
 }
 
-function renderWithSurface({ mountFails = false, handle = 'mundokawaii' }: {
+function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = NO_LIVE }: {
   mountFails?: boolean
   handle?: string | null
+  feed?: LiveFeed
 } = {}) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const bridge = bridgeStub(mountFails)
   window.livefyLive = bridge.api
   state.stats = stats
   state.shopHandle = handle
+  state.feed = feed
   const view = render(<Panel onEditStore={() => {}} />)
   return { ...bridge, view }
 }
@@ -1262,17 +1307,81 @@ describe('panel — the live card regions', () => {
     expect(comments.querySelector('.min-h-40')).toBeNull()
   })
 
-  it('states the comments empty state and renders no comment rows', () => {
-    renderWithSurface()
+  it('says the shop is not transmitting when there is no live at all', () => {
+    renderWithSurface({ feed: NO_LIVE })
     const comments = commentsRegion()
 
     expect(within(comments).getByRole('heading', { level: 3, name: 'Comentarios' })).toBeTruthy()
-    expect(within(comments).getByText('Sin comentarios todavía')).toBeTruthy()
-    expect(within(comments).getByText('La lectura de comentarios llega en la próxima etapa.')).toBeTruthy()
-    // A feed and a reader count are exactly what does not exist yet.
-    expect(within(comments).queryAllByRole('listitem')).toHaveLength(0)
+    expect(within(comments).getByText('La tienda no está transmitiendo')).toBeTruthy()
+    // Nothing to read is not the same as failing to read: the failure copy stays out of it.
+    expect(within(comments).queryByText(/No pudimos leer/)).toBeNull()
     expect(within(comments).queryByRole('log')).toBeNull()
-    expect(within(comments).queryByRole('switch')).toBeNull()
+  })
+
+  it('renders the reading with author, text and time for each comment', () => {
+    renderWithSurface({ feed: readingFeed() })
+    const comments = commentsRegion()
+
+    const log = within(comments).getByRole('log')
+    const rows = within(log).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    expect(within(rows[0]).getByText('yuli')).toBeTruthy()
+    expect(within(rows[0]).getByText('hola!! hacen envío a Medellín?')).toBeTruthy()
+    // The hour is the operator's, read from the comment's own time.
+    expect(within(rows[0]).getByText('20:44')).toBeTruthy()
+    expect(within(comments).getByText('248 leídos')).toBeTruthy()
+  })
+
+  it('says the reading is live and nothing was said yet, and calls it no failure', () => {
+    renderWithSurface({ feed: readingFeed({ comments: [], live: liveOf({ comments: 0 }) }) })
+    const comments = commentsRegion()
+
+    expect(within(comments).getByText('Todavía no hay comentarios')).toBeTruthy()
+    expect(within(comments).queryByText(/No pudimos leer/)).toBeNull()
+    expect(within(comments).queryByRole('log')).toBeNull()
+  })
+
+  it('says the live ended instead of showing an empty list', () => {
+    renderWithSurface({
+      feed: readingFeed({ comments: [], live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }),
+    })
+    const comments = commentsRegion()
+
+    expect(within(comments).getByText('El live terminó a las 20:47')).toBeTruthy()
+    expect(within(comments).getByText('Se guardaron los 248 comentarios. Ya no entran nuevos.')).toBeTruthy()
+    expect(within(comments).queryByRole('log')).toBeNull()
+  })
+
+  it('says it could not read, names the reason, and lets the operator retry', () => {
+    renderWithSurface({
+      feed: readingFeed({
+        comments: [],
+        live: liveOf({
+          status: 'suspended-risk',
+          failure: { code: 'close-4401', meaning: 'la sesión de TikTok venció', at: at(20, 51) },
+        }),
+      }),
+    })
+    const comments = commentsRegion()
+
+    expect(within(comments).getByText('No pudimos leer los comentarios')).toBeTruthy()
+    expect(within(comments).getByText(/la sesión de TikTok venció/)).toBeTruthy()
+
+    const retry = within(comments).getByRole('button', { name: /Reintentar/ })
+    expect(state.restarts).toBe(0)
+    fireEvent.click(retry)
+    expect(state.restarts).toBe(1)
+  })
+
+  // R3.3 amendment: the rail must show the live the viewer opens, so the panel — not a command
+  // with a handle typed by hand — starts the shop's reading when it opens.
+  it('asks the server to start the shop reading when the panel opens', async () => {
+    state.startReads = 0
+    renderWithSurface({ feed: NO_LIVE })
+
+    await act(async () => {})
+
+    expect(state.startReads).toBe(1)
   })
 })
 

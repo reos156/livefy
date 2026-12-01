@@ -18,6 +18,19 @@ type StatusView =
 
 const checkStatus = makeFunctionReference<'action', Record<string, never>, StatusView>('lives:checkStatus')
 
+// T2 (issue #58): the rail's failure state carries a «Reintentar» button, and this is the mutation
+// behind it. It takes no arguments either: the transmission to retry is the authenticated shop's.
+const restartReading = makeFunctionReference<'mutation', Record<string, never>, null>('lives:restartReading')
+
+// The amendment to issue #58: the reading starts from the live the panel opens, never from a handle
+// typed outside the app. This action takes no arguments either — the shop, its channel and the room
+// all come from the authenticated identity and the vendor's answer.
+const startReading = makeFunctionReference<
+  'action',
+  Record<string, never>,
+  { started: boolean; reason?: string }
+>('lives:startReading')
+
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
 const first = operator('user_first')
@@ -53,10 +66,13 @@ function serve(reply: Reply): Call[] {
   return calls
 }
 
-// The vendor's documented answer shape (https://tik.tools/docs, read 2026-11-29).
-const answer = (aliveStatus: string, uniqueId = 'balespi.import1') => ({
+// The vendor's documented answer shape (https://tik.tools/docs, read 2026-11-29). `roomId` is the
+// field this file's reading actions need and `checkStatus` ignores, so it is optional here.
+const answer = (aliveStatus: string, uniqueId = 'balespi.import1', roomId?: string) => ({
   status_code: 0,
-  data: [{ unique_id: uniqueId, alive_status: aliveStatus }],
+  data: [
+    { unique_id: uniqueId, alive_status: aliveStatus, ...(roomId === undefined ? {} : { room_id: roomId }) },
+  ],
 })
 
 const shopRow = (ownerId: string, handle?: string) => ({
@@ -158,6 +174,77 @@ describe('lives.checkStatus — the answer the panel opens the viewer with', () 
   })
 })
 
+describe('lives.restartReading — the refusals are the ones checkStatus already makes', () => {
+  it('rejects an anonymous caller', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    await expect(t.mutation(restartReading, {})).rejects.toThrow('Unauthorized')
+  })
+
+  it('answers shop-not-found for a caller whose own shop does not exist', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restartReading, {}))).toEqual({ code: 'shop-not-found' })
+  })
+
+  it('answers shop-channel-missing for a shop that declares no channel', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restartReading, {}))).toEqual({
+      code: 'shop-channel-missing',
+    })
+  })
+
+  it('answers no-transmission for a shop that never had one, and invents none', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(restartReading, {}))).toEqual({
+      code: 'no-transmission',
+    })
+    // There is nothing to retry and no room to retry it in. `convex-test` does not expose the
+    // scheduler queue, so the absence of a scheduled window is asserted through its only observable
+    // effect: no transmission was created for the refusal.
+    expect(await t.run(async ctx => ctx.db.query('lives').collect())).toHaveLength(0)
+    expect(await t.run(async ctx => ctx.db.get(shopId))).not.toBeNull()
+  })
+})
+
+describe('lives.restartReading — the transmission that failed is read again', () => {
+  it('answers null and puts the failed transmission back to reconnecting', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: 'room-1',
+        channelHandle: 'balespi.import1',
+        status: 'suspended-risk' as const,
+        startedAt: 1_000,
+        endedAt: 1_500,
+        endReason: 'plan-gate',
+        failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
+        stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
+      }),
+    )
+
+    expect(await t.withIdentity(first).mutation(restartReading, {})).toBeNull()
+
+    const reopened = await t.run(async ctx => ctx.db.get(liveId))
+    // `reconnecting` is the state a reading being attempted is in: claiming `connected` before the
+    // socket says anything would paint a reading that is not happening.
+    expect(reopened?.status).toBe('reconnecting')
+    expect(reopened?.failure).toBeUndefined()
+    expect(reopened?.endedAt).toBeUndefined()
+    expect(reopened?.endReason).toBeUndefined()
+    // What the transmission recorded survives: this is the same live read again, not a new one.
+    expect(reopened?.roomId).toBe('room-1')
+    expect(reopened?.startedAt).toBe(1_000)
+    expect(reopened?.stats?.comments).toBe(3)
+    // The scheduled window is not asserted here: `convex-test` does not expose the scheduler queue,
+    // and draining it would run the node action against the vendor's real socket. The write above is
+    // the observable half of the retry.
+  })
+})
+
 describe('lives.checkStatus — the channel asked about is the shop’s', () => {
   it('asks about the handle the shop stores, with the deployment key in the header', async () => {
     const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
@@ -210,5 +297,133 @@ describe('lives.checkStatus — the channel asked about is the shop’s', () => 
 
     expect(Object.keys(result)).toEqual(['state'])
     expect(JSON.stringify(result)).not.toContain(KEY)
+  })
+})
+// The defect this action closes: the rail showed comments from a channel nobody was watching,
+// because the reading was started by a command whose handle was chosen outside the app. Here the
+// channel is the shop's own stored handle, the room is the vendor's answer for that handle, and
+// nothing starts when the vendor does not say the channel is on air.
+describe('lives.startReading — the reading follows the shop’s own live', () => {
+  const ROOM = '7665123456789012345'
+
+  it('rejects an anonymous caller without asking the vendor', async () => {
+    const t = convexTest(schema, modules)
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    await expect(t.action(startReading, {})).rejects.toThrow('Unauthorized')
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers shop-not-found for a caller whose own shop does not exist, without asking', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await rejection(() => t.withIdentity(first).action(startReading, {}))).toEqual({ code: 'shop-not-found' })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('answers shop-channel-missing for a shop that declares no channel, without asking', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier))
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await rejection(() => t.withIdentity(first).action(startReading, {}))).toEqual({
+      code: 'shop-channel-missing',
+    })
+    expect(calls).toHaveLength(0)
+  })
+
+  // The regression this guard was born with: `isReading` answers true for anything but
+  // `disconnected`, so asking it here made a finished live block every future one — the shop would
+  // read one live and then never again. A transmission that is over is not a reading in flight.
+  it('does not let a finished transmission block the next live', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: ROOM,
+        channelHandle: 'balespi.import1',
+        status: 'ended' as const,
+        startedAt: 1_000,
+        endedAt: 2_000,
+        endReason: 'STREAM_END',
+      }),
+    )
+    serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: true })
+  })
+
+  // Two panel mounts would otherwise schedule two chains of windows reading the same live, which is
+  // two sockets and every event stored twice.
+  it('answers already-reading for a transmission still being read, and opens nothing', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: ROOM,
+        channelHandle: 'balespi.import1',
+        status: 'connected' as const,
+        startedAt: 1_000,
+        stats: { comments: 7, gifts: 0, likes: 0, members: 0, shares: 0 },
+      }),
+    )
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({
+      started: false,
+      reason: 'already-reading',
+    })
+    // The refusal is decided before any network call, and the transmission that exists is untouched:
+    // not reopened, not restarted, not duplicated.
+    expect(calls).toHaveLength(0)
+    const lives = await t.run(async ctx => ctx.db.query('lives').collect())
+    expect(lives).toHaveLength(1)
+    expect(lives[0]._id).toBe(liveId)
+    expect(lives[0].status).toBe('connected')
+    expect(lives[0].startedAt).toBe(1_000)
+    expect(lives[0].stats?.comments).toBe(7)
+  })
+
+  it('answers offline for a channel that is not on air, and creates no transmission', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: answer('offline', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: false, reason: 'offline' })
+    // The operator sees «no hay live», not a stale reading of another channel: nothing was opened.
+    expect(calls).toHaveLength(1)
+    expect(await t.run(async ctx => ctx.db.query('lives').collect())).toHaveLength(0)
+  })
+
+  it('opens the transmission of the shop’s channel and the vendor’s room, then answers started', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: true })
+
+    // The handle asked about is the one the shop stores, never one the caller sent.
+    expect(calls).toHaveLength(1)
+    expect(JSON.parse(calls[0].body)).toEqual({ unique_ids: ['balespi.import1'] })
+    expect(calls[0].headers['x-api-key']).toBe(KEY)
+
+    const lives = await t.run(async ctx => ctx.db.query('lives').collect())
+    expect(lives).toHaveLength(1)
+    expect(lives[0].shopId).toBe(shopId)
+    expect(lives[0].channelHandle).toBe('balespi.import1')
+    expect(lives[0].roomId).toBe(ROOM)
+    // A reading being attempted, not a reading that works: the first batch is what says otherwise.
+    expect(lives[0].status).toBe('reconnecting')
+    // The scheduled window is not asserted here: `convex-test` does not expose the scheduler queue,
+    // and draining it would open the vendor's socket against the real network. The row is the
+    // observable half of the start.
+  })
+
+  it('answers unknown for a deployment with no key, without asking and without opening', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    delete process.env.TIKTOOLS_API_KEY
+    const calls = serve({ body: answer('live', 'balespi.import1', ROOM) })
+
+    expect(await t.withIdentity(first).action(startReading, {})).toEqual({ started: false, reason: 'unknown' })
+    expect(calls).toHaveLength(0)
+    expect(await t.run(async ctx => ctx.db.query('lives').collect())).toHaveLength(0)
   })
 })

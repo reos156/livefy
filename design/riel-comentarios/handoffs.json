@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-estados-en-el-riel.html",
+  "handoffs": {
+    "01-estados-en-el-riel.html": {
+      "status": "implemented",
+      "queued": true,
+      "sentAt": "2026-11-30T06:03:43.418Z",
+      "startedAt": "2026-11-30T06:04:38.578Z",
+      "implementedAt": "2026-11-30T06:17:37.221Z",
+      "note": "Direction 01 implemented: the rail renders the reading (author, text, time, follow-scroll) and the four states, with retry wired to a real mutation. 909 tests green, deployed to dev, Windows mirror synced. Acceptance is the operator's."
+    }
+  }
+}

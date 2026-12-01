@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
-import { TIKTOOLS_API, checkLive } from './tiktools'
+import { TIKTOOLS_API, checkLive, resolveLiveRoom } from './tiktools'
 import type { TikToolsTransport } from './tiktools'
 
 // Every answer this module gives is decided through the transport it is handed, so no case here
@@ -42,6 +42,13 @@ const row = (aliveStatus: unknown, extra: Record<string, unknown> = {}) => ({
 
 function ask(transport: TikToolsTransport, overrides: { key?: string | undefined; handle?: string } = {}) {
   return checkLive({ key: KEY, handle: HANDLE, fetchImpl: transport, ...overrides })
+}
+
+// The second question this endpoint answers (issue #58 amendment): not «is it on air» but «which
+// room do we read». The request is the same one `checkLive` makes, so the cases below differ only
+// in what the answer is read for.
+function resolve(transport: TikToolsTransport, overrides: { key?: string | undefined; handle?: string } = {}) {
+  return resolveLiveRoom({ key: KEY, handle: HANDLE, fetchImpl: transport, ...overrides })
 }
 
 describe('tiktools.checkLive — the exact request the vendor documents', () => {
@@ -185,6 +192,101 @@ describe('tiktools.checkLive — a check that could not answer', () => {
     for (const reply of hostile) {
       const { transport } = stub(reply)
       const result = await ask(transport)
+      expect(states.has(result.state)).toBe(true)
+    }
+  })
+})
+
+describe('tiktools.resolveLiveRoom — the room to read', () => {
+  // The vendor answers `room_id` on every row (https://tik.tools/docs, read 2026-11-30): the live
+  // row carries the room to open, and the offline row keeps the room that just ended.
+  const ROOM = '7665123456789012345'
+
+  it('answers the vendor room for a confident live, from the request checkLive makes', async () => {
+    const { transport, requests } = stub({ body: answer(row('live', { room_id: ROOM })) })
+
+    expect(await resolve(transport)).toEqual({ state: 'live', roomId: ROOM })
+    // Same endpoint, same body, key in the header and never in the body or the URL.
+    expect(requests).toHaveLength(1)
+    expect(requests[0].url).toBe('https://api.tik.tools/webcast/bulk_live_check')
+    expect(requests[0].init.method).toBe('POST')
+    expect(requests[0].init.headers['x-api-key']).toBe(KEY)
+    expect(JSON.parse(requests[0].init.body)).toEqual({ unique_ids: [HANDLE] })
+    expect(requests[0].init.body).not.toContain(KEY)
+  })
+
+  it('answers the room of the row asked about, not the first row of the batch', async () => {
+    const { transport } = stub({
+      body: answer(row('live', { room_id: 'otro.cuenta', unique_id: 'otra.cuenta' }), row('live', { room_id: ROOM })),
+    })
+
+    expect(await resolve(transport)).toEqual({ state: 'live', roomId: ROOM })
+  })
+
+  // A live without a room cannot be read, and guessing one would read somebody else's live: the
+  // whole answer is useless, never half of it.
+  it('answers failed for a live without a usable room, and never guesses one', async () => {
+    for (const room of [undefined, null, '', '   ', 7665123456789012345]) {
+      const { transport } = stub({
+        body: answer(row('live', room === undefined ? {} : { room_id: room })),
+      })
+      expect(await resolve(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+    }
+  })
+
+  it('answers offline for a confident offline row, whatever room it still carries', async () => {
+    // The vendor leaves the ended room in the row. Offline is the answer: there is nothing to read.
+    const { transport } = stub({ body: answer(row('offline', { room_id: ROOM })) })
+    expect(await resolve(transport)).toEqual({ state: 'offline' })
+  })
+
+  it('answers not-configured for a missing or blank key, without a request', async () => {
+    for (const key of [undefined, '', '   ']) {
+      const { transport, requests } = stub({ body: answer(row('live', { room_id: ROOM })) })
+      expect(await resolve(transport, { key })).toEqual({ state: 'unknown', reason: 'not-configured' })
+      expect(requests).toHaveLength(0)
+    }
+  })
+
+  // An unusable key is the refusal that is named apart: it is a deployment problem, not a
+  // statement about the shop's channel.
+  it('answers unauthorized for 401, 403 and status_code -1', async () => {
+    for (const reply of [{ status: 401, body: { message: 'no' } }, { status: 403, body: { message: 'no' } }]) {
+      const { transport } = stub(reply)
+      expect(await resolve(transport)).toEqual({ state: 'unknown', reason: 'unauthorized' })
+    }
+    const { transport } = stub({ body: { status_code: -1, error: 'Invalid API key' } })
+    expect(await resolve(transport)).toEqual({ state: 'unknown', reason: 'unauthorized' })
+  })
+
+  it('answers failed for a body that is not JSON', async () => {
+    const { transport } = stub({ jsonThrows: true })
+    expect(await resolve(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  it('answers failed when the transport rejects', async () => {
+    const { transport } = stub({ rejects: true })
+    expect(await resolve(transport)).toEqual({ state: 'unknown', reason: 'failed' })
+  })
+
+  // The action opens a transmission on this answer, so a thrown error would be a panel that never
+  // reads: every hostile answer resolves to one of the closed states.
+  it('never throws, whatever the answer looks like', async () => {
+    const hostile: Reply[] = [
+      { rejects: true },
+      { jsonThrows: true },
+      { body: null },
+      { body: 'nope' },
+      { body: [] },
+      { body: answer() },
+      { body: answer(row('unknown', { reason: 'timeout' })) },
+      { body: { status_code: 0, data: [row('live', { room_id: ROOM, check_failed: true })] } },
+      { status: 500, body: { error: 'server_error' } },
+    ]
+    const states = new Set(['live', 'offline', 'unknown'])
+    for (const reply of hostile) {
+      const { transport } = stub(reply)
+      const result = await resolve(transport)
       expect(states.has(result.state)).toBe(true)
     }
   })

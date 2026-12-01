@@ -123,3 +123,102 @@ export async function checkLive(args: {
       return unknown('failed')
   }
 }
+/**
+ * The room behind a live, for the reading (issue #58 amendment). A second reader of the same
+ * endpoint, on purpose: `checkLive` answers a *state* for the screen and never looks at the room,
+ * and this one answers the *room to read* and never publishes a state. Collapsing them would make
+ * the screen's contract carry a field it never uses, and would make every screen decision depend on
+ * a value only the reader needs.
+ *
+ * The defect it closes: the rail showed another channel's comments because the reading was started
+ * with a handle chosen outside the app. Here the room comes from the vendor's answer about the
+ * shop's own handle, and a live without a room is `failed` rather than a guess — reading a room
+ * nobody resolved is how the wrong channel ends up on the rail.
+ */
+export type LiveRoom =
+  | { state: 'live'; roomId: string }
+  | { state: 'offline' }
+  | { state: 'unknown'; reason: 'not-configured' | 'unauthorized' | 'failed' }
+
+function cannotRead(reason: 'not-configured' | 'unauthorized' | 'failed'): LiveRoom {
+  return { state: 'unknown', reason }
+}
+
+// TikTok's room ids exceed 2^53, so the vendor sends them as strings and this build keeps them as
+// strings: a number here would round two neighbouring rooms onto the same value. A blank one is no
+// room at all.
+function roomOf(value: unknown): string | null {
+  if (typeof value !== 'string') return null
+  const roomId = value.trim()
+  return roomId === '' ? null : roomId
+}
+
+/**
+ * Asks the vendor which room `handle` is broadcasting in. It never throws: the caller opens a
+ * transmission on a `live` answer and does nothing at all on the other two, so an outage is a
+ * refusal to read and not a failed action.
+ */
+export async function resolveLiveRoom(args: {
+  key: string | undefined
+  handle: string
+  fetchImpl: TikToolsTransport
+}): Promise<LiveRoom> {
+  const { key, handle, fetchImpl } = args
+  // No key means no question worth asking: the deployment is missing a secret, not the account.
+  if (!configured(key)) return cannotRead('not-configured')
+
+  const uniqueId = username(handle)
+  // An empty handle is not a lookup: the vendor would answer about nobody, and there is no room to
+  // read. The action refuses such a shop before reaching this module.
+  if (uniqueId === '') return cannotRead('failed')
+
+  let response: { ok: boolean; status: number; json: () => Promise<unknown> }
+  try {
+    response = await fetchImpl(TIKTOOLS_API, {
+      method: 'POST',
+      headers: { 'x-api-key': key.trim(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unique_ids: [uniqueId] }),
+    })
+  } catch {
+    // A rejected transport is an outage, never a statement about the channel.
+    return cannotRead('failed')
+  }
+
+  // An invalid or an expired key is named apart from every other refusal: it is a deployment
+  // problem the operator can report, and it answers `status_code: -1` in the body too.
+  if (response.status === 401 || response.status === 403) return cannotRead('unauthorized')
+  if (!response.ok) return cannotRead('failed')
+
+  let payload: Json
+  try {
+    payload = objectOf(await response.json())
+  } catch {
+    return cannotRead('failed')
+  }
+
+  if (payload.status_code === -1) return cannotRead('unauthorized')
+  // The documented success code is 0; a body without one is read through its rows, so the answer is
+  // only trusted for what it actually says.
+  if (typeof payload.status_code === 'number' && payload.status_code !== 0) return cannotRead('failed')
+
+  const rows = Array.isArray(payload.data) ? payload.data.map(objectOf) : []
+  const row = rows.find(candidate =>
+    typeof candidate.unique_id === 'string' && username(candidate.unique_id).toLowerCase() === uniqueId.toLowerCase(),
+  )
+  // No row for this handle is no answer about it, and no room to read.
+  if (row === undefined) return cannotRead('failed')
+  // A row the vendor could not check says nothing about the room: there is no previous room here to
+  // preserve, so it is a check that could not answer.
+  if (row.check_failed === true) return cannotRead('failed')
+
+  // Offline is read before the room is looked at: the vendor leaves the ended room in the row, and
+  // reading it would reopen a transmission for a live that is over.
+  if (row.alive_status === 'offline') return { state: 'offline' }
+  if (row.alive_status !== 'live') return cannotRead('failed')
+
+  // A live the vendor cannot name a room for cannot be read, and guessing a room reads somebody
+  // else's live — the exact failure this module exists to prevent.
+  const roomId = roomOf(row.room_id)
+  if (roomId === null) return cannotRead('failed')
+  return { state: 'live', roomId }
+}

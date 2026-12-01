@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="es" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Riel de comentarios · El estado como línea del registro</title>
+<style>
+  :root {
+    --background: oklch(0.2679 0.0036 106.6427);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --card-foreground: oklch(0.9818 0.0054 95.0986);
+    --muted: oklch(0.2213 0.0038 106.7070);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --destructive: oklch(0.6368 0.2078 25.3313);
+    --warning: oklch(0.7800 0.1400 75.0000);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--background); color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px; line-height: 1.45;
+    display: grid; grid-template-columns: 52px 1fr; min-height: 100%;
+  }
+  .nav { border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center;
+    gap: 14px; padding: 14px 0; }
+  .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--primary); }
+  .nav i { width: 18px; height: 2px; background: var(--border); display: block; border-radius: 2px; }
+  main { padding: 18px 22px 22px; display: grid; grid-template-columns: minmax(0, 520px) 1fr; gap: 22px;
+    align-items: start; }
+  h1 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--muted-foreground); font-size: 11.5px; margin: 0 0 14px; }
+
+  .live { border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden;
+    display: flex; flex-direction: column; height: 660px; }
+  .viewer { height: 210px; flex: none; background: var(--muted); border-bottom: 1px solid var(--border);
+    display: grid; place-items: center; color: var(--muted-foreground); font-size: 11px; letter-spacing: .04em;
+    text-transform: uppercase; }
+
+  .comments { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .comments-head { display: flex; align-items: center; gap: 7px; padding: 9px 12px 0; flex: none; }
+  .comments-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 0;
+    color: var(--muted-foreground); font-weight: 600; }
+  .count { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .sp { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border: 1px solid var(--border); border-radius: 999px; font-size: 10.5px; color: var(--muted-foreground);
+    background: transparent; cursor: pointer; font: inherit; }
+  .chip[aria-pressed="true"] { background: var(--muted); color: var(--foreground); }
+  .chip:focus-visible, .log-note button:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  .feed { list-style: none; margin: 0; padding: 9px 12px 10px; display: flex; flex-direction: column; gap: 9px;
+    overflow: auto; flex: 1; min-height: 0; scrollbar-width: thin; }
+  .feed li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; }
+  .av { width: 24px; height: 24px; border-radius: 999px; background: var(--muted); border: 1px solid var(--border);
+    display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--muted-foreground);
+    text-transform: uppercase; }
+  .who { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+  .who b { font-size: 11.5px; font-weight: 600; }
+  .who time { font-size: 10px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .txt { font-size: 12px; margin: 1px 0 0; overflow-wrap: anywhere; }
+  .txt .emote { color: var(--muted-foreground); }
+
+  /* LA DIRECCIÓN: el estado es una línea más del registro, con su hora */
+  .feed li.log-note { display: block; }
+  .log-note p { display: flex; align-items: baseline; gap: 7px; margin: 0; font-size: 10.5px;
+    color: var(--muted-foreground); text-transform: none; letter-spacing: 0; }
+  .log-note .dash { flex: 1; border-bottom: 1px dotted var(--border); transform: translateY(-3px); }
+  .log-note time { font-variant-numeric: tabular-nums; }
+  .log-note.warn p { color: var(--warning); }
+  .log-note.warn .dash { border-color: var(--warning); opacity: .5; }
+  .log-note button { background: none; border: 0; padding: 0; color: var(--primary); font: inherit;
+    text-decoration: underline; cursor: pointer; }
+
+  .states-col h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted-foreground); font-weight: 600; margin: 0 0 3px; }
+  .states-col > p { font-size: 11.5px; color: var(--muted-foreground); margin: 0 0 12px; }
+  .grid-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .mini { border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+    height: 214px; display: flex; flex-direction: column; overflow: hidden; }
+  .mini .comments-head { padding: 8px 10px 0; }
+  .mini .comments-head h2 { font-size: 10px; }
+  .mini .count { font-size: 10px; }
+  .mini .feed { padding: 8px 10px 10px; gap: 7px; }
+  .mini .av { width: 20px; height: 20px; font-size: 9px; }
+  .mini .who b, .mini .txt { font-size: 11px; }
+  .mini .log-note p { font-size: 10px; }
+  .note { margin-top: 12px; font-size: 10.5px; color: var(--muted-foreground); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+  <nav class="nav" aria-label="Navegación">
+    <span class="mark" aria-hidden="true"></span>
+    <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+  </nav>
+
+  <main>
+    <section aria-labelledby="live-title">
+      <h1 id="live-title">Live de la tienda</h1>
+      <p class="sub">Dirección 03 — el estado es una línea del registro, fechada, en el mismo hilo que los comentarios.</p>
+
+      <div class="live">
+        <div class="viewer" role="img" aria-label="Superficie aislada del live de TikTok">live de tiktok</div>
+
+        <div class="comments">
+          <div class="comments-head">
+            <h2 id="c-title">Comentarios</h2>
+            <span class="count">248 leídos</span>
+            <span class="sp"></span>
+            <button class="chip" type="button" aria-pressed="true">Seguir</button>
+          </div>
+          <ul class="feed" role="log" aria-live="polite" aria-labelledby="c-title">
+            <li class="log-note"><p><time>20:39</time><span>Empezamos a leer @mundokawaii</span><span class="dash" aria-hidden="true"></span></p></li>
+            <li><span class="av" aria-hidden="true">Y</span><div><p class="who"><b>yuli</b><time>20:44</time></p><p class="txt">hola!! hacen envío a Medellín?</p></div></li>
+            <li><span class="av" aria-hidden="true">R</span><div><p class="who"><b>rochi</b><time>20:44</time></p><p class="txt">💗</p></div></li>
+            <li><span class="av" aria-hidden="true">D</span><div><p class="who"><b>dani.p</b><time>20:44</time></p><p class="txt">cuánto sale el morral rosa y si lo pago por Nequi me lo guardan hasta el viernes que me pagan, porque esta semana ando corta y no quiero quedarme sin él</p></div></li>
+            <li><span class="av" aria-hidden="true">K</span><div><p class="who"><b>kari</b><time>20:45</time></p><p class="txt"><span class="emote">[corazon][corazon][corazon][corazon][corazon][corazon][corazon][corazon][corazon][corazon]</span></p></div></li>
+            <li><span class="av" aria-hidden="true">S</span><div><p class="who"><b>sofi</b><time>20:45</time></p><p class="txt">el llavero de capibara lo quiero 🦫</p></div></li>
+            <li><span class="av" aria-hidden="true">N</span><div><p class="who"><b>nico</b><time>20:45</time></p><p class="txt">ya mandé el comprobante por WhatsApp</p></div></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="states-col" aria-labelledby="states-title">
+      <h2 id="states-title">Los cuatro estados del riel</h2>
+      <p>Cada estado deja una marca fechada en el hilo. El riel es un registro: dice qué pasó y cuándo, en orden.</p>
+
+      <div class="grid-states">
+        <article class="mini">
+          <div class="comments-head"><h2>Sin live</h2><span class="sp"></span><span class="count">0</span></div>
+          <ul class="feed">
+            <li class="log-note"><p><time>20:31</time><span>Sin live: @mundokawaii no está transmitiendo</span><span class="dash" aria-hidden="true"></span></p></li>
+            <li class="log-note"><p><time>20:31</time><span>Los comentarios aparecen cuando empieces</span><span class="dash" aria-hidden="true"></span></p></li>
+          </ul>
+        </article>
+
+        <article class="mini">
+          <div class="comments-head"><h2>Live terminado</h2><span class="sp"></span><span class="count">248</span></div>
+          <ul class="feed">
+            <li><span class="av" aria-hidden="true">S</span><div><p class="who"><b>sofi</b><time>20:45</time></p><p class="txt">el llavero de capibara lo quiero 🦫</p></div></li>
+            <li class="log-note"><p><time>20:47</time><span>El live terminó · 248 comentarios guardados</span><span class="dash" aria-hidden="true"></span></p></li>
+          </ul>
+        </article>
+
+        <article class="mini">
+          <div class="comments-head"><h2>No se pudo leer</h2><span class="sp"></span><span class="count">203</span></div>
+          <ul class="feed">
+            <li><span class="av" aria-hidden="true">C</span><div><p class="who"><b>cami</b><time>20:51</time></p><p class="txt">hola? se cayó?</p></div></li>
+            <li class="log-note warn"><p><time>20:51</time><span>Se cortó: sesión vencida</span><span class="dash" aria-hidden="true"></span></p></li>
+            <li class="log-note warn"><p><time>20:51</time><button type="button">Reintentar la lectura</button><span class="dash" aria-hidden="true"></span></p></li>
+          </ul>
+        </article>
+
+        <article class="mini">
+          <div class="comments-head"><h2>Leyendo, sin comentarios</h2><span class="sp"></span><span class="count">0</span></div>
+          <ul class="feed">
+            <li class="log-note"><p><time>20:39</time><span>Empezamos a leer @mundokawaii</span><span class="dash" aria-hidden="true"></span></p></li>
+            <li class="log-note"><p><time>20:39</time><span>Todavía no hay comentarios</span><span class="dash" aria-hidden="true"></span></p></li>
+          </ul>
+        </article>
+      </div>
+
+      <p class="note"><strong>Costo de esta dirección:</strong> el estado se va con el scroll. Con 248 comentarios, el aviso de que la lectura se cortó queda arriba o abajo, fuera de vista, y el operador sigue leyendo como si nada. La falla se descubre tarde.</p>
+    </section>
+  </main>
+</body>
+</html>

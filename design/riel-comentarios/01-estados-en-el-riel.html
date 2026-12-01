@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="es" class="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Riel de comentarios · Estados en el riel</title>
+<style>
+  :root {
+    --background: oklch(0.2679 0.0036 106.6427);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --card-foreground: oklch(0.9818 0.0054 95.0986);
+    --muted: oklch(0.2213 0.0038 106.7070);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --destructive: oklch(0.6368 0.2078 25.3313);
+    --warning: oklch(0.7800 0.1400 75.0000);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: var(--background); color: var(--foreground);
+    font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 13px; line-height: 1.45;
+    display: grid; grid-template-columns: 52px 1fr; min-height: 100%;
+  }
+  .nav { border-right: 1px solid var(--border); display: flex; flex-direction: column; align-items: center;
+    gap: 14px; padding: 14px 0; }
+  .mark { width: 22px; height: 22px; border-radius: 6px; background: var(--primary); }
+  .nav i { width: 18px; height: 2px; background: var(--border); display: block; border-radius: 2px; }
+  main { padding: 18px 22px 22px; display: grid; grid-template-columns: minmax(0, 520px) 1fr; gap: 22px;
+    align-items: start; }
+  h1 { font-size: 14px; font-weight: 600; margin: 0 0 2px; }
+  .sub { color: var(--muted-foreground); font-size: 11.5px; margin: 0 0 14px; }
+
+  /* la tarjeta del live: visor arriba, riel abajo, sin caja nueva */
+  .live { border: 1px solid var(--border); border-radius: 12px; background: var(--card); overflow: hidden;
+    display: flex; flex-direction: column; height: 660px; }
+  .viewer { height: 210px; flex: none; background: var(--muted); border-bottom: 1px solid var(--border);
+    display: grid; place-items: center; color: var(--muted-foreground); font-size: 11px; letter-spacing: .04em;
+    text-transform: uppercase; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  .dot { width: 6px; height: 6px; border-radius: 999px; background: var(--primary); }
+  .bar b { font-size: 11.5px; font-weight: 600; }
+  .bar .v { color: var(--muted-foreground); font-size: 11px; font-variant-numeric: tabular-nums; }
+
+  .comments { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .comments-head { display: flex; align-items: center; gap: 7px; padding: 9px 12px 0; flex: none; }
+  .comments-head h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; margin: 0;
+    color: var(--muted-foreground); font-weight: 600; }
+  .count { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .sp { flex: 1; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px;
+    border: 1px solid var(--border); border-radius: 999px; font-size: 10.5px; color: var(--muted-foreground);
+    background: transparent; cursor: pointer; font: inherit; }
+  .chip[aria-pressed="true"] { background: var(--muted); color: var(--foreground); }
+  .chip:focus-visible, .act:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
+  .feed { list-style: none; margin: 0; padding: 9px 12px 10px; display: flex; flex-direction: column; gap: 9px;
+    overflow: auto; flex: 1; min-height: 0; scrollbar-width: thin; }
+  .feed li { display: grid; grid-template-columns: 24px 1fr; gap: 8px; align-items: start; }
+  .av { width: 24px; height: 24px; border-radius: 999px; background: var(--muted); border: 1px solid var(--border);
+    display: grid; place-items: center; font-size: 10px; font-weight: 700; color: var(--muted-foreground);
+    text-transform: uppercase; }
+  .who { display: flex; align-items: baseline; gap: 6px; margin: 0; }
+  .who b { font-size: 11.5px; font-weight: 600; }
+  .who time { font-size: 10px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .txt { font-size: 12px; margin: 1px 0 0; overflow-wrap: anywhere; }
+  .txt .emote { color: var(--muted-foreground); }
+
+  /* LA DIRECCIÓN: el estado ocupa el riel, con la misma jerarquía que la lista */
+  .state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 7px; padding: 26px 26px 30px; text-align: center; min-height: 0; }
+  .state .glyph { width: 30px; height: 30px; color: var(--muted-foreground); }
+  .state h3 { font-size: 12.5px; font-weight: 600; margin: 2px 0 0; }
+  .state p { font-size: 11.5px; color: var(--muted-foreground); margin: 0; max-width: 34ch; }
+  .state .why { font-size: 10.5px; color: var(--warning); margin-top: 2px; }
+  .state .act { margin-top: 8px; height: 26px; padding: 0 11px; border-radius: 7px; border: 1px solid var(--border);
+    background: transparent; color: var(--foreground); font: inherit; font-size: 11.5px; cursor: pointer; }
+  .state.failure .glyph { color: var(--warning); }
+  .state.quiet .glyph { color: var(--border); }
+
+  /* columna derecha: los cuatro estados, mismo ancho de riel */
+  .states-col h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted-foreground); font-weight: 600; margin: 0 0 3px; }
+  .states-col > p { font-size: 11.5px; color: var(--muted-foreground); margin: 0 0 12px; }
+  .grid-states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .mini { border: 1px solid var(--border); border-radius: 10px; background: var(--card);
+    height: 232px; display: flex; flex-direction: column; overflow: hidden; }
+  .mini .mini-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 0; flex: none; }
+  .mini .mini-head h4 { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; margin: 0;
+    color: var(--muted-foreground); font-weight: 600; }
+  .mini .count { font-size: 10px; }
+  .mini .state { padding: 14px 16px 18px; }
+  .mini .state .glyph { width: 22px; height: 22px; }
+  .mini .state h3 { font-size: 11.5px; }
+  .mini .state p { font-size: 10.5px; }
+  .mini .state .act { height: 23px; font-size: 10.5px; margin-top: 6px; }
+  .note { margin-top: 12px; font-size: 10.5px; color: var(--muted-foreground); }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+  <nav class="nav" aria-label="Navegación">
+    <span class="mark" aria-hidden="true"></span>
+    <i aria-hidden="true"></i><i aria-hidden="true"></i><i aria-hidden="true"></i>
+  </nav>
+
+  <main>
+    <section aria-labelledby="live-title">
+      <h1 id="live-title">Live de la tienda</h1>
+      <p class="sub">Dirección 01 — el estado ocupa el riel y compite con la lista por el espacio.</p>
+
+      <div class="live">
+        <div class="viewer" role="img" aria-label="Superficie aislada del live de TikTok">live de tiktok</div>
+        <div class="bar">
+          <span class="dot" aria-hidden="true"></span>
+          <b>@mundokawaii</b>
+          <span class="v">1 248 viendo</span>
+        </div>
+
+        <div class="comments">
+          <div class="comments-head">
+            <h2 id="c-title">Comentarios</h2>
+            <span class="count">248 leídos</span>
+            <span class="sp"></span>
+            <button class="chip" type="button" aria-pressed="true">Seguir</button>
+          </div>
+          <ul class="feed" role="log" aria-live="polite" aria-labelledby="c-title">
+            <li><span class="av" aria-hidden="true">Y</span><div><p class="who"><b>yuli</b><time>20:44</time></p><p class="txt">hola!! hacen envío a Medellín?</p></div></li>
+            <li><span class="av" aria-hidden="true">R</span><div><p class="who"><b>rochi</b><time>20:44</time></p><p class="txt">💗</p></div></li>
+            <li><span class="av" aria-hidden="true">D</span><div><p class="who"><b>dani.p</b><time>20:44</time></p><p class="txt">cuánto sale el morral rosa y si lo pago por Nequi me lo guardan hasta el viernes que me pagan, porque esta semana ando corta y no quiero quedarme sin él</p></div></li>
+            <li><span class="av" aria-hidden="true">K</span><div><p class="who"><b>kari</b><time>20:45</time></p><p class="txt"><span class="emote">[corazon][corazon][corazon][corazon][corazon][corazon][corazon][corazon][corazon][corazon]</span></p></div></li>
+            <li><span class="av" aria-hidden="true">S</span><div><p class="who"><b>sofi</b><time>20:45</time></p><p class="txt">el llavero de capibara lo quiero 🦫</p></div></li>
+            <li><span class="av" aria-hidden="true">N</span><div><p class="who"><b>nico</b><time>20:45</time></p><p class="txt">ya mandé el comprobante por WhatsApp</p></div></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="states-col" aria-labelledby="states-title">
+      <h2 id="states-title">Los cuatro estados del riel</h2>
+      <p>Mismo tratamiento en los cuatro: ocupan el área de la lista, centrados, con una frase que dice la causa y una acción solo cuando hay algo que hacer.</p>
+
+      <div class="grid-states">
+        <article class="mini">
+          <div class="mini-head"><h4>Sin live</h4></div>
+          <div class="state quiet">
+            <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 3l18 18"/><circle cx="12" cy="12" r="3"/><path d="M7.6 7.6a6 6 0 000 8.8M16.4 16.4a6 6 0 000-8.8"/></svg>
+            <h3>La tienda no está transmitiendo</h3>
+            <p>Cuando empieces un live, los comentarios aparecen acá solos.</p>
+          </div>
+        </article>
+
+        <article class="mini">
+          <div class="mini-head"><h4>Live terminado</h4><span class="sp"></span><span class="count">248</span></div>
+          <div class="state quiet">
+            <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M9 12h6"/></svg>
+            <h3>El live terminó a las 20:47</h3>
+            <p>Se guardaron los 248 comentarios. Podés leerlos, pero ya no entran nuevos.</p>
+          </div>
+        </article>
+
+        <article class="mini">
+          <div class="mini-head"><h4>No se pudo leer</h4></div>
+          <div class="state failure">
+            <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l9 16H3z"/><path d="M12 9v4M12 16h.01"/></svg>
+            <h3>No pudimos leer los comentarios</h3>
+            <p>No es que no haya: es que la lectura se cortó.</p>
+            <p class="why">TikTok rechazó la conexión · sesión vencida · 20:51</p>
+            <button class="act" type="button">Reintentar</button>
+          </div>
+        </article>
+
+        <article class="mini">
+          <div class="mini-head"><h4>Conectado, sin comentarios</h4><span class="sp"></span><span class="count">0</span></div>
+          <div class="state">
+            <svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>
+            <h3>Todavía no hay comentarios</h3>
+            <p>Estamos leyendo desde las 20:39. Los que lleguen aparecen acá.</p>
+          </div>
+        </article>
+      </div>
+
+      <p class="note"><strong>Costo de esta dirección:</strong> el estado ocupa todo el riel. Cuando la lectura falla, el operador pierde de vista los comentarios que ya se leyeron, y el riel cambia de tamaño aparente entre estados.</p>
+    </section>
+  </main>
+</body>
+</html>

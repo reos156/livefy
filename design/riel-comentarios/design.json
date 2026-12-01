@@ -1,0 +1,27 @@
+{
+  "title": "Riel de comentarios con la lectura real",
+  "brief": "El riel de comentarios del panel del operador deja de mostrar el placeholder y pasa a mostrar los comentarios que TikTools lee del live. La decisión de estas direcciones es cómo se tratan los cuatro estados de la lectura —sin live, live terminado, no se pudo leer, y conectado sin comentarios— sin que ninguno se confunda con «no hay comentarios» ni con un error.",
+  "artboards": [
+    {
+      "file": "01-estados-en-el-riel.html",
+      "title": "El estado ocupa el riel",
+      "tradeoff": "Imposible de confundir con un riel vacío; a cambio, el estado desplaza los comentarios ya leídos y el riel cambia de forma.",
+      "width": 1200,
+      "height": 860
+    },
+    {
+      "file": "02-estado-en-la-cabecera.html",
+      "title": "El estado es una línea de la cabecera",
+      "tradeoff": "La lista nunca se mueve y la lectura vieja sigue visible; a cambio, una falla se delata solo en el chip y es fácil leer comentarios viejos como si fueran nuevos.",
+      "width": 1200,
+      "height": 860
+    },
+    {
+      "file": "03-estado-como-linea-del-registro.html",
+      "title": "El estado es una línea fechada del registro",
+      "tradeoff": "Cuenta la historia completa en orden y no rompe el hilo; a cambio, el aviso se va con el scroll y la falla se descubre tarde.",
+      "width": 1200,
+      "height": 860
+    }
+  ]
+}
