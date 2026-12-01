@@ -9,6 +9,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Column } from './column'
+// S6 (issue #75): the column reads the live the panel already owns instead of keeping a second idea of
+// what a live is. The import is a type only, so nothing of `live.tsx` is loaded by this module.
+import type { LiveControl } from './live'
 import {
   priceText,
   formatQuantity,
@@ -34,6 +37,10 @@ import { shopFunctions } from './lib/shop-api'
 // Everything the column renders comes from `products:list`: no row, no count and no offer is invented
 // here, and `undefined` is a waiting state rather than an empty catalogue (S1, S5). The one datum it
 // reads elsewhere is the shop's currency (S11), which the form states as data and never edits.
+//
+// S6 (issue #75): the quick create is part of the live, not of the panel. The column asks the live
+// control the panel mounted whether a transmission is connected and reading, and outside one the
+// control is disabled with its reason and the way to the catalogue beside it.
 
 // The copy S5 fixes, kept as constants so the column, the tests and the acceptance matrix name the
 // same sentence.
@@ -44,6 +51,14 @@ const NO_OFFER_ACTION = 'Crear el primer producto'
 // invitation would be false here, so the ficha names the step that actually exists.
 const NO_OFFER_CHOOSE = 'Elegí uno de la lista de abajo para volver a ofrecerlo: no hace falta crear otro producto.'
 const EMPTY_CATALOGUE = 'Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.'
+
+// S6 (issue #75), the human's words: «dejar el crear productos de aqui … que solamente se active cuando
+// se este en un live». L3 fixed what a live is — «sólo transmisión conectada y leyendo» — and that
+// outside one the control is «deshabilitado con la explicación». The sentence is text in the column,
+// not a tooltip: a disabled control cannot be focused to read one.
+const CREATE_GATE_ID = 'product-create-gate'
+const CREATE_GATE = 'Los productos se administran en el catálogo. Crear desde acá se activa cuando hay un live conectado y leyendo.'
+const CREATE_GATE_ACTION = 'Ir al catálogo'
 
 // The offer group. Every radio of the column shares this name, which is what makes the browser treat
 // them as one group: one tab stop, arrow keys inside it, and one selection (S2).
@@ -61,7 +76,14 @@ const QUANTITY_ID = 'product-quantity'
  * inline form where a product is created or edited. The panel draws the column itself (`Column`), so
  * this file only owns the column's content and the three transitions behind it.
  */
-export function ProductsColumn() {
+export function ProductsColumn({ live, onOpenProducts }: {
+  // The live the panel mounted, not a copy of its state: the column asks it what the transmission is
+  // doing whenever it repaints.
+  live: LiveControl
+  // The way to the catalogue, handed down by the panel exactly as the sidebar receives it. The column
+  // knows no route, so the router stays at the edge that mounts the panel.
+  onOpenProducts?: () => void
+}) {
   const products = useQuery(productFunctions.list)
   // S11: the catalogue's money belongs to the shop, so the form states it and never edits it.
   const shop = useQuery(shopFunctions.current)
@@ -127,6 +149,11 @@ export function ProductsColumn() {
     ? (products ?? [])
     : products.filter(product => product.productId !== active.productId)
   const busy = pending !== null
+  // S6: `live.ingest.status.state` is the reading's own state as the main process reports it — it turns
+  // `reading` when the socket is open and frames are arriving — so it is the field that means
+  // «connected and reading». A surface that is merely mounted (`live.status`) is prepared, not reading,
+  // and a reading still `connecting`, `reconnecting` or `paused` is not one either.
+  const reading = live.ingest.status.state === 'reading'
 
   return <Column
     id="column-products"
@@ -136,7 +163,8 @@ export function ProductsColumn() {
       size="sm"
       // The form is already in the column when it is open; its own «Cancelar» closes it. A second
       // «Crear» next to an open create form would be two ways to ask for what is on screen.
-      disabled={editing !== null}
+      disabled={editing !== null || !reading}
+      aria-describedby={reading ? undefined : CREATE_GATE_ID}
       onClick={() => {
         setFailure(null)
         setEditing({ product: null })
@@ -145,6 +173,10 @@ export function ProductsColumn() {
       Crear
     </Button>}
   >
+    {/* S6: the reason the quick create is inert, as the first row of the column so it reads directly
+        under the control it explains, wherever the catalogue's own state has got to. */}
+    {!reading && <CreateGate onOpenProducts={onOpenProducts} />}
+
     {products === undefined
       // S1: the query has not answered. This is not an empty catalogue, so nothing below is drawn —
       // the Spinner announces the wait and no row is invented while it lasts.
@@ -187,6 +219,9 @@ export function ProductsColumn() {
             ? <EmptyOffer
               catalogueEmpty={products.length === 0}
               formOpen={editing !== null}
+              // The ficha's invitation is the same quick create, so it obeys the same rule: blocked, and
+              // pointing at the sentence the header's control points at.
+              canCreate={reading}
               onCreate={() => {
                 setFailure(null)
                 setEditing({ product: null })
@@ -285,9 +320,12 @@ function ProductRow({ product, onChoose }: { product: ProductView; onChoose: (pr
 }
 
 /** The place of the ficha when nothing is offered: what it costs, and the way to fix it (S5, S13). */
-function EmptyOffer({ catalogueEmpty, formOpen, onCreate }: {
+function EmptyOffer({ catalogueEmpty, formOpen, canCreate, onCreate }: {
   catalogueEmpty: boolean
   formOpen: boolean
+  // Whether a live is connected and reading (S6). Outside one the invitation stays on screen, disabled,
+  // because disappearing would hide the step the operator is looking for instead of explaining it.
+  canCreate: boolean
   onCreate: () => void
 }) {
   return <section aria-label="Sin producto activo" className="flex flex-col items-center gap-2 border border-dashed border-border p-4 text-center">
@@ -297,9 +335,29 @@ function EmptyOffer({ catalogueEmpty, formOpen, onCreate }: {
         form is what the action opens, so offering it next to an open form asks the same thing twice.
         With products in the catalogue the missing step is choosing one, and the action would lie. */}
     {catalogueEmpty
-      ? !formOpen && <Button size="sm" onClick={onCreate}>{NO_OFFER_ACTION}</Button>
+      ? !formOpen && <Button
+        size="sm"
+        disabled={!canCreate}
+        aria-describedby={canCreate ? undefined : CREATE_GATE_ID}
+        onClick={onCreate}
+      >{NO_OFFER_ACTION}</Button>
       : <p className="max-w-[34ch] text-xs text-pretty text-muted-foreground">{NO_OFFER_CHOOSE}</p>}
   </section>
+}
+
+/**
+ * Why the column's quick create is inert (S6): the sentence and the way to the place products are
+ * administered. It points nowhere by itself — the callback is the same one the sidebar receives, so the
+ * panel keeps being the only surface that knows a route — and the action is only drawn when there is one,
+ * because a button that does nothing is worse than the sentence alone.
+ */
+function CreateGate({ onOpenProducts }: { onOpenProducts?: () => void }) {
+  return <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs text-pretty text-muted-foreground">
+    {/* The described text is the sentence alone: the way out is a control beside it, not part of what the
+        disabled button reads as its description. */}
+    <p id={CREATE_GATE_ID}>{CREATE_GATE}</p>
+    {onOpenProducts !== undefined && <Button variant="link" size="xs" onClick={onOpenProducts}>{CREATE_GATE_ACTION}</Button>}
+  </div>
 }
 
 /**

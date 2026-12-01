@@ -401,20 +401,37 @@ describe('panel — the empty three-column dashboard', () => {
 
   it('renders the unimplemented destinations as disabled and the reachable ones as enabled', () => {
     state.stats = stats
-    render(<Panel onEditStore={() => {}} />)
+    render(<Panel onEditStore={() => {}} onOpenProducts={() => {}} />)
 
-    for (const label of ['Leads', 'Ventas', 'Productos']) {
+    // P2 (issue #75), S1: «Productos» has a screen now, so it left this list. «Leads» and «Ventas»
+    // have none and stay honestly disabled.
+    for (const label of ['Leads', 'Ventas']) {
       const item = screen.getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
       expect(item.disabled).toBe(true)
       expect(item.getAttribute('aria-disabled')).toBe('true')
       expect(item.textContent).toContain('pronto')
     }
-    for (const label of ['Panel', 'Tienda']) {
+    for (const label of ['Panel', 'Productos', 'Tienda']) {
       const item = screen.getByRole('button', { name: label }) as HTMLButtonElement
       expect(item.disabled).toBe(false)
       expect(item.getAttribute('aria-disabled')).toBeNull()
     }
+    // The panel is the current destination here; «Productos» is current on its own screen, which is
+    // proven in `routes.test.tsx` against the real router.
     expect(screen.getByRole('button', { name: 'Panel' }).getAttribute('aria-current')).toBe('page')
+    expect(screen.getByRole('button', { name: 'Productos' }).getAttribute('aria-current')).toBeNull()
+  })
+
+  // S1: the item is a destination now. The panel does not know the route — it asks its host to
+  // navigate, the way «Tienda» already did — so the click is what is proven here.
+  it('asks its host to open the catalogue from the sidebar item', () => {
+    state.stats = stats
+    const onOpenProducts = vi.fn()
+    render(<Panel onEditStore={() => {}} onOpenProducts={onOpenProducts} />)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Productos' }))
+
+    expect(onOpenProducts).toHaveBeenCalledOnce()
   })
 })
 
@@ -2035,6 +2052,28 @@ describe('panel — the products column', () => {
     return screen.getByRole('list', { name: 'Otros productos' })
   }
 
+  /**
+   * S6 (issue #75): the quick create belongs to the live, so a test that creates opens one first.
+   * This is the whole path the operator takes — the power control mounts the surface and the reading
+   * reports the state the column gates on — and nothing about the column is stubbed.
+   */
+  async function readingPanel(products: ProductView[] = catalogue()) {
+    state.stats = stats
+    state.products = products
+    const view = renderWithSurface()
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
+    })
+    return view
+  }
+
+  /** The column's quick create, which is the control the gate is about. */
+  function createButton(): HTMLButtonElement {
+    return screen.getByRole('button', { name: 'Crear' }) as HTMLButtonElement
+  }
+
   it('waits for the catalogue instead of painting an empty one', () => {
     state.stats = stats
     // S1: `undefined` is not empty. Nothing has answered yet.
@@ -2134,9 +2173,7 @@ describe('panel — the products column', () => {
   })
 
   it('creates a product from the column, in the units the backend stores', async () => {
-    state.stats = stats
-    state.products = []
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
@@ -2159,11 +2196,9 @@ describe('panel — the products column', () => {
   })
 
   it('keeps the save spinning and disabled while the product is being created', async () => {
-    state.stats = stats
-    state.products = []
     let release: () => void = () => {}
     state.holdProduct = new Promise<void>(resolve => { release = resolve })
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
@@ -2183,10 +2218,8 @@ describe('panel — the products column', () => {
   })
 
   it('surfaces a refused save with its sentence and keeps what was typed', async () => {
-    state.stats = stats
-    state.products = []
     state.productRejection = { on: 'create', code: 'product-name-required' }
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
@@ -2206,11 +2239,9 @@ describe('panel — the products column', () => {
   })
 
   // S11: the currency is the shop's, so the form states it as a datum and offers no way to edit it.
-  it('shows the shop’s currency as data and not as a control', () => {
-    state.stats = stats
-    state.products = []
+  it('shows the shop’s currency as data and not as a control', async () => {
     state.shopCurrency = 'MXN'
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
 
@@ -2228,10 +2259,8 @@ describe('panel — the products column', () => {
 
   // S11: create never states the currency, and what the catalogue reads back keeps the shop's.
   it('keeps the currency the shop declares and never sends one', async () => {
-    state.stats = stats
-    state.products = []
     state.shopCurrency = 'MXN'
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
@@ -2276,9 +2305,7 @@ describe('panel — the products column', () => {
 
   // S12: a fraction is refused with the backend's own sentence before it reaches the wire.
   it('refuses a quantity that is not a whole number without writing', async () => {
-    state.stats = stats
-    state.products = []
-    render(<Panel onEditStore={() => {}} />)
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear' }))
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
@@ -2295,10 +2322,8 @@ describe('panel — the products column', () => {
 
   // S13: «Crear el primer producto» belongs to the genuinely empty catalogue, and only while the
   // form is closed — the form is what the action opens.
-  it('offers «Crear el primer producto» only with an empty catalogue and the form closed', () => {
-    state.stats = stats
-    state.products = []
-    render(<Panel onEditStore={() => {}} />)
+  it('offers «Crear el primer producto» only with an empty catalogue and the form closed', async () => {
+    await readingPanel([])
 
     fireEvent.click(screen.getByRole('button', { name: 'Crear el primer producto' }))
     expect(screen.getByRole('form', { name: 'Nuevo producto' })).toBeTruthy()
@@ -2320,5 +2345,76 @@ describe('panel — the products column', () => {
     // The catalogue is not empty, so the empty-catalogue sentence is not the one to paint.
     expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
     expect(within(otherProducts()).getAllByRole('listitem')).toHaveLength(3)
+  })
+
+  // S6 (issue #75), the human's words: «dejar el crear productos de aqui … que solamente se active
+  // cuando se este en un live». L3 fixed what a live is: only a transmission connected and reading.
+  // Outside it the control is disabled, and the reason is text beside it — a disabled control cannot
+  // be focused, so a tooltip would be the only one who could read it.
+  it('keeps the quick create disabled outside a live and points at the catalogue', () => {
+    state.stats = stats
+    state.products = []
+    const onOpenProducts = vi.fn()
+    render(<Panel onEditStore={() => {}} onOpenProducts={onOpenProducts} />)
+
+    const create = createButton()
+    expect(create.disabled).toBe(true)
+    const reason = document.getElementById(create.getAttribute('aria-describedby') ?? '')
+    expect(reason?.textContent).toContain('Los productos se administran en el catálogo')
+    // The way there is the callback the sidebar already uses, so the column invents no second router.
+    fireEvent.click(screen.getByRole('button', { name: 'Ir al catálogo' }))
+    expect(onOpenProducts).toHaveBeenCalledOnce()
+
+    // Nothing opened the form behind the disabled button, and the empty ficha's invitation obeys the
+    // same rule: outside a live, creating is the catalogue's job.
+    expect(screen.queryByRole('form', { name: 'Nuevo producto' })).toBeNull()
+    expect((screen.getByRole('button', { name: 'Crear el primer producto' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('enables the quick create while a transmission is connected and reading, and creating still works', async () => {
+    await readingPanel([])
+
+    const create = createButton()
+    expect(create.disabled).toBe(false)
+    // Nothing to explain while the live is on: the reason left the screen with the gate.
+    expect(screen.queryByText(/Los productos se administran en el catálogo/)).toBeNull()
+
+    fireEvent.click(create)
+    fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
+    fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
+    fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '3' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+    await act(async () => {})
+
+    expect(state.creates).toEqual([
+      { name: 'Camisa de lino', description: '', priceMinor: 8_990_000, quantity: 3 },
+    ])
+    expect(within(otherProducts()).getByText('Camisa de lino')).toBeTruthy()
+    expect(screen.queryByLabelText('Nombre')).toBeNull()
+  })
+
+  // A surface that already loaded is prepared, not reading: the guest document can be on screen while
+  // no socket is open yet, and L3 says that is not a live. The gate reads the reading's own state, so
+  // the same panel enables the control when the socket opens.
+  it('does not treat a prepared transmission that is not reading as a live', async () => {
+    state.stats = stats
+    state.products = []
+    const view = renderWithSurface()
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    act(() => view.emit({ mounted: true, state: 'ready' }))
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'connecting', buffered: 0 })
+    })
+
+    expect(createButton().disabled).toBe(true)
+    const reason = document.getElementById(createButton().getAttribute('aria-describedby') ?? '')
+    expect(reason?.textContent).toContain('Los productos se administran en el catálogo')
+
+    // The gate follows the reading, not the surface that mounted.
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
+    })
+    expect(createButton().disabled).toBe(false)
   })
 })

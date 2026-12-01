@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { readFileSync } from 'node:fs'
@@ -18,6 +18,9 @@ const data = vi.hoisted(() => ({
   categories: [] as unknown,
   paymentMethods: [] as unknown,
   dialCodes: [] as unknown,
+  // P2 (issue #75): what `products:catalogue` answers for the catalogue screen. Empty by default,
+  // because the route has to render for a shop that has not created anything yet.
+  catalogue: [] as unknown,
   mutation: vi.fn(async () => null),
   // The two actions of the QR connection: this suite never reaches a live backend, and neither
   // call leaves the double below.
@@ -38,6 +41,7 @@ vi.mock('convex/react', async () => {
     'catalog:categories': () => data.categories,
     'catalog:paymentMethods': () => data.paymentMethods,
     'catalog:dialCodes': () => data.dialCodes,
+    'products:catalogue': () => data.catalogue,
   }
   const actions: Record<string, () => unknown> = {
     'tiktok:startConnection': () => data.startConnection,
@@ -63,7 +67,7 @@ import type { CatalogCategory, CatalogDialCode, CatalogPaymentMethod, DashboardS
 afterEach(() => {
   cleanup(); vi.clearAllMocks(); vi.restoreAllMocks()
   Object.assign(state, { isLoading: false, isAuthenticated: false, isRefreshing: false })
-  Object.assign(data, { shop: null, stats: undefined, categories: [], paymentMethods: [], dialCodes: [] })
+  Object.assign(data, { shop: null, stats: undefined, categories: [], paymentMethods: [], dialCodes: [], catalogue: [] })
 })
 it('bootstraps memory navigation independently of Clerk hash and reloads publicly', async () => {
   const source = readFileSync('src/main.tsx', 'utf8')
@@ -339,4 +343,87 @@ it('reports the outage where it happened instead of leaving the screen waiting',
   // A failure this build cannot name is an outage, never a verification.
   expect(alert.textContent).toContain('No pudimos hablar con TikTok ahora mismo.')
   expect(screen.queryByText('Verificado')).toBeNull()
+})
+
+// P2 (issue #75), T2: «Productos» stops being a promise. It is a route of its own, a sibling of the
+// store form, with its own deep link, so it is reachable by URL and re-read from the URL instead of
+// from a click that only exists in component memory.
+const catalogueRows = [
+  {
+    productId: 'p1',
+    name: 'Faja moldeadora alta',
+    description: 'Control suave, tallas S a XL',
+    priceMinor: 8_990_000,
+    currency: 'COP',
+    quantity: 24,
+    active: true,
+    archivedAt: null,
+  },
+]
+
+it('opens the catalogue from the sidebar item and marks it as the current destination', async () => {
+  withStoredShop()
+  data.catalogue = catalogueRows
+  const { router } = setup('/app')
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Productos' }))
+
+  // Its own path, next to `/app/store`, and the screen the shop's catalogue is read on.
+  expect(router.state.location.pathname).toBe('/app/products')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Productos' })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: /Faja moldeadora alta/ })).toBeTruthy()
+
+  const sidebar = screen.getByRole('complementary', { name: 'Principal' })
+  expect(within(sidebar).getByRole('button', { name: 'Productos' }).getAttribute('aria-current')).toBe('page')
+  expect(within(sidebar).getByRole('button', { name: 'Panel' }).getAttribute('aria-current')).toBeNull()
+
+  // Back to the panel, where «Panel» is the current destination again.
+  fireEvent.click(within(sidebar).getByRole('button', { name: 'Panel' }))
+  expect(await screen.findByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeTruthy()
+  expect(router.state.location.pathname).toBe('/app')
+})
+
+it('reaches the catalogue by its own deep link and keeps it through a transient refresh', async () => {
+  withStoredShop()
+  data.catalogue = catalogueRows
+  const { router } = setup('/app/products')
+
+  // A private deep link renders the screen directly: the route is part of the tree, not a state the
+  // panel had to set first.
+  expect(router.state.location.pathname).toBe('/app/products')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Productos' })).toBeTruthy()
+
+  act(() => {
+    state.isRefreshing = true
+    listeners.forEach(update => update())
+  })
+  expect(screen.getByRole('status').textContent).toBe('Checking backend access')
+
+  act(() => {
+    state.isRefreshing = false
+    listeners.forEach(update => update())
+  })
+
+  // The refresh is transient: the catalogue screen and the path it lives on survive it, exactly as
+  // the store form and its step do.
+  expect(await screen.findByRole('heading', { level: 1, name: 'Productos' })).toBeTruthy()
+  expect(router.state.location.pathname).toBe('/app/products')
+  expect(screen.queryByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeNull()
+})
+
+// The store form reopens from the catalogue: leaving the catalogue for a stored datum is the same
+// hand-off the panel already makes, and it must not land on a route that lost the shop.
+it('opens the store form from the catalogue and returns to the panel', async () => {
+  withStoredShop()
+  const { router } = setup('/app/products')
+
+  const sidebar = await screen.findByRole('complementary', { name: 'Principal' })
+  fireEvent.click(within(sidebar).getByRole('button', { name: 'Tienda' }))
+
+  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(router.state.location.pathname).toBe('/app/store')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+  expect(await screen.findByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeTruthy()
+  expect(router.state.location.pathname).toBe('/app')
 })
