@@ -19,8 +19,9 @@ import { requireUser } from './lib/requireUser'
 const LIMIT = 40
 
 // T3 (issue #59, R3.4): the interaction types the timeline draws. Everything else the vendor sends
-// is stored raw and skipped — that list is open-ended, this one is not.
-const INTERACTION_TYPES = ['gift', 'member', 'like'] as const
+// is stored raw and skipped — that list is open-ended, this one is not. `member` left it in R3.6
+// (issue #68): a join is not drawn, and the frame keeps being stored all the same.
+const INTERACTION_TYPES = ['gift', 'like'] as const
 
 const failure = v.object({ code: v.string(), meaning: v.string(), at: v.number() })
 
@@ -52,8 +53,8 @@ const commentView = v.object({
   language: v.optional(v.string()),
 })
 
-// The timeline's four shapes, one per kind `lib/liveTimeline` projects. `user` is nullable because a
-// frame can name nobody, and a gift, a join or a like still happened.
+// The timeline's three shapes, one per kind `lib/liveTimeline` projects. `user` is nullable because a
+// frame can name nobody, and a gift or a like still happened.
 const timelineUser = v.union(v.null(), liveUser)
 
 const timelineItem = v.union(
@@ -74,7 +75,6 @@ const timelineItem = v.union(
     diamondCount: v.optional(v.number()),
     repeatCount: v.number(),
   }),
-  v.object({ kind: v.literal('member'), id: v.string(), at: v.number(), user: timelineUser }),
   v.object({
     kind: v.literal('like'),
     id: v.string(),
@@ -88,8 +88,8 @@ const timelineItem = v.union(
 /**
  * The newest transmission of the calling shop, with its most recent inbound comments in the order
  * the rail renders and scrolls them — ascending by `sentAt`, so appending a new one is appending at
- * the end — and one `timeline` that mixes those comments with the gifts, joins and likes of the
- * same transmission, also ascending by time (S1).
+ * the end — and one `timeline` that mixes those comments with the gifts and likes of the same
+ * transmission, also ascending by time (S1). A join is stored and not drawn (R3.6, issue #68).
  */
 export const feed = query({
   args: {},

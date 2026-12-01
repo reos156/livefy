@@ -37,14 +37,14 @@ type FeedLive = {
 
 type Feed = { live: FeedLive | null; comments: FeedComment[]; timeline: FeedRow[]; hasMore: boolean }
 
-// The timeline row, as the query returns it: the four shapes of `lib/liveTimeline`'s union, with the
-// person flattened to what the rail draws.
+// The timeline row, as the query returns it: the three shapes of `lib/liveTimeline`'s union, with the
+// person flattened to what the rail draws. A join is not one of them (R3.6, issue #68): the frame is
+// stored, and the rail no longer draws it.
 type FeedUser = { userId: string; handle: string; nickname: string; avatarUrl?: string; secUid?: string; isAnonymous: boolean; level?: number }
 
 type FeedRow =
   | { kind: 'comment'; id: string; at: number; user: FeedUser | null; text: string; language?: string }
   | { kind: 'gift'; id: string; at: number; user: FeedUser | null; giftName: string; diamondCount?: number; repeatCount: number }
-  | { kind: 'member'; id: string; at: number; user: FeedUser | null }
   | { kind: 'like'; id: string; at: number; user: FeedUser | null; likeCount?: number; totalLikes?: number }
 
 const feed = makeFunctionReference<'query', Record<string, never>, Feed>('liveFeed:feed')
@@ -323,24 +323,44 @@ describe('feed — the timeline, one thread ordered by time (S1)', () => {
     expect(answer.timeline[0]).toMatchObject({ kind: 'comment', text: 'primero', at: 100 })
   })
 
-  it('carries a member, a like and an unmodelled type out of the same transmission', async () => {
+  // R3.6 (issue #68): a join is stored and not drawn. Both halves matter — the frame is not dropped
+  // from `liveEvents`, and it never reaches the rail — so this test proves both, not just the quieter
+  // one.
+  it('stores a member frame and keeps it out of the timeline, while the gift and the like stay', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
     const liveId = await transmission(t, liveRow(shopId, 1_000))
-    await happened(t, eventRow(shopId, liveId, 'member', 100, { action: 'join', user: giftUser }))
-    await happened(t, eventRow(shopId, liveId, 'like', 200, { likeCount: 4, totalLikes: 90, user: giftUser }))
+    const joinId = await t.run(async ctx =>
+      ctx.db.insert('liveEvents', eventRow(shopId, liveId, 'member', 100, { action: 'join', user: giftUser })),
+    )
+    await happened(t, eventRow(shopId, liveId, 'gift', 200, { giftName: 'Rosa', repeatCount: 1, user: giftUser }))
+    await happened(t, eventRow(shopId, liveId, 'like', 300, { likeCount: 4, totalLikes: 90, user: giftUser }))
 
     const answer = await t.withIdentity(first).query(feed, {})
 
+    // Stored, payload included: the data is not lost, only its row is gone.
+    const stored = await t.run(async ctx => ctx.db.get(joinId))
+    expect(stored).toMatchObject({
+      liveId,
+      type: 'member',
+      eventAt: 100,
+      payload: { event: 'member', data: { action: 'join', user: giftUser } },
+    })
+    // Drawn: the gift and the like, in the order they happened, and no join between them.
+    expect(answer.timeline.map(row => row.kind)).toEqual(['gift', 'like'])
     expect(answer.timeline).toMatchObject([
-      { kind: 'member', at: 100, user: { handle: 'gifter' } },
-      { kind: 'like', at: 200, likeCount: 4, totalLikes: 90 },
+      { kind: 'gift', at: 200, giftName: 'Rosa' },
+      { kind: 'like', at: 300, likeCount: 4, totalLikes: 90 },
     ])
-    // A frame that names nobody is still a row: the person is null, not a row that lies about who.
-    const personless = await (async () => {
-      await happened(t, eventRow(shopId, liveId, 'like', 300, { likeCount: 1 }))
-      return await t.withIdentity(first).query(feed, {})
-    })()
-    expect(personless.timeline[2]).toEqual({ kind: 'like', id: expect.any(String), at: 300, user: null, likeCount: 1 })
+  })
+
+  it('carries a like that names nobody, because the like still happened', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await happened(t, eventRow(shopId, liveId, 'like', 300, { likeCount: 1 }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline[0]).toEqual({ kind: 'like', id: expect.any(String), at: 300, user: null, likeCount: 1 })
   })
 })
 

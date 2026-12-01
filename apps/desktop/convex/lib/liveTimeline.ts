@@ -15,13 +15,12 @@ import { normalizeUser } from './liveIngest'
 
 /**
  * One row of the rail's timeline. `at` is epoch milliseconds on the frame's own clock, which is
- * what orders the four kinds against each other; `id` is the stored row's id, and it is the rail's
+ * what orders the three kinds against each other; `id` is the stored row's id, and it is the rail's
  * key for a row rather than a fact it renders.
  */
 export type TimelineItem =
   | { kind: 'comment'; id: string; at: number; user: LiveUser | null; text: string; language?: string }
   | { kind: 'gift'; id: string; at: number; user: LiveUser | null; giftName: string; diamondCount?: number; repeatCount: number }
-  | { kind: 'member'; id: string; at: number; user: LiveUser | null }
   | { kind: 'like'; id: string; at: number; user: LiveUser | null; likeCount?: number; totalLikes?: number }
 
 type LooseRecord = Record<string, unknown>
@@ -52,9 +51,12 @@ function counted<K extends string>(key: K, value: number | null): Partial<Record
  * keeps, so every fact is read from `payload.data`:
  *   gift    `giftName` is what the row says, `diamondCount` its value and `repeatCount` how many the
  *           sender sent in the combo. A frame without a `repeatCount` is one gift, not zero.
- *   member  a join. The vendor also sends `leave` on this type, and a departure is not a row the
- *           rail adds: it would read as somebody arriving.
  *   like    the count of this frame and the running total, when the vendor sent them.
+ *
+ * A join (`member`) is deliberately not one of them (R3.6, issue #68), and the frame falls through to
+ * `null` like any unmodelled type. Two reasons: a join is not something the operator can sell
+ * against, and the person joining said nothing — publishing their name exposes somebody who only
+ * walked in, unlike a comment, which is said on purpose. The frame keeps being stored raw.
  */
 export function projectEvent(input: { id: string; type: string; payload: unknown; eventAt: number }): TimelineItem | null {
   // A frame that carries no `data` object says nothing this module can draw, whatever its type.
@@ -77,12 +79,6 @@ export function projectEvent(input: { id: string; type: string; payload: unknown
         ...counted('diamondCount', finiteNumber(data.diamondCount)),
         repeatCount: finiteNumber(data.repeatCount) ?? 1,
       }
-    }
-    case 'member': {
-      // `action` is `join` or `leave` on the wire; absent is a build that did not send it, and the
-      // frame's type already says what it is.
-      if (data.action !== undefined && data.action !== 'join') return null
-      return { kind: 'member', id: input.id, at, user }
     }
     case 'like': {
       return {
