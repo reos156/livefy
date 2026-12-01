@@ -40,6 +40,7 @@ describe('stored shapes the configuration screen depends on', () => {
   it('holds one datum per accepted payment method on the shop and no single Bre-B key', () => {
     expect(fieldNames('shops')).toEqual([
       'categorySlugs',
+      'currency',
       'description',
       'name',
       'ownerId',
@@ -296,6 +297,7 @@ describe('the shop\'s own catalogue (P1, issue #74)', () => {
       'name',
       'order',
       'priceMinor',
+      'quantity',
       'shopId',
       'updatedAt',
     ])
@@ -315,5 +317,34 @@ describe('the shop\'s own catalogue (P1, issue #74)', () => {
     }
 
     expect(fields.archivedAt?.isOptional).toBe('optional')
+  })
+})
+
+describe('the currency of the shop and the units on hand of a product (S11, S12)', () => {
+  // S11: the shop owns the currency and the product inherits it. Optional because every shop
+  // stored before this change declared none; absent is a fact with a meaning — nobody declared it,
+  // which the code reads as `COP` — and not a row that has to be migrated before the field can
+  // exist. The closed list is enforced at the boundary, so the column stays a plain string.
+  it('stores the currency on the shop as an optional field', () => {
+    const { fields } = schema.tables.shops.validator as unknown as {
+      fields: Record<string, { kind?: string; isOptional?: string } | undefined>
+    }
+
+    expect(fields.currency?.isOptional).toBe('optional')
+    expect(fields.currency?.kind).toBe('string')
+  })
+
+  // S12: optional only so a product written before the field existed stays readable. Absence means
+  // "stored before this field existed, no stock recorded", never "zero units": the view maps it to
+  // zero and every write path sets the column, so the distinction only ever shows on an old row.
+  it('stores the units on hand on the product as an optional field', () => {
+    const { fields } = schema.tables.products.validator as unknown as {
+      fields: Record<string, { kind?: string; isOptional?: string } | undefined>
+    }
+
+    expect(fields.quantity?.isOptional).toBe('optional')
+    // Convex spells `v.number()` as `float64` on the encoding it publishes, so this is the validator
+    // of a number and not of a string a screen would have to parse.
+    expect(fields.quantity?.kind).toBe('float64')
   })
 })

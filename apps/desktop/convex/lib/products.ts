@@ -12,12 +12,34 @@ import { requireUser } from './requireUser'
 // name is mandatory (S7); the detail is not, and only its length is bounded.
 const MAX_NAME = 80
 const MAX_DESCRIPTION = 500
+// Units on hand (S12): the bound keeps a typed quantity a stock and not an overflow. A hundred
+// thousand units of one product is more than this app's shop holds and far below the point where
+// the number stops being a count.
+const MAX_QUANTITY = 100_000
 
-// The closed list of S7, and the one thing about it that is a decision: the shops this app serves
-// sell in Colombian pesos (L5), so one code is the whole list today. A second one is a change here —
-// the column stores the code, so it needs no migration.
-export const CURRENCIES = ['COP'] as const
+// The closed list of currencies (S11, and the list S7 already required), which is no longer one
+// code. The markets in this project's scope are Colombia, where the catalogue began, and the
+// American markets where TikTok Shop actually operates — US, MX and BR (L5) — so a shop abroad
+// prices in its own money without a deploy. Every member has a hundredth as its minor unit, which
+// is what lets `priceMinor` keep one meaning across the list without a per-currency exponent; a
+// market whose unit has no hundredths would need that rule before it could join. `EUR` is
+// deliberately absent: none of those markets trades in it today.
+//
+// The product never chooses from this list — its shop does, at configuration time — and a product's
+// code is recorded once, when it is created, from the caller's shop (S11). The shop's column and the
+// product's are read through these same two helpers, so the two cannot drift into different lists.
+export const CURRENCIES = ['COP', 'MXN', 'BRL', 'USD'] as const
 export type Currency = (typeof CURRENCIES)[number]
+
+// What a shop that never declared a currency is read as. Absent is silence, not an error: the
+// catalogue still has to be priced in something, and `COP` is the money the app launched with.
+export const DEFAULT_CURRENCY: Currency = 'COP'
+
+/** The code of the closed list this text spells, or `null` when it is outside it. */
+export function currencyCode(value: string): Currency | null {
+  const code = value.trim().toUpperCase()
+  return (CURRENCIES as readonly string[]).includes(code) ? (code as Currency) : null
+}
 
 // Prices are integers in minor units, never decimals: 89.900 COP arrives as `8990000`. The bound is
 // what keeps a number a price rather than an overflow — positive, and below ten million pesos, which
@@ -29,7 +51,7 @@ type ValidationCode =
   | 'product-name-required'
   | 'product-field-too-long'
   | 'product-price-invalid'
-  | 'product-currency-invalid'
+  | 'product-quantity-invalid'
   | 'product-not-found'
   | 'product-archived'
 
@@ -70,11 +92,27 @@ export function productPrice(value: number) {
   return value
 }
 
-/** The currency, normalized to the code of the closed list, or refused when it is outside it (S7). */
-export function productCurrency(value: string) {
-  const code = value.trim().toUpperCase()
-  if (!(CURRENCIES as readonly string[]).includes(code)) invalid('product-currency-invalid', 'currency')
-  return code
+/**
+ * The units on hand of a product (S12). A whole number, zero or more, up to the bound that keeps it
+ * a count: `Number.isSafeInteger` is what refuses `2.5`, and zero is a legal value that says the
+ * shop has none of it, which is a different fact from no quantity at all.
+ */
+export function productQuantity(value: number) {
+  if (!Number.isSafeInteger(value) || value < 0 || value > MAX_QUANTITY) {
+    invalid('product-quantity-invalid', 'quantity')
+  }
+  return value
+}
+
+/**
+ * The currency the catalogue of this shop is priced in (S11), read from the shop and never from an
+ * argument: a shop that declared one prices in it, and a shop that never did prices in the default.
+ * A stored code outside the list can only come from outside this app, and the default is the only
+ * answer that keeps the catalogue readable. A product resolves this once, when it is created, and
+ * never rewrites it — an edit that re-labelled a price would show a wrong amount.
+ */
+export function shopCurrency(shop: Doc<'shops'>): Currency {
+  return (shop.currency === undefined ? null : currencyCode(shop.currency)) ?? DEFAULT_CURRENCY
 }
 
 /**
@@ -116,12 +154,15 @@ export function currentProduct(product: Doc<'products'>) {
 // The public shape carries only what the column renders. `order` stays inside: the list is already
 // in presentation order because the index applies it, and `archivedAt` stays inside because an
 // archived row never reaches the screen — the panel reads the catalogue, which is the unarchived one.
+// `currency` is published because the screen formats the price with it (S11) and `quantity` because
+// the ficha says how many units are left (S12).
 export const productView = v.object({
   productId: v.id('products'),
   name: v.string(),
   description: v.string(),
   priceMinor: v.number(),
   currency: v.string(),
+  quantity: v.number(),
   active: v.boolean(),
 })
 
@@ -132,6 +173,9 @@ export function toView(product: Doc<'products'>) {
     description: product.description,
     priceMinor: product.priceMinor,
     currency: product.currency,
+    // Absence is "stored before this field existed, no stock recorded" (S12), and the screen reads
+    // zero: a product cannot claim stock it never declared. Only the view maps it — no read writes.
+    quantity: product.quantity ?? 0,
     active: product.active,
   }
 }

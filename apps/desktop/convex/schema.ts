@@ -11,6 +11,13 @@ export default defineSchema({
     ownerId: v.string(),
     name: v.string(),
     description: v.string(),
+    // S11: the currency this shop prices its own catalogue in, from the closed list of
+    // `lib/products.ts`. The money is the shop's, so the code is too: the operator declares it while
+    // configuring the shop and the products column only reads it, which is why a product can never
+    // be priced in a currency its shop does not trade in. Optional because every shop stored before
+    // this change declared none, and absence is a fact with a meaning — nobody declared one, and
+    // the code reads `COP` — not a row that has to be migrated before the field can exist.
+    currency: v.optional(v.string()),
     // Catalogue references, never free text: the screen offers the rows the app reads
     // from `categories` and `paymentMethods`, and the backend checks them on save.
     categorySlugs: v.array(v.string()),
@@ -282,9 +289,16 @@ export default defineSchema({
     // point price is a number that cannot be added up, and `lib/products.ts` is the boundary that
     // bounds it (S7).
     priceMinor: v.number(),
-    // The code of the closed list the shop prices in (S7), stored as the code and not as a row
-    // reference: that list is a rule of the boundary, not a catalogue the operator edits.
+    // The currency this product is priced in, inherited from its shop on every write and never
+    // stated by a client (S11). Stored per row rather than read through the shop so an archived
+    // product keeps the money it was priced in and a read of the catalogue is one document; the code
+    // is the closed list of `lib/products.ts`.
     currency: v.string(),
+    // S12: the units on hand. Optional for one reason only — a product stored before this field
+    // existed has to stay readable. Absence means "stored before this field existed, no stock
+    // recorded", which the view maps to zero; every write path sets it, so a new or edited row
+    // always carries a number, and zero there is a different fact from no field at all.
+    quantity: v.optional(v.number()),
     // The offer (S6): at most one row per shop is `true`, and activating one steps the previous one
     // down in the same mutation. `false` is the ordinary state of a product that is in the catalogue
     // without being offered, so every flag being false is a legal catalogue — the one whose ficha
