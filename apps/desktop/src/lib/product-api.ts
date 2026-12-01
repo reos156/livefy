@@ -250,10 +250,12 @@ export const catalogueFunctions = {
 /**
  * The list of the live in progress, as `convex/lineup.ts` answers it (P3, L2): the transmission the
  * entries belong to — or `null` when none is happening — and the products listed for it, in the
- * list's own order. `add` and `remove` are the two moves between the board's lanes, `addAll` is
- * «Enviar todos» and answers the same view; all four are the backend's own shape, never a second
- * one. Offering is not here on purpose: it is `productFunctions.activate`/`deactivate`, the same two
- * writes the panel uses, because there is one offer per shop and not one per screen.
+ * list's own order. `add` and `remove` put a product in and take it out, `addAll` is «Enviar todos»,
+ * `reorder` moves one entry a single place (L19) — the rail's ↑/↓ — and all five answer the same
+ * view and are the backend's own shape, never a second one. `reorder` names the product and a
+ * direction, never a position: an index the screen computed has already moved when a concurrent add
+ * lands. Offering is not here on purpose: it is `productFunctions.activate`/`deactivate`, the same
+ * two writes the panel uses, because there is one offer per shop and not one per screen.
  */
 export type LineupView = { liveId: string | null; items: ProductView[] }
 
@@ -262,6 +264,11 @@ export const lineupFunctions = {
   add: makeFunctionReference<'mutation', { productId: string }, LineupView>('lineup:add'),
   addAll: makeFunctionReference<'mutation', Record<string, never>, LineupView>('lineup:addAll'),
   remove: makeFunctionReference<'mutation', { productId: string }, LineupView>('lineup:remove'),
+  reorder: makeFunctionReference<
+    'mutation',
+    { productId: string; direction: 'up' | 'down' },
+    LineupView
+  >('lineup:reorder'),
 }
 
 /**
@@ -269,6 +276,8 @@ export const lineupFunctions = {
  * itself, so it carries its own sentence instead of the catalogue's. S8 (L12) removed the other code
  * this set had — `lineup-no-live` — with the rule that produced it: assembling the list is what the
  * catalogue does before a transmission, so no write to the list is refused for the absence of a live.
+ * L19 made `product-not-in-lineup` the refusal of the list's own move too: a product that is not in
+ * the list has no neighbour to trade places with.
  */
 export type LineupCode = 'product-not-in-lineup'
 

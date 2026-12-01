@@ -1,26 +1,39 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { CatalogueProductView, LineupView, ProductView } from './lib/product-api'
-import { productMessage } from './lib/product-api'
+import { lineupMessage, productMessage } from './lib/product-api'
 
-// P3 (issue #76), L2: the catalogue screen as a two-lane board — the catalogue on the left, the shop's
-// list on the right with the offer pinned at the top — and the product's detail over the board in a
-// sheet. What is proven here is the screen's own promise: the waiting state before the queries
-// answer, the cards and their actions, the four moves between the lanes (with a button each, so
-// dragging is never the only path), «Enviar todos», the editable detail, the three states as
-// readings, the refusal that keeps the operator's place, the keyboard and the narrow window. The
-// visual result and the acceptance are the human's (S7).
+// P3 (issue #76), L19: the catalogue screen as the direction the human chose out of
+// `design/catalogo-transferencia/` — `02-tabla-con-seleccion.html`. One table with a checkbox, the
+// product, its price, its units, its state and the pencil that opens it; a toolbar that searches and
+// filters; a bulk bar that appears with the selection and is the only thing that moves products; and
+// the live's list as a rail. What is proven here is the screen's own promise: the waiting state before
+// the queries answer, the rows and their readings, the selection and its four actions, «Enviar todos»,
+// the editable detail, the refusals that keep the operator's place, the two empty readings and the
+// narrow window. The visual result and the acceptance are the human's (S7).
 //
-// S8 (L12) gives the right lane two readings of one lane: «En este live» while a transmission is being
-// read, «Lista preparada» while none is — the shop's list for the next live, which is exactly what the
-// catalogue is for. Assembling it is preparation, so adding, removing, sending everything and dragging
-// work in both readings; what still needs a transmission is offering (S8.4).
+// S8 (L12) gives the rail two readings of one list: «En este live» while a transmission is being read,
+// «Lista preparada» while none is — the shop's list for the next live, which is exactly what the
+// catalogue is for. Assembling it is preparation, so adding, removing and sending everything work in
+// both readings; what still needs a transmission is offering, which this screen no longer does (L18):
+// the panel owns it, and the rail states the gate.
+
+// jsdom has no `PointerEvent`, and the checkbox primitive dispatches its activation as one — it
+// constructs the click so the modifier keys survive. A `MouseEvent` under that name is all the
+// primitive needs, and it keeps this suite proving the screen instead of the DOM polyfill.
+if (typeof window !== 'undefined' && window.PointerEvent === undefined) {
+  Object.defineProperty(window, 'PointerEvent', {
+    value: class PointerEventPolyfill extends MouseEvent {},
+    configurable: true,
+    writable: true,
+  })
+}
 
 const at = 1_700_000_000_000
 
 const state = vi.hoisted(() => ({
   // What `products:catalogue` answers. `undefined` is the state before the query has answered, which
-  // is a wait and never an empty board.
+  // is a wait and never an empty table.
   catalogue: undefined as unknown,
   // What `lineup:current` answers. `undefined` is also a wait: an empty list is not the same fact as
   // a list nobody has read yet.
@@ -31,8 +44,9 @@ const state = vi.hoisted(() => ({
   // proves the screen asked, not that a deployment ran it.
   adds: [] as string[],
   removes: [] as string[],
+  // The rail's ↑/↓: one product and one direction, never a position.
+  reorders: [] as { productId: string; direction: string }[],
   sends: [] as Record<string, never>[],
-  offers: [] as { call: string; productId: string }[],
   creates: [] as Record<string, unknown>[],
   updates: [] as Record<string, unknown>[],
   archives: [] as string[],
@@ -88,6 +102,7 @@ vi.mock('convex/react', () => {
       if (name === 'lineup:add') {
         state.adds.push(productId)
         if (state.rejection?.on === 'add') throw refused(state.rejection.code)
+        if (state.hold) await state.hold
         if (!listed().includes(productId)) setListed([...listed(), productId])
         return lineup()
       }
@@ -100,6 +115,22 @@ vi.mock('convex/react', () => {
         setListed([...listed(), ...missing])
         return lineup()
       }
+      if (name === 'lineup:reorder') {
+        state.reorders.push({ productId, direction: String(args.direction) })
+        if (state.rejection?.on === 'reorder') throw refused(state.rejection.code)
+        if (state.hold) await state.hold
+        const ids = listed()
+        const at = ids.indexOf(productId)
+        const to = args.direction === 'up' ? at - 1 : at + 1
+        // The edge writes nothing, exactly like the backend: the view comes back as it was.
+        if (at !== -1 && to >= 0 && to < ids.length) {
+          const next = [...ids]
+          next[at] = ids[to]
+          next[to] = ids[at]
+          setListed(next)
+        }
+        return lineup()
+      }
       if (name === 'lineup:remove') {
         state.removes.push(productId)
         if (state.rejection?.on === 'remove') throw refused(state.rejection.code)
@@ -107,15 +138,6 @@ vi.mock('convex/react', () => {
         // The backend stops offering a product it takes out of the list (S4).
         if (byId(productId)?.active === true) patch(productId, { active: false })
         return lineup()
-      }
-      if (name === 'products:activate' || name === 'products:deactivate') {
-        state.offers.push({ call: name, productId })
-        if (state.rejection?.on === (name === 'products:activate' ? 'activate' : 'deactivate')) {
-          throw refused(state.rejection.code)
-        }
-        const on = name === 'products:activate'
-        for (const row of rows()) if (on && row.active && row.productId !== productId) patch(row.productId, { active: false })
-        return patch(productId, { active: on })
       }
       if (name === 'products:create') {
         state.creates.push(args)
@@ -161,13 +183,13 @@ vi.mock('convex/react', () => {
   }
 })
 
-import { DROP_TARGETS, dropIntent, CatalogueScreen } from './catalogue'
+import { CatalogueScreen } from './catalogue'
 
 // Intl groups the Colombian way with a non-breaking space; the assertions read it as an ordinary
 // space so they fail on the number, not on the ICU version.
 const plain = (value: string | null) => (value ?? '').replace(/\u00a0/g, ' ')
 
-/** The catalogue a shop has once it uses the screen: one offer, one in the catalogue, one archived. */
+/** The catalogue a shop has once it uses the screen: two living products and one archived. */
 function catalogue(): CatalogueProductView[] {
   return [
     {
@@ -190,7 +212,7 @@ function offering(productId: string): CatalogueProductView[] {
   return catalogue().map(product => ({ ...product, active: product.productId === productId }))
 }
 
-/** The live's list while `liveId` is the transmission in progress: nothing, by default. */
+/** The list while `liveId` is the transmission in progress: nothing, by default. */
 function lineup(ids: string[] = [], liveId: string | null = 'live1'): LineupView {
   const rows = catalogue()
   return {
@@ -218,8 +240,8 @@ afterEach(() => {
     shop: { currency: 'COP' },
     adds: [],
     removes: [],
+    reorders: [],
     sends: [],
-    offers: [],
     creates: [],
     updates: [],
     archives: [],
@@ -234,38 +256,70 @@ function renderScreen() {
   return render(<CatalogueScreen onOpenPanel={() => {}} onOpenStore={() => {}} />)
 }
 
-/** The lane of everything the shop administers. */
-function catalogueLane(): HTMLElement {
-  return screen.getByRole('region', { name: 'Catálogo' })
+/** The table of everything the shop administers. */
+function table(): HTMLElement {
+  return screen.getByRole('table', { name: 'Productos del catálogo' })
+}
+
+/** One product's row, found by the name it shows. */
+function row(name: string): HTMLElement {
+  const found = within(table()).getAllByRole('row').filter(candidate => plain(candidate.textContent).includes(name))
+  if (found.length !== 1) throw new Error(`esperaba una fila para «${name}», encontré ${found.length}`)
+  return found[0]
+}
+
+/** The product's own checkbox, the only handle the list's moves have. */
+function check(name: string): HTMLElement {
+  return within(row(name)).getByRole('checkbox', { name: `Seleccionar ${name}` })
+}
+
+/** The bar that exists only while something is marked. */
+function bulkBar(): HTMLElement {
+  return screen.getByRole('group', { name: 'Acciones sobre la selección' })
 }
 
 /**
- * The right lane, with the offer pinned inside it. It is one lane with two readings (S8): «En este
- * live» while a live is being read, «Lista preparada» while none is, and neither is claimed while the
- * list is still being read.
+ * The rail, with its three readings (S8): «En este live» while a live is being read, «Lista
+ * preparada» while none is, and neither is claimed while the list is still being read.
  */
-function liveLane(): HTMLElement {
+function rail(): HTMLElement {
   return screen.getByRole('region', { name: /(En este live|Lista preparada|La lista)/ })
 }
 
-/** The card of one product, found by the name it shows, inside the lane it belongs to. */
-function card(lane: 'catálogo' | 'live', name: string): HTMLElement {
-  return within(lane === 'catálogo' ? catalogueLane() : liveLane()).getByRole('article', { name })
+/** The rail's entries in the order it paints them, without their place number. */
+function railOrder(): string[] {
+  const list = within(rail()).getByRole('list', { name: 'Productos de este live' })
+  return within(list).getAllByRole('listitem').map(entry => plain(entry.textContent).replace(/^\d+/, ''))
 }
 
-/** The pinned offer slot, which is where the offered product lives. */
-function offerSlot(): HTMLElement {
-  return screen.getByRole('region', { name: 'Oferta fijada' })
+/** One entry of the rail, found by the name it shows. */
+function railEntry(name: string): HTMLElement {
+  const found = within(within(rail()).getByRole('list', { name: 'Productos de este live' }))
+    .getAllByRole('listitem')
+    .filter(entry => plain(entry.textContent).includes(name))
+  if (found.length !== 1) throw new Error(`esperaba una entrada para «${name}», encontré ${found.length}`)
+  return found[0]
 }
 
-/** The product's editable detail, over the board. */
+/** One of the rail's two arrows. */
+function railArrow(direction: 'Subir' | 'Bajar'): HTMLButtonElement {
+  return within(rail()).getByRole('button', { name: `${direction} en la lista` }) as HTMLButtonElement
+}
+
+/** The reason a disabled control points at, read the way a screen reader would. */
+function reasonOf(control: HTMLElement): string {
+  const [id] = (control.getAttribute('aria-describedby') ?? '').split(' ')
+  return plain(document.getElementById(id)?.textContent ?? '')
+}
+
+/** The product's editable detail, over the table. */
 function sheet(): HTMLElement {
   return screen.getByRole('dialog')
 }
 
-describe('tablero — la espera', () => {
-  // S1: `undefined` is not empty. Nothing has answered yet, so nothing is invented — each lane says
-  // it is reading instead of painting an empty catalogue or an empty live.
+describe('catálogo — la espera', () => {
+  // S1: `undefined` is not empty. Nothing has answered yet, so nothing is invented — each part of the
+  // screen says it is reading instead of painting an empty catalogue or an empty list.
   it('anuncia la espera mientras las consultas no responden', () => {
     state.catalogue = undefined
     state.lineup = undefined
@@ -277,401 +331,397 @@ describe('tablero — la espera', () => {
     expect(screen.getByText('Buscando tu catálogo…')).toBeTruthy()
     expect(screen.getByText('Buscando la lista del live…')).toBeTruthy()
     // Neither an empty catalogue, nor an empty list, nor a claim about the live.
+    expect(screen.queryByRole('table')).toBeNull()
     expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
     expect(screen.queryByText(/La lista de este live está vacía/)).toBeNull()
     expect(screen.queryByText('Sin live en curso')).toBeNull()
-    expect(screen.queryAllByRole('article')).toHaveLength(0)
     // Nothing can be sent before the list is known, and the button says nothing it cannot know.
-    expect((within(catalogueLane()).getByRole('button', { name: 'Enviar todos' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Enviar todos' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  // The two queries are read by different lanes: the catalogue that arrived paints its cards while
-  // the list is still being read, and the live's lane says it is waiting instead of claiming there
-  // is no live.
+  // The two queries are read by different parts: the catalogue that arrived paints its rows while the
+  // list is still being read, and the rail says it is waiting instead of claiming there is no live.
   it('espera a la lista del live aunque el catálogo ya haya llegado', () => {
     state.catalogue = catalogue()
     state.lineup = undefined
     renderScreen()
 
-    expect(card('catálogo', 'Faja moldeadora alta')).toBeTruthy()
+    expect(row('Faja moldeadora alta')).toBeTruthy()
     expect(screen.getByText('Buscando la lista del live…')).toBeTruthy()
-    expect(plain(liveLane().textContent)).not.toContain('No hay un live en curso')
     expect(screen.queryByText('Sin live en curso')).toBeNull()
+    expect(screen.getByRole('region', { name: 'La lista' })).toBeTruthy()
   })
 })
 
-describe('tablero — los carriles', () => {
-  // S6: the catalogue and the live's list are read at the same time, one lane each. The left lane is
-  // the catalogue — the whole catalogue, which is what the lane's count says — and the right lane is
-  // the selection; a product that is in both reads the same membership chip in both, and only the
-  // live's card carries the action that would take it out of the list.
-  it('muestra el catálogo y la lista del live a la vez', () => {
+describe('catálogo — la tabla', () => {
+  // L17/L19: one table instead of lanes, and each row says what a product is: its name with the
+  // description under it, its price with its currency code, its units and its state.
+  it('lista una fila por producto con precio, unidades y estado', () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'])
     renderScreen()
 
-    expect(card('catálogo', 'Faja moldeadora alta')).toBeTruthy()
-    expect(card('catálogo', 'Vestido midi satinado')).toBeTruthy()
-    expect(card('catálogo', 'Blazer largo oversize')).toBeTruthy()
-    expect(card('live', 'Vestido midi satinado')).toBeTruthy()
+    const headings = within(table()).getAllByRole('columnheader').map(node => plain(node.textContent))
+    expect(headings).toContain('Producto')
+    expect(headings).toContain('Precio')
+    expect(headings).toContain('Unidades')
+    expect(headings).toContain('Estado')
 
-    // The lane header counts what each one holds, and the list says it empties with the live.
-    expect(plain(within(catalogueLane()).getByText(/productos/).textContent)).toBe('2 productos · 1 archivado')
-    expect(plain(within(liveLane()).getByText(/de 2/).textContent)).toBe('1 de 2 · se vacía al terminar')
-  })
-
-  // S6 and the artboard: price with its currency code and the state chip on the top row, the name,
-  // the description, the units as a chip, then the actions behind a hairline.
-  it('dibuja la tarjeta como el artboard', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p2'])
-    renderScreen()
-
-    const one = card('catálogo', 'Faja moldeadora alta')
-    expect(plain(within(one).getByText(/89\.900/).textContent)).toContain('COP')
-    expect(plain(within(one).getByText('En catálogo').textContent)).toBe('En catálogo')
-    expect(within(one).getByRole('heading', { name: 'Faja moldeadora alta' })).toBeTruthy()
+    const one = row('Faja moldeadora alta')
     expect(within(one).getByText('Control suave, tallas S a XL')).toBeTruthy()
+    expect(plain(within(one).getByText(/89\.900/).textContent)).toContain('COP')
     expect(plain(within(one).getByText('24 unidades').textContent)).toBe('24 unidades')
-    expect(within(one).getByRole('button', { name: /^Editar / })).toBeTruthy()
-    expect(within(one).getByRole('button', { name: 'Archivar' })).toBeTruthy()
-    expect(within(one).getByRole('button', { name: 'Sumar al live' })).toBeTruthy()
+    expect(within(one).getByText('En catálogo')).toBeTruthy()
 
-    // A product of this live reads its membership wherever it is drawn, and its catalogue card does
-    // not offer an add the backend would answer with a no-op.
-    const listedInCatalogue = card('catálogo', 'Vestido midi satinado')
-    expect(plain(within(listedInCatalogue).getByText('En este live').textContent)).toBe('En este live')
-    expect(within(listedInCatalogue).queryByRole('button', { name: 'Sumar al live' })).toBeNull()
+    // The list's membership is read on the row too, and it follows the rail's reading.
+    expect(within(row('Vestido midi satinado')).getByText('En este live')).toBeTruthy()
+    expect(within(row('Blazer largo oversize')).getByText('Archivado')).toBeTruthy()
 
-    // The same card shape in the live lane, in its own state.
-    const listedCard = card('live', 'Vestido midi satinado')
-    expect(plain(within(listedCard).getByText('En este live').textContent)).toBe('En este live')
-    expect(within(listedCard).getByRole('button', { name: 'Ofrecer' })).toBeTruthy()
+    // The living products first, the archive after them: the history is not another screen.
+    const order = within(table()).getAllByRole('row').slice(1).map(node => plain(node.textContent))
+    expect(order[0]).toContain('Faja moldeadora alta')
+    expect(order[1]).toContain('Vestido midi satinado')
+    expect(order[2]).toContain('Blazer largo oversize')
   })
 
-  // S6: the offer is not a column of its own — it is pinned above the live's lane, and it reads as
-  // the one product the shop is offering.
-  it('fija la oferta arriba del carril del live', () => {
-    state.catalogue = offering('p1')
+  // L18: no per-row actions — the human rejected «Sumar Live» on every product. The pencil is the one
+  // control a row keeps, because editing a product is a product's own thing.
+  it('no deja más acción por fila que el lápiz de editar', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    const one = row('Faja moldeadora alta')
+    const buttons = within(one).getAllByRole('button')
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0].getAttribute('aria-label')).toBe('Editar Faja moldeadora alta')
+    expect(plain(one.textContent)).not.toMatch(/Sumar|Quitar|Archivar|Ofrecer/)
+  })
+
+  // The table scrolls and its header stays: the heading cells are the sticky ones, inside the one
+  // scroller of the card.
+  it('mantiene el encabezado fijo en una tabla que scrollea', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    for (const heading of within(table()).getAllByRole('columnheader')) {
+      expect(heading.className).toContain('sticky')
+      expect(heading.className).toContain('top-0')
+    }
+    const card = document.querySelector('[data-slot="catalogue-table"]') as HTMLElement
+    expect(card.querySelector('.overflow-auto')).toBeTruthy()
+  })
+})
+
+describe('catálogo — la barra de herramientas', () => {
+  // L17: with many products the search is what makes the catalogue usable, and the count says what is
+  // being listed out of the whole.
+  it('busca por nombre y cuenta lo que lista con el total', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    expect(plain(screen.getByText('3 de 3 productos').textContent)).toBe('3 de 3 productos')
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar productos' }), { target: { value: 'faja' } })
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(1)
+    expect(row('Faja moldeadora alta')).toBeTruthy()
+    expect(plain(screen.getByText('1 de 3 productos').textContent)).toBe('1 de 3 productos')
+  })
+
+  // The three chips are one reading each, and the one that is applied says so.
+  it('filtra por «En la lista» y por «Archivados»', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'])
+    renderScreen()
+
+    const chips = screen.getByRole('group', { name: 'Filtrar' })
+    const todos = within(chips).getByRole('button', { name: 'Todos' })
+    expect(todos.getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(within(chips).getByRole('button', { name: 'En la lista' }))
+    expect(within(chips).getByRole('button', { name: 'En la lista' }).getAttribute('aria-pressed')).toBe('true')
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(1)
+    expect(row('Vestido midi satinado')).toBeTruthy()
+
+    fireEvent.click(within(chips).getByRole('button', { name: 'Archivados' }))
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(1)
+    expect(row('Blazer largo oversize')).toBeTruthy()
+
+    fireEvent.click(within(chips).getByRole('button', { name: 'Todos' }))
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(3)
+  })
+
+  // A search that finds nothing is not an empty catalogue, and it says which of the two it is.
+  it('dice que la búsqueda no encontró nada', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar productos' }), { target: { value: 'zzz' } })
+
+    expect(screen.getByText(/Ningún producto coincide con la búsqueda/)).toBeTruthy()
+    expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
+    expect(screen.queryAllByRole('row')).toHaveLength(2)
+  })
+})
+
+describe('catálogo — la selección', () => {
+  // L18: nothing acts on a product without it being marked, so the bar is not there until it is.
+  it('no muestra la barra de acciones sin selección', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    expect(screen.queryByRole('group', { name: 'Acciones sobre la selección' })).toBeNull()
+  })
+
+  // The bar says how many are marked and what it can do with them: what is already in the list cannot
+  // be added again, and the label says how many it would actually move.
+  it('marca filas y la barra dice cuántas y qué puede hacer', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(check('Vestido midi satinado'))
+
+    const bar = bulkBar()
+    expect(within(bar).getByText('2 seleccionados')).toBeTruthy()
+    expect((within(bar).getByRole('button', { name: 'Sumar 1 a la lista' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(bar).getByRole('button', { name: 'Quitar 1 de la lista' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(bar).getByRole('button', { name: 'Archivar' }) as HTMLButtonElement).disabled).toBe(false)
+
+    // One product marked: the singular is written as one.
+    fireEvent.click(check('Vestido midi satinado'))
+    expect(within(bulkBar()).getByText('1 seleccionado')).toBeTruthy()
+  })
+
+  it('suma los seleccionados a la lista en el orden en que se marcaron', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(check('Vestido midi satinado'))
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Sumar 2 a la lista' }))
+    await act(async () => {})
+
+    expect(state.adds).toEqual(['p2', 'p1'])
+    expect(plain(rail().textContent)).toContain('2 de 2')
+  })
+
+  it('quita los seleccionados de la lista sin sacarlos del catálogo', async () => {
+    state.catalogue = catalogue()
     state.lineup = lineup(['p1', 'p2'])
     renderScreen()
 
-    const pinned = within(offerSlot()).getByRole('article', { name: 'Faja moldeadora alta' })
-    expect(plain(within(pinned).getByText('En vivo').textContent)).toBe('En vivo')
-    expect(within(pinned).getByRole('button', { name: 'Dejar de ofrecer' })).toBeTruthy()
-
-    // The offered product is not repeated in the rest of the lane.
-    const rest = within(liveLane()).getAllByRole('article')
-    expect(rest).toHaveLength(2)
-    expect(rest[1].textContent).toContain('Vestido midi satinado')
-  })
-
-  // S6/S8.4: what a transmission enables is offering, not choosing, so without a live the slot says
-  // that instead of painting an offer nobody is watching — and the lane is the prepared list, not an
-  // absence.
-  it('sin live la oferta fija explica que no se puede ofrecer', () => {
-    state.catalogue = offering('p1')
-    state.lineup = lineup([], null)
-    renderScreen()
-
-    expect(plain(offerSlot().textContent)).toContain('No hay un live en curso')
-    expect(within(liveLane()).queryByRole('list', { name: 'Productos de este live' })).toBeNull()
-    expect(screen.queryByText(/Sin live no hay lista/)).toBeNull()
-    expect(screen.getByRole('region', { name: 'Lista preparada' })).toBeTruthy()
-  })
-
-  // S3/L9: the archived products belong to the catalogue lane — they are the shop's history and the
-  // way back — and they are never offerable.
-  it('deja los archivados en el carril del catálogo y no los ofrece', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([])
-    renderScreen()
-
-    const archived = card('catálogo', 'Blazer largo oversize')
-    expect(plain(within(archived).getByText('Archivado').textContent)).toBe('Archivado')
-    expect(within(archived).queryByRole('button', { name: 'Sumar al live' })).toBeNull()
-    expect(within(archived).queryByRole('button', { name: 'Ofrecer' })).toBeNull()
-    // Nothing to drag either: the move it would make is the one the backend refuses.
-    expect(within(archived).queryByRole('button', { name: /Arrastrar/ })).toBeNull()
-    // It is still reachable: the detail opens over the board and offers the way back.
-    expect(within(archived).getByRole('button', { name: /^Editar / })).toBeTruthy()
-    expect(within(archived).getByRole('button', { name: 'Restaurar' })).toBeTruthy()
-  })
-
-  it('dice que el catálogo está vacío y ofrece crear el primero', () => {
-    state.catalogue = []
-    state.lineup = lineup([])
-    renderScreen()
-
-    expect(screen.getByText(/Tu catálogo está vacío/)).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Crear el primer producto' }))
-
-    expect(within(sheet()).getByRole('form', { name: 'Nuevo producto' })).toBeTruthy()
-    expect(state.creates).toEqual([])
-  })
-
-  // A catalogue whose products are all archived is not an empty catalogue: what is missing is a
-  // restore, and saying "creá el primero" here would be false.
-  it('no llama vacío a un catálogo que sólo tiene archivados', () => {
-    state.catalogue = catalogue().map(product => ({ ...product, active: false, archivedAt: at }))
-    state.lineup = lineup([])
-    renderScreen()
-
-    expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
-    expect(within(catalogueLane()).getByText(/No tenés productos vigentes/)).toBeTruthy()
-  })
-})
-
-describe('tablero — los cuatro movimientos', () => {
-  // S6: each move is a button, so a mouse and a keyboard both have a path that is not a drag.
-  it('suma un producto del catálogo al live', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([])
-    renderScreen()
-
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: 'Sumar al live' }))
-    await act(async () => {})
-
-    expect(state.adds).toEqual(['p2'])
-    expect(card('live', 'Vestido midi satinado')).toBeTruthy()
-  })
-
-  it('quita un producto del live sin sacarlo del catálogo', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p2'])
-    renderScreen()
-
-    fireEvent.click(within(card('live', 'Vestido midi satinado')).getByRole('button', { name: 'Quitar del live' }))
+    fireEvent.click(check('Vestido midi satinado'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Quitar 1 de la lista' }))
     await act(async () => {})
 
     expect(state.removes).toEqual(['p2'])
-    expect(within(liveLane()).queryByRole('article', { name: 'Vestido midi satinado' })).toBeNull()
-    expect(card('catálogo', 'Vestido midi satinado')).toBeTruthy()
+    expect(row('Vestido midi satinado')).toBeTruthy()
+    expect(within(rail()).queryByText('Vestido midi satinado')).toBeNull()
   })
 
-  it('ofrece un producto de la lista y lo fija arriba', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p2'])
-    renderScreen()
-
-    fireEvent.click(within(card('live', 'Vestido midi satinado')).getByRole('button', { name: 'Ofrecer' }))
-    await act(async () => {})
-
-    expect(state.offers).toEqual([{ call: 'products:activate', productId: 'p2' }])
-    const pinned = within(offerSlot()).getByRole('article', { name: 'Vestido midi satinado' })
-    expect(plain(within(pinned).getByText('En vivo').textContent)).toBe('En vivo')
-  })
-
-  it('deja de ofrecer sin sacar el producto de la lista', async () => {
-    state.catalogue = offering('p1')
-    state.lineup = lineup(['p1'])
-    renderScreen()
-
-    fireEvent.click(within(card('live', 'Faja moldeadora alta')).getByRole('button', { name: 'Dejar de ofrecer' }))
-    await act(async () => {})
-
-    expect(state.offers).toEqual([{ call: 'products:deactivate', productId: 'p1' }])
-    // Still listed, and the slot is empty again.
-    expect(within(liveLane()).getByRole('article', { name: 'Faja moldeadora alta' })).toBeTruthy()
-    expect(within(offerSlot()).queryByRole('article')).toBeNull()
-    expect(plain(offerSlot().textContent)).toContain('Nada se está ofreciendo')
-  })
-
-})
-
-describe('tablero — arrastrar y soltar', () => {
-  // S6: dragging is a second path, and the board decides what each drop means. The mapping is proven
-  // here so a regression cannot turn a drop into a different write.
-  it('traduce cada destino en su escritura', () => {
-    const withLive = { live: true, canOffer: true }
-    expect(dropIntent('catalogue', DROP_TARGETS.live, withLive)).toBe('add')
-    expect(dropIntent('live', DROP_TARGETS.catalogue, withLive)).toBe('remove')
-    expect(dropIntent('live', DROP_TARGETS.offer, withLive)).toBe('offer')
-    // Dropping a card where it already is, or a catalogue card on the offer slot, is nothing: the
-    // backend refuses an offer of a product that is not in the list, so the screen does not ask.
-    expect(dropIntent('live', DROP_TARGETS.live, withLive)).toBeNull()
-    expect(dropIntent('catalogue', DROP_TARGETS.catalogue, withLive)).toBeNull()
-    expect(dropIntent('catalogue', DROP_TARGETS.offer, withLive)).toBeNull()
-    // S8: assembling the list is preparation, so a catalogue card dropped in the lane still adds and a
-    // listed card still goes back — with no live as well. What a transmission enables is the offer.
-    const withoutLive = { live: false, canOffer: true }
-    expect(dropIntent('catalogue', DROP_TARGETS.live, withoutLive)).toBe('add')
-    expect(dropIntent('live', DROP_TARGETS.catalogue, withoutLive)).toBe('remove')
-    expect(dropIntent('live', DROP_TARGETS.offer, withoutLive)).toBeNull()
-    // A drop outside every lane writes nothing.
-    expect(dropIntent('catalogue', null, withLive)).toBeNull()
-    expect(dropIntent('catalogue', null, withoutLive)).toBeNull()
-  })
-
-  // The keyboard path of a drag: the handle is a real button, focused with the tab key, and dnd-kit's
-  // instructions say how to pick up, move and drop.
-  it('da a cada tarjeta una manija que el teclado puede usar', () => {
+  it('archiva los seleccionados y los deja entre los archivados', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
-    const grip = within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Arrastrar Faja moldeadora alta' })
-    expect(grip.tagName).toBe('BUTTON')
-    expect(grip.getAttribute('tabindex')).toBe('0')
-    expect(grip.getAttribute('aria-roledescription')).toBe('draggable')
-    const instructions = document.getElementById(grip.getAttribute('aria-describedby') ?? '')
-    expect(plain(instructions?.textContent ?? '')).toContain('espacio')
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Archivar' }))
+    await act(async () => {})
 
-    // And the card keeps its button, so the drag is never the only way to move it.
-    expect(within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Sumar al live' })).toBeTruthy()
+    expect(state.archives).toEqual(['p1'])
+    expect(within(row('Faja moldeadora alta')).getByText('Archivado')).toBeTruthy()
+  })
+
+  // «Restaurar» exists only while an archived product is marked: the way back is offered where the
+  // history is, and not as a permanent button for a state nobody selected.
+  it('ofrece «Restaurar» sólo cuando hay un archivado marcado', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    expect(within(bulkBar()).queryByRole('button', { name: 'Restaurar' })).toBeNull()
+
+    fireEvent.click(check('Blazer largo oversize'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Restaurar' }))
+    await act(async () => {})
+
+    expect(state.restores).toEqual(['p3'])
+    expect(within(row('Blazer largo oversize')).getByText('En catálogo')).toBeTruthy()
+  })
+
+  it('limpia la selección y con ella la barra', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Limpiar' }))
+
+    expect(screen.queryByRole('group', { name: 'Acciones sobre la selección' })).toBeNull()
+    expect(check('Faja moldeadora alta').getAttribute('aria-checked')).toBe('false')
+  })
+
+  // The heading's checkbox is what makes a large catalogue work: one click marks everything the table
+  // is listing, and a partial mark reads as partial instead of pretending either extreme.
+  it('selecciona todo lo visible con la casilla del encabezado', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    const all = screen.getByRole('checkbox', { name: 'Seleccionar todos los productos' })
+    fireEvent.click(check('Faja moldeadora alta'))
+    expect(all.getAttribute('aria-checked')).toBe('mixed')
+
+    fireEvent.click(all)
+    expect(within(bulkBar()).getByText('3 seleccionados')).toBeTruthy()
+    expect(all.getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(all)
+    expect(screen.queryByRole('group', { name: 'Acciones sobre la selección' })).toBeNull()
+  })
+
+  // The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop.
+  it('deshabilita la acción en bloque con su Spinner mientras escribe', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    let release = () => {}
+    state.hold = new Promise<void>(resolve => { release = resolve })
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Sumar 1 a la lista' }))
+    await act(async () => {})
+
+    const adding = within(bulkBar()).getByRole('button', { name: /Sumar 1 a la lista/ }) as HTMLButtonElement
+    expect(adding.disabled).toBe(true)
+    expect(adding.getAttribute('data-icon')).toBe('inline-start')
+    expect(adding.querySelector('[data-slot="spinner"]')).toBeTruthy()
+
+    release()
+    await act(async () => {})
+    expect(plain(rail().textContent)).toContain('1 de 2')
   })
 })
 
-describe('tablero — enviar todos', () => {
-  // S6/L6: the block action of the catalogue lane fills the list with what is missing, and says what
-  // it did instead of leaving the operator to count cards.
-  it('suma lo que falta y dice cuántos sumó', async () => {
+describe('catálogo — el riel', () => {
+  // S6/S8: the rail is the list, in its own order, and its header says which list it is.
+  it('nombra el riel como la lista del live, en su orden', () => {
     state.catalogue = catalogue()
-    state.lineup = lineup(['p2'])
+    state.lineup = lineup(['p2', 'p1'])
     renderScreen()
 
-    fireEvent.click(within(catalogueLane()).getByRole('button', { name: 'Enviar todos' }))
-    await act(async () => {})
+    const section = screen.getByRole('region', { name: 'En este live' })
+    expect(within(section).getByRole('heading', { name: 'En este live' })).toBeTruthy()
+    expect(plain(section.textContent)).toContain('2 de 2 · se vacía al terminar')
 
-    expect(state.sends).toHaveLength(1)
-    const report = screen.getByText('Sumamos 1 producto al live.')
-    expect(report.getAttribute('role')).toBe('status')
-    expect(within(liveLane()).getByRole('article', { name: 'Faja moldeadora alta' })).toBeTruthy()
+    const entries = within(within(section).getByRole('list', { name: 'Productos de este live' })).getAllByRole('listitem')
+    expect(entries.map(node => plain(node.textContent))).toEqual(['1Vestido midi satinado', '2Faja moldeadora alta'])
   })
 
-  it('dice que no faltaba nada cuando ya estaba todo', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    fireEvent.click(within(catalogueLane()).getByRole('button', { name: 'Enviar todos' }))
-    await act(async () => {})
-
-    expect(plain(screen.getByText('No faltaba nada: el live ya tenía todo el catálogo.').textContent)).toBe('No faltaba nada: el live ya tenía todo el catálogo.')
-  })
-
-})
-
-describe('tablero — la lista se prepara sin live', () => {
-  // S8/L12: el humano miraba el tablero sin live y leía una restricción que no tiene sentido, porque
-  // la lista es justamente lo que se prepara en el catálogo antes del live. Sumar y quitar son
-  // preparación, así que sin live están habilitados y llaman al backend.
-  it('suma y quita sin live, porque la lista es la preparada', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([], null)
-    renderScreen()
-
-    const add = within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Sumar al live' }) as HTMLButtonElement
-    expect(add.disabled).toBe(false)
-    // No queda ninguna razón de «no hay live» colgada del control.
-    expect(add.getAttribute('aria-describedby') ?? '').not.toContain('catalogue-no-live-reason')
-
-    fireEvent.click(add)
-    await act(async () => {})
-    expect(state.adds).toEqual(['p1'])
-    // La tarjeta entra al carril derecho, que sin live es la lista preparada.
-    expect(card('live', 'Faja moldeadora alta')).toBeTruthy()
-
-    fireEvent.click(within(card('live', 'Faja moldeadora alta')).getByRole('button', { name: 'Quitar del live' }))
-    await act(async () => {})
-    expect(state.removes).toEqual(['p1'])
-    expect(within(liveLane()).queryByRole('article', { name: 'Faja moldeadora alta' })).toBeNull()
-  })
-
-  // S8.1: «Enviar todos» es la acción de bloque con la que se arma la lista, así que sin live también
-  // funciona, y su reporte nombra la lista que llenó en vez de un live que no existe.
-  it('envía todo el catálogo sin live y dice cuántos sumó a la lista preparada', async () => {
+  // S8.2: without a live the rail is the shop's prepared list, the one the next live will use, and it
+  // says what happens when that live ends (S8.3) instead of leaving it to surprise.
+  it('sin live el riel es la lista preparada y dice qué pasa al terminar', () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'], null)
     renderScreen()
 
-    const send = within(catalogueLane()).getByRole('button', { name: 'Enviar todos' }) as HTMLButtonElement
-    expect(send.disabled).toBe(false)
-    expect(send.getAttribute('aria-describedby')).toBeNull()
-
-    fireEvent.click(send)
-    await act(async () => {})
-
-    expect(state.sends).toHaveLength(1)
-    const report = screen.getByText('Sumamos 1 producto a tu lista preparada.')
-    expect(report.getAttribute('role')).toBe('status')
-    expect(card('live', 'Faja moldeadora alta')).toBeTruthy()
+    const section = screen.getByRole('region', { name: 'Lista preparada' })
+    expect(within(section).getByRole('heading', { name: 'Lista preparada' })).toBeTruthy()
+    expect(plain(section.textContent)).toContain('1 de 2')
+    expect(plain(section.textContent)).toContain('el próximo live arranca con ella y la vacía cuando termina')
+    // The membership follows the reading: without a live, «En este live» would name a live that is not
+    // happening.
+    expect(within(row('Vestido midi satinado')).getByText('En la lista preparada')).toBeTruthy()
   })
 
-  // S8.2: sin live el carril derecho no es un carril vacío de razón: es la lista preparada de la
-  // tienda, la que el próximo live va a usar, y el encabezado lo dice.
-  it('nombra el carril derecho como la lista preparada del próximo live', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p2'], null)
-    renderScreen()
-
-    const lane = screen.getByRole('region', { name: 'Lista preparada' })
-    expect(within(lane).getByRole('heading', { name: 'Lista preparada' })).toBeTruthy()
-    expect(plain(lane.textContent)).toContain('1 de 2')
-    expect(plain(lane.textContent)).toContain('lista preparada de tu tienda')
-    // S8.3: lo que pasa al terminar el live se dice — la lista se vacía — en vez de insinuarse.
-    expect(plain(lane.textContent)).toContain('el próximo live arranca con ella y la vacía cuando termina')
-  })
-
-  it('dice que la lista preparada está vacía sin decir que no hay lista', () => {
+  it('dice que la lista está vacía sin decir que no hay lista', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([], null)
     renderScreen()
 
     expect(screen.queryByText(/Sin live no hay lista/i)).toBeNull()
     expect(screen.getByText(/Tu lista preparada está vacía/)).toBeTruthy()
-  })
 
-  // S8.1: el arrastre tampoco es de la transmisión. La manija existe y soltar en el carril es «sumar»
-  // con o sin live; jsdom no tiene layout, así que lo que se prueba es la manija y el mapeo del
-  // destino, que es lo que decide la escritura (L11).
-  it('deja arrastrar una tarjeta del catálogo al carril del live sin live', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([], null)
+    cleanup()
+    state.lineup = lineup([])
     renderScreen()
-
-    expect(within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Arrastrar Faja moldeadora alta' })).toBeTruthy()
-    expect(dropIntent('catalogue', DROP_TARGETS.live, { live: false, canOffer: true })).toBe('add')
+    expect(screen.getByText(/La lista de este live está vacía/)).toBeTruthy()
   })
 
-  // S8.4: ofrecer es lo único que necesita una transmisión. Sin live el control queda deshabilitado con
-  // su razón legible, y soltar sobre la oferta fija no escribe nada.
-  it('deja ofrecer deshabilitado con su razón y el destino de la oferta sin efecto', () => {
+  // L18/S8.4: the screen never offers — the panel does — and what it keeps is the gate: without a live
+  // nothing can be offered, and preparing the list does not need one.
+  it('no ofrece y dice que sin live nada se puede ofrecer', () => {
     state.catalogue = offering('p1')
-    state.lineup = lineup(['p1', 'p2'], null)
+    state.lineup = lineup(['p1'], null)
     renderScreen()
 
-    const offer = within(card('live', 'Vestido midi satinado')).getByRole('button', { name: 'Ofrecer' }) as HTMLButtonElement
-    expect(offer.disabled).toBe(true)
-    const [reasonId] = (offer.getAttribute('aria-describedby') ?? '').split(' ')
-    expect(plain(document.getElementById(reasonId)?.textContent ?? '')).toContain('No hay un live en curso, así que nada se puede ofrecer')
-    expect(dropIntent('live', DROP_TARGETS.offer, { live: false, canOffer: true })).toBeNull()
-    // La oferta guardada en los datos no se pinta sin live: nadie la está viendo.
-    expect(within(offerSlot()).queryByRole('article')).toBeNull()
+    expect(screen.queryByRole('button', { name: /Ofrecer/ })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Oferta fijada' })).toBeNull()
+    expect(plain(rail().textContent)).toContain('No hay un live en curso, así que nada se puede ofrecer')
+    expect(plain(rail().textContent)).toContain('Preparar la lista no necesita live.')
+    // The offer stored in the data is not read as one without a live: nobody is watching it.
+    expect(within(row('Faja moldeadora alta')).queryByText('En vivo')).toBeNull()
+  })
+
+  it('lee «En vivo» sólo cuando un live leyendo tiene el producto en oferta', () => {
+    state.catalogue = offering('p1')
+    state.lineup = lineup(['p1'])
+    renderScreen()
+
+    expect(within(row('Faja moldeadora alta')).getByText('En vivo')).toBeTruthy()
+    expect(plain(rail().textContent)).toContain('1 de 2')
   })
 })
 
-describe('tablero — el detalle sobre el tablero', () => {
-  // S6/L7: editing stays in the catalogue, over the board and without leaving it.
-  it('abre el detalle en una hoja sobre el tablero', () => {
+describe('catálogo — el detalle sobre la tabla', () => {
+  // The human's reference for the detail is the sheet that already existed: it is not redesigned, and
+  // the pencil on the row is what opens it, over the table instead of away from it.
+  it('abre el detalle desde el lápiz de la fila, sobre la tabla', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: /^Editar / }))
+    fireEvent.click(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }))
 
     const form = within(sheet()).getByRole('form', { name: 'Editar Vestido midi satinado' })
     expect((within(form).getByLabelText('Nombre') as HTMLInputElement).value).toBe('Vestido midi satinado')
-    // The board is still painted behind the sheet: the operator never left it.
-    expect(document.querySelector('[data-slot="catalogue-board"]')?.textContent).toContain('Faja moldeadora alta')
+    // The table is still painted behind the sheet — the sheet makes it inert for the accessibility
+    // tree, so it is read from the DOM — and the operator never left it.
+    expect(plain(document.querySelector('[data-slot="catalogue-table"]')?.textContent ?? '')).toContain('Faja moldeadora alta')
   })
 
-  it('guarda el producto en unidades menores y repinta la tarjeta', async () => {
+  // Closing the sheet puts the operator back where they were: the row that opened it, not the top of
+  // the screen.
+  it('devuelve el foco a la fila que abrió la hoja', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: /^Editar / }))
+    const pencil = within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }) as HTMLButtonElement
+    pencil.focus()
+    fireEvent.click(pencil)
+    expect(sheet()).toBeTruthy()
+
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Cerrar' }))
+    await act(async () => {})
+
+    expect(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' })).toBe(document.activeElement)
+  })
+
+  it('guarda el producto en unidades menores y repinta la fila', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }))
     const form = within(sheet()).getByRole('form', { name: 'Editar Vestido midi satinado' })
     fireEvent.change(within(form).getByLabelText('Nombre'), { target: { value: 'Vestido midi' } })
     fireEvent.change(within(form).getByLabelText('Precio'), { target: { value: '149.900' } })
@@ -686,8 +736,7 @@ describe('tablero — el detalle sobre el tablero', () => {
       priceMinor: 14_990_000,
       quantity: 4,
     }])
-    // The card repaints the stored row, behind the sheet that is still open on it.
-    expect(plain(document.body.textContent)).toContain('$ 149.900 COP')
+    expect(plain(document.querySelector('[data-slot="catalogue-table"]')?.textContent ?? '')).toContain('$ 149.900 COP')
   })
 
   // S5: the money is stated where the amount is read — a suffix inside the field, not a control.
@@ -696,7 +745,7 @@ describe('tablero — el detalle sobre el tablero', () => {
     state.lineup = lineup([])
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: /^Editar / }))
+    fireEvent.click(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }))
     const form = within(sheet()).getByRole('form', { name: 'Editar Vestido midi satinado' })
     const group = form.querySelector('[data-slot="input-group"]') as HTMLElement
     expect(group).toBeTruthy()
@@ -710,7 +759,7 @@ describe('tablero — el detalle sobre el tablero', () => {
     state.lineup = lineup([])
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: /^Editar / }))
+    fireEvent.click(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }))
     const form = within(sheet()).getByRole('form', { name: 'Editar Vestido midi satinado' })
     fireEvent.change(within(form).getByLabelText('Nombre'), { target: { value: 'Otra cosa' } })
     fireEvent.change(within(form).getByLabelText('Cantidad'), { target: { value: '99' } })
@@ -721,38 +770,6 @@ describe('tablero — el detalle sobre el tablero', () => {
     expect(state.updates).toEqual([])
   })
 
-  // S3/L9: archiving keeps the row. It leaves the living catalogue for the archived ones, in the
-  // same lane, and the sheet stays open on what was archived.
-  it('archiva el producto elegido y lo deja entre los archivados', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([])
-    renderScreen()
-
-    fireEvent.click(within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: 'Archivar' }))
-    await act(async () => {})
-
-    expect(state.archives).toEqual(['p1'])
-    const archived = card('catálogo', 'Faja moldeadora alta')
-    expect(plain(within(archived).getByText('Archivado').textContent)).toBe('Archivado')
-    expect(within(archived).queryByRole('button', { name: 'Sumar al live' })).toBeNull()
-  })
-
-  // S3: restoring is not offering. The row comes back to the living catalogue, still not on offer.
-  it('restaura un archivado desde la tarjeta que lo conserva', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([])
-    renderScreen()
-
-    fireEvent.click(within(card('catálogo', 'Blazer largo oversize')).getByRole('button', { name: 'Restaurar' }))
-    await act(async () => {})
-
-    expect(state.restores).toEqual(['p3'])
-    const restored = card('catálogo', 'Blazer largo oversize')
-    expect(plain(within(restored).getByText('En catálogo').textContent)).toBe('En catálogo')
-    expect(plain(restored.textContent)).not.toContain('En vivo')
-    expect(state.offers).toEqual([])
-  })
-
   // The backend refuses to edit an archived product (`product-archived`), so the screen does not
   // offer a save it knows will be refused; it says why and offers the transition that exists.
   it('no deja editar un producto archivado', () => {
@@ -760,7 +777,7 @@ describe('tablero — el detalle sobre el tablero', () => {
     state.lineup = lineup([])
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Blazer largo oversize')).getByRole('button', { name: /^Editar / }))
+    fireEvent.click(within(row('Blazer largo oversize')).getByRole('button', { name: 'Editar Blazer largo oversize' }))
     const form = within(sheet()).getByRole('form', { name: 'Editar Blazer largo oversize' })
     expect((within(form).getByLabelText('Nombre') as HTMLInputElement).disabled).toBe(true)
     expect(within(form).queryByRole('button', { name: 'Guardar' })).toBeNull()
@@ -768,9 +785,9 @@ describe('tablero — el detalle sobre el tablero', () => {
     expect(within(sheet()).getByText(/no se puede editar/)).toBeTruthy()
   })
 
-  // S4: creating opens the same form, empty, and the screen never implies the new product is on
-  // offer — nor that it is already in this live's list.
-  it('crea un producto que entra al catálogo y no al live', async () => {
+  // S5: creating opens the same form, empty, and the screen never implies the new product is already
+  // in the list.
+  it('crea un producto que entra al catálogo y no a la lista', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
@@ -792,11 +809,10 @@ describe('tablero — el detalle sobre el tablero', () => {
       priceMinor: 3_500_000,
       quantity: 40,
     }])
-    // It entered the catalogue, is not on offer, and is not in this live's list on its own (S5).
+    // It entered the catalogue and is not in the list on its own (S5).
     expect(state.adds).toEqual([])
-    expect(document.querySelector('[data-slot="catalogue-lane"]')?.textContent).toContain('Peluche Sencillo')
-    expect(document.querySelector('[data-slot="lineup-lane"]')?.textContent ?? '').not.toContain('Peluche Sencillo')
-    expect(document.querySelector('[data-slot="offer-slot"]')?.textContent ?? '').not.toContain('Peluche Sencillo')
+    expect(plain(document.querySelector('[data-slot="catalogue-table"]')?.textContent ?? '')).toContain('Peluche Sencillo')
+    expect(plain(document.querySelector('[data-slot="lineup-rail"]')?.textContent ?? '')).not.toContain('Peluche Sencillo')
   })
 
   // The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop.
@@ -826,16 +842,16 @@ describe('tablero — el detalle sobre el tablero', () => {
   })
 })
 
-describe('tablero — los rechazos', () => {
-  // S7: a refusal paints the mapped sentence, keeps every field the operator filled and says
-  // whether asking again is safe. The sentence is the backend's code, not a second wording.
+describe('catálogo — los rechazos', () => {
+  // S7: a refusal paints the mapped sentence, keeps every field the operator filled and says whether
+  // asking again is safe. The sentence is the backend's code, not a second wording.
   it('pinta la frase del código y conserva lo cargado', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     state.rejection = { on: 'update', code: 'product-name-required' }
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: /^Editar / }))
+    fireEvent.click(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }))
     const form = within(sheet()).getByRole('form', { name: 'Editar Vestido midi satinado' })
     fireEvent.change(within(form).getByLabelText('Nombre'), { target: { value: 'Vestido' } })
     fireEvent.change(within(form).getByLabelText('Cantidad'), { target: { value: '9' } })
@@ -848,52 +864,331 @@ describe('tablero — los rechazos', () => {
     expect((within(form).getByLabelText('Nombre') as HTMLInputElement).value).toBe('Vestido')
     expect((within(form).getByLabelText('Cantidad') as HTMLInputElement).value).toBe('9')
     // The stored row is unchanged behind the sheet: the refusal wrote nothing.
-    expect(plain(document.body.textContent)).toContain('$ 159.900 COP')
+    expect(plain(document.querySelector('[data-slot="catalogue-table"]')?.textContent ?? '')).toContain('$ 159.900 COP')
   })
 
-  // The product leaves the catalogue between the read and the click: the board maps that refusal and
-  // keeps the card where it was, so the operator's place survives a refused write.
-  it('pinta el rechazo de una escritura de la lista sin mover la tarjeta', async () => {
+  // A refused bulk write keeps the table, the selection and the operator's place: the alert says which
+  // product it was about and nothing else changes.
+  it('pinta el rechazo de una acción en bloque sin mover la tabla', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     state.rejection = { on: 'add', code: 'product-not-found' }
     renderScreen()
 
-    fireEvent.click(within(card('catálogo', 'Vestido midi satinado')).getByRole('button', { name: 'Sumar al live' }))
+    fireEvent.click(check('Vestido midi satinado'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Sumar 1 a la lista' }))
     await act(async () => {})
 
     const alert = screen.getByRole('alert')
     expect(alert.textContent).toContain(productMessage('product-not-found'))
-    // The operator's place: both lanes are still there, and the card did not move.
-    expect(card('catálogo', 'Vestido midi satinado')).toBeTruthy()
-    expect(within(liveLane()).queryByRole('article', { name: 'Vestido midi satinado' })).toBeNull()
+    // The operator's place: the table is still there, the row did not move, and the selection stands.
+    expect(row('Vestido midi satinado')).toBeTruthy()
+    expect(within(bulkBar()).getByText('1 seleccionado')).toBeTruthy()
+    expect(plain(rail().textContent)).not.toContain('Vestido midi satinado')
   })
 })
 
-describe('tablero — teclado y ventana angosta', () => {
-  // S6: everything the mouse can do is a button the keyboard can reach, with a visible focus ring.
-  it('da a cada acción de la tarjeta un botón con foco visible', () => {
+describe('catálogo — vacíos y archivados', () => {
+  it('dice que el catálogo está vacío y ofrece crear el primero', () => {
+    state.catalogue = []
+    state.lineup = lineup([])
+    renderScreen()
+
+    expect(screen.getByText(/Tu catálogo está vacío/)).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Crear el primer producto' }))
+
+    expect(within(sheet()).getByRole('form', { name: 'Nuevo producto' })).toBeTruthy()
+    expect(state.creates).toEqual([])
+  })
+
+  // A catalogue whose products are all archived is not an empty catalogue: what is missing is a
+  // restore, and saying "creá el primero" here would be false.
+  it('no llama vacío a un catálogo que sólo tiene archivados', () => {
+    state.catalogue = catalogue().map(product => ({ ...product, active: false, archivedAt: at }))
+    state.lineup = lineup([])
+    renderScreen()
+
+    expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
+    expect(screen.getByText(/No tenés productos vigentes/)).toBeTruthy()
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(3)
+  })
+
+  // An archived product is history: it is read, never added to the list — the bulk bar says so by
+  // counting it out of «Sumar».
+  it('no deja sumar un archivado a la lista', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(check('Blazer largo oversize'))
+
+    expect((within(bulkBar()).getByRole('button', { name: 'Sumar 0 a la lista' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(bulkBar()).getByRole('button', { name: 'Archivar' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(bulkBar()).getByRole('button', { name: 'Restaurar' }) as HTMLButtonElement).disabled).toBe(false)
+  })
+})
+
+describe('catálogo — enviar todos', () => {
+  // L6: the block action fills the list with what is missing, and says what it did instead of leaving
+  // the operator to count rows.
+  it('suma lo que falta y dice cuántos sumó', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'])
     renderScreen()
 
-    // Each control names its product, so a lane of identical verbs is still unambiguous.
-    for (const action of [/^Editar /, 'Archivar', 'Sumar al live']) {
-      const button = within(card('catálogo', 'Faja moldeadora alta')).getByRole('button', { name: action })
-      expect(button.tagName).toBe('BUTTON')
-      // Focusable, and with the focus ring the primitives paint.
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar todos' }))
+    await act(async () => {})
+
+    expect(state.sends).toHaveLength(1)
+    const report = screen.getByText('Sumamos 1 producto al live.')
+    expect(report.getAttribute('role')).toBe('status')
+    expect(plain(rail().textContent)).toContain('Faja moldeadora alta')
+  })
+
+  // S8.1: «Enviar todos» is how the preparation is done, so without a live it works too, and its report
+  // names the list it filled instead of a live that does not exist.
+  it('sin live dice cuántos sumó a la lista preparada', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'], null)
+    renderScreen()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar todos' }))
+    await act(async () => {})
+
+    expect(state.sends).toHaveLength(1)
+    expect(plain(screen.getByText('Sumamos 1 producto a tu lista preparada.').textContent)).toBe('Sumamos 1 producto a tu lista preparada.')
+  })
+
+  it('dice que no faltaba nada cuando ya estaba todo', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Enviar todos' }))
+    await act(async () => {})
+
+    expect(plain(screen.getByText('No faltaba nada: el live ya tenía todo el catálogo.').textContent)).toBe('No faltaba nada: el live ya tenía todo el catálogo.')
+  })
+})
+
+describe('catálogo — mover la lista desde el riel', () => {
+  // L19: the list has an order and the rail is where it is chosen. The arrows move one product one
+  // place, and the write names the product and the direction — never a position the screen computed.
+  it('mueve la fila marcada un lugar y pinta el orden nuevo', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(check('Vestido midi satinado'))
+    fireEvent.click(railArrow('Subir'))
+    await act(async () => {})
+
+    expect(state.reorders).toEqual([{ productId: 'p2', direction: 'up' }])
+    expect(railOrder()).toEqual(['Vestido midi satinado', 'Faja moldeadora alta'])
+  })
+
+  it('baja la fila marcada un lugar', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(railArrow('Bajar'))
+    await act(async () => {})
+
+    expect(state.reorders).toEqual([{ productId: 'p1', direction: 'down' }])
+    expect(railOrder()).toEqual(['Vestido midi satinado', 'Faja moldeadora alta'])
+  })
+
+  // Without a mark, the entry that has the keyboard's focus is the one the arrows move: the rail is
+  // reachable with Tab and the arrows act on what is focused.
+  it('sin marcas mueve la entrada que tiene el foco', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.focus(railEntry('Vestido midi satinado'))
+    const up = railArrow('Subir')
+    expect(up.disabled).toBe(false)
+
+    fireEvent.click(up)
+    await act(async () => {})
+
+    expect(state.reorders).toEqual([{ productId: 'p2', direction: 'up' }])
+  })
+
+  // The two controls are disabled when there is nothing to move, and a disabled control cannot be
+  // focused — so the reason is text in the rail that the control points at (the project's pattern).
+  it('deshabilita las flechas con la razón cuando no hay nada elegido', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    const up = railArrow('Subir')
+    const down = railArrow('Bajar')
+    expect(up.disabled).toBe(true)
+    expect(down.disabled).toBe(true)
+    expect(reasonOf(up)).toBe('Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.')
+    expect(reasonOf(down)).toBe('Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.')
+  })
+
+  it('no deja subir al primero y dice por qué', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+
+    const up = railArrow('Subir')
+    expect(up.disabled).toBe(true)
+    expect(reasonOf(up)).toBe('«Faja moldeadora alta» ya está primero en la lista.')
+    expect(railArrow('Bajar').disabled).toBe(false)
+  })
+
+  it('no deja bajar al último y dice por qué', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(check('Vestido midi satinado'))
+
+    const down = railArrow('Bajar')
+    expect(down.disabled).toBe(true)
+    expect(reasonOf(down)).toBe('«Vestido midi satinado» ya está último en la lista.')
+    expect(railArrow('Subir').disabled).toBe(false)
+  })
+
+  // Moving a group is not a move: with several marked, the arrows say so instead of choosing one for
+  // the operator.
+  it('no mueve con varios marcados y dice por qué', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(check('Vestido midi satinado'))
+
+    for (const direction of ['Subir', 'Bajar'] as const) {
+      const arrow = railArrow(direction)
+      expect(arrow.disabled).toBe(true)
+      expect(reasonOf(arrow)).toBe('Mové un producto por vez: hay 2 marcados en la lista.')
+    }
+  })
+
+  it('dice que el único producto de la lista no tiene con quién intercambiar', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+
+    for (const direction of ['Subir', 'Bajar'] as const) {
+      const arrow = railArrow(direction)
+      expect(arrow.disabled).toBe(true)
+      expect(reasonOf(arrow)).toBe('«Faja moldeadora alta» es el único producto de la lista.')
+    }
+  })
+
+  // A marked product that is not in the list is not a target: the arrows say what is missing instead
+  // of moving a neighbour nobody asked about.
+  it('no toma como objetivo un marcado que no está en la lista', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+
+    expect(railArrow('Subir').disabled).toBe(true)
+    expect(reasonOf(railArrow('Subir'))).toBe('Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.')
+  })
+
+  // "la fila es alcanzable y las flechas del riel no deben robar el scroll de la página": the entry is
+  // a tab stop, and the arrow keys are left to the browser so the page still scrolls.
+  it('hace alcanzable la fila del riel sin quedarse con las flechas del teclado', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    const entry = railEntry('Vestido midi satinado')
+    expect(entry.getAttribute('tabindex')).toBe('0')
+    entry.focus()
+    expect(document.activeElement).toBe(entry)
+
+    // The key event comes back uncancelled, which is what keeps the page scrolling.
+    expect(fireEvent.keyDown(entry, { key: 'ArrowDown' })).toBe(true)
+    expect(fireEvent.keyDown(entry, { key: 'ArrowUp' })).toBe(true)
+    await act(async () => {})
+    expect(state.reorders).toEqual([])
+  })
+
+  // The project's pending idiom, on the two arrows: disabled and a Spinner on the one that is writing.
+  it('deshabilita las flechas con su Spinner mientras escribe', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    let release = () => {}
+    state.hold = new Promise<void>(resolve => { release = resolve })
+    renderScreen()
+
+    fireEvent.click(check('Vestido midi satinado'))
+    fireEvent.click(railArrow('Subir'))
+    await act(async () => {})
+
+    const up = railArrow('Subir')
+    expect(up.disabled).toBe(true)
+    expect(up.querySelector('[data-slot="spinner"]')).toBeTruthy()
+    expect(railArrow('Bajar').disabled).toBe(true)
+
+    release()
+    await act(async () => {})
+    expect(railOrder()).toEqual(['Vestido midi satinado', 'Faja moldeadora alta'])
+  })
+
+  it('pinta el rechazo del movimiento sin tocar la lista', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    state.rejection = { on: 'reorder', code: 'product-not-in-lineup' }
+    renderScreen()
+
+    fireEvent.click(check('Vestido midi satinado'))
+    fireEvent.click(railArrow('Subir'))
+    await act(async () => {})
+
+    expect(screen.getByRole('alert').textContent).toContain(lineupMessage('product-not-in-lineup'))
+    expect(railOrder()).toEqual(['Faja moldeadora alta', 'Vestido midi satinado'])
+  })
+})
+
+describe('catálogo — teclado y ventana angosta', () => {
+  // Everything the mouse can mark is a native control the keyboard reaches, with the focus ring the
+  // primitives paint.
+  it('da a la selección y al lápiz controles con foco visible', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    const box = check('Faja moldeadora alta')
+    expect(box.getAttribute('role')).toBe('checkbox')
+    box.focus()
+    expect(box.className).toContain('focus-visible:ring-3')
+
+    fireEvent.click(box)
+    for (const name of ['Sumar 1 a la lista', 'Quitar 0 de la lista', 'Archivar', 'Limpiar']) {
+      const button = within(bulkBar()).getByRole('button', { name })
       button.focus()
       expect(document.activeElement).toBe(button)
       expect(button.className).toContain('focus-visible:ring-3')
     }
-    for (const action of [/^Editar /, 'Archivar', 'Quitar del live']) {
-      expect(within(card('live', 'Vestido midi satinado')).getByRole('button', { name: action })).toBeTruthy()
-    }
+
+    const pencil = within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' })
+    pencil.focus()
+    expect(document.activeElement).toBe(pencil)
+    expect(pencil.className).toContain('focus-visible:ring-3')
   })
 
   // The artboard's tradeoff: this direction costs width. Below the panel's stacking breakpoint the
-  // two lanes stack, catalogue first, and the page scrolls.
-  it('apila los dos carriles bajo el ancho del panel', () => {
+  // table and the rail stack, the table first, and the page scrolls.
+  it('apila la tabla y el riel bajo el ancho del panel', () => {
     vi.stubGlobal('matchMedia', (media: string) => ({
       matches: true,
       media,
@@ -910,8 +1205,8 @@ describe('tablero — teclado y ventana angosta', () => {
 
     const board = document.querySelector('[data-slot="catalogue-board"]') as HTMLElement
     expect(board.className.split(/\s+/)).toContain('grid-cols-1')
-    // Both lanes are still there and still usable, not hidden behind a toggle.
-    expect(card('catálogo', 'Faja moldeadora alta')).toBeTruthy()
-    expect(card('live', 'Vestido midi satinado')).toBeTruthy()
+    // Both parts are still there and still usable, not hidden behind a toggle.
+    expect(row('Faja moldeadora alta')).toBeTruthy()
+    expect(within(rail()).getByText('Vestido midi satinado')).toBeTruthy()
   })
 })
