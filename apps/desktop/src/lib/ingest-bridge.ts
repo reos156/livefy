@@ -20,6 +20,11 @@
 // The end of a live is the one thing this side says to the server on its own: main reports that the
 // vendor announced the end of the stream, and the transmission is closed once — never retried, so
 // a failing close cannot keep a dead reading alive.
+//
+// R3.7 (issue #69) adds the other thing this side says on its own: a batch carrying `imDelete` frames
+// ends with one `withdraw` for the whole list of ids, said after that batch was appended and
+// acknowledged. A withdrawal that fails is reported and the batch is not re-sent: the comments are
+// already stored, and the mark is what the next deletion or a replay can carry again.
 
 import {
   createIngestor,
@@ -123,6 +128,18 @@ export type IngestBridgeOptions = {
    * (S1). It is separate from `append` because closing a live is not a write about its frames.
    */
   finish: (args: { liveId: string }) => Promise<unknown>
+  /**
+   * Marks the comments the platform withdrew (R3.7, issue #69). It is separate from `append` for the
+   * same reason `finish` is, and for one more: the withdrawal is said only after the batch that
+   * carried the `imDelete` was appended and acknowledged, so the comments it refers to already have
+   * rows. It is required, because a bridge that cannot say a deletion leaves deleted content on
+   * screen — the one thing this path exists to prevent.
+   *
+   * NOTE: the panel's construction site (`./ingest-client.ts`) does not wire it yet — that file is
+   * outside this change's surfaces — so a deletion arriving today is stored as an event and not
+   * marked. See the handoff note in the issue.
+   */
+  withdraw: (args: { liveId: string; deletedIds: string[] }) => Promise<unknown>
   mintTicket: () => Promise<IngestTicket>
   onStatus?: (status: IngestStatus) => void
   /** The clock the times of a batch are read against. Injected so a test is reproducible. */
@@ -147,7 +164,7 @@ type Session = {
   chain: Promise<void>
 }
 
-type IngestBatch = { n: number; comments: IngestComment[]; events: IngestRecord[] }
+type IngestBatch = { n: number; comments: IngestComment[]; events: IngestRecord[]; deletedIds: string[] }
 
 export type IngestBridge = {
   start: () => Promise<void>
@@ -192,11 +209,42 @@ function toRecord(event: NormalizedEvent, receivedAt: number): IngestRecord {
   return { ...event, eventAt: epoch(event.eventAt, receivedAt), receivedAt }
 }
 
+/**
+ * The ids of the comments the platform withdrew, read from the `imDelete` frames of one batch
+ * (R3.7, issue #69).
+ *
+ * The shape is documented, not captured: https://tik.tools/docs (read 2026-12-01) describes
+ * `{ event: 'imDelete', data: { deletedMsgId, protoVersion: 3 } }`, with `deletedMsgId` the "TikTok
+ * message id of the chat that was deleted" and `ChatEvent.messageUuid` the value it correlates back
+ * to. No session so far produced a deletion, so there is no real frame of one: the first that
+ * arrives has to be captured as a fixture and the constructed frame in the test replaced with it.
+ *
+ * `deletedMsgId` is documented as one string; a build that sends a list is the same fact, so both
+ * are accepted. Anything else — a number, an object, an empty string — names no comment and is
+ * ignored rather than guessed at. The id travels as it arrived and is not trimmed: the stored
+ * `messageUuid` was not trimmed either, so the comparison is the one the wire made.
+ */
+function deletedIdsOf(events: readonly IngestRecord[]): string[] {
+  const ids: string[] = []
+  for (const event of events) {
+    if (event.type !== 'imDelete') continue
+    const payload = event.payload
+    if (!isObject(payload) || !isObject(payload.data)) continue
+    const said = payload.data.deletedMsgId
+    for (const candidate of Array.isArray(said) ? said : [said]) {
+      if (typeof candidate !== 'string' || candidate.trim() === '') continue
+      ids.push(candidate)
+    }
+  }
+  return ids
+}
+
 export function createIngestBridge({
   transport,
   open,
   append,
   finish,
+  withdraw,
   mintTicket,
   onStatus,
   now = Date.now,
@@ -287,7 +335,9 @@ export function createIngestBridge({
       if (value.kind === 'comment') comments.push(toComment(value.comment, receivedAt))
       else if (value.kind === 'event') events.push(toRecord(value.event, receivedAt))
     }
-    return { n, comments, events }
+    // The deletions this batch announced travel with it, so the withdrawal is said once, after the
+    // comments it refers to are stored — never before a batch it might belong to was written.
+    return { n, comments, events, deletedIds: deletedIdsOf(events) }
   }
 
   /**
@@ -321,6 +371,17 @@ export function createIngestBridge({
       // The write happened; only the ack did not. The next replay writes the same batch again and
       // the writer de-duplicates it by message id, so this is a warning and not a lost comment.
       session.reason = reasonOf(error)
+    }
+    // R3.7 (issue #69): the withdrawal is said after the batch is stored and acknowledged, once for
+    // the whole list. A failure here is reported and nothing else: the comments are already in the
+    // database, so losing the batch over a mark that can be retried by the next deletion would cost
+    // content to protect a timestamp.
+    if (batch.deletedIds.length > 0) {
+      try {
+        await withdraw({ liveId, deletedIds: batch.deletedIds })
+      } catch (error) {
+        session.reason = reasonOf(error)
+      }
     }
     return true
   }

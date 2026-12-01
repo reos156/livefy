@@ -33,6 +33,7 @@ const ingestFunctions = {
   open: makeFunctionReference<'mutation', { roomId: string }, string>('liveIngest:open'),
   append: makeFunctionReference<'mutation', IngestWrite, unknown>('liveIngest:append'),
   finish: makeFunctionReference<'mutation', { liveId: string }, unknown>('liveIngest:finish'),
+  withdraw: makeFunctionReference<'mutation', { liveId: string; deletedIds: string[] }, unknown>('liveIngest:withdraw'),
 }
 
 /** What the power control drives, and what a surface may paint about the reading. */
@@ -51,11 +52,12 @@ export function useLiveIngest(): LiveIngest {
   const openLive = useMutation(ingestFunctions.open)
   const appendBatch = useMutation(ingestFunctions.append)
   const finishTransmission = useMutation(ingestFunctions.finish)
+  const withdrawComments = useMutation(ingestFunctions.withdraw)
 
   // The current callables, read by the bridge when it needs them, so its identity never has to
   // change just because convex re-rendered.
-  const latest = useRef({ mintTicket, openLive, appendBatch, finishTransmission })
-  latest.current = { mintTicket, openLive, appendBatch, finishTransmission }
+  const latest = useRef({ mintTicket, openLive, appendBatch, finishTransmission, withdrawComments })
+  latest.current = { mintTicket, openLive, appendBatch, finishTransmission, withdrawComments }
 
   const transport = typeof window === 'undefined' ? undefined : window.livefyIngest
   const [status, setStatus] = useState<IngestStatus>(transport === undefined ? UNSUPPORTED : IDLE)
@@ -70,6 +72,8 @@ export function useLiveIngest(): LiveIngest {
       // The vendor announced the end: the transmission is marked, which is what the rail reads to
       // say «el live terminó» instead of leaving the last state on screen.
       finish: async args => await latest.current.finishTransmission(args),
+      // A comment the platform withdrew stops being shown: the row stays, marked.
+      withdraw: async args => await latest.current.withdrawComments(args),
       mintTicket: async () => await latest.current.mintTicket({}),
       onStatus: setStatus,
     })

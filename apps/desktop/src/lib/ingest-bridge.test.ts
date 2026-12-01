@@ -38,6 +38,17 @@ function gift(id: string): string {
 }
 
 /**
+ * An `imDelete` frame. This is **not** a captured fixture: no session so far produced a deletion, so
+ * the frame is constructed from the documented shape — https://tik.tools/docs, read 2026-12-01:
+ * `{ event: 'imDelete', data: { deletedMsgId } }`, where `deletedMsgId` is the message id of the
+ * chat that was deleted and correlates with the comment's `messageUuid`. When the first real
+ * deletion arrives it must be captured as a fixture and this constructed frame replaced.
+ */
+function deletion(deletedMsgId: unknown): string {
+  return JSON.stringify({ event: 'imDelete', data: { type: 'imDelete', deletedMsgId, protoVersion: 3 } })
+}
+
+/**
  * The IPC contract as a recorder. Every call lands in `order`, so a test can prove what happened
  * before what instead of only counting calls.
  */
@@ -101,6 +112,7 @@ function build(overrides: {
   transport?: ReturnType<typeof fakeTransport>
   append?: (args: IngestWrite) => Promise<unknown>
   finish?: (args: { liveId: string }) => Promise<unknown>
+  withdraw?: (args: { liveId: string; deletedIds: string[] }) => Promise<unknown>
   mintTicket?: () => Promise<{ uniqueId: string; token: string; expiresAt: number }>
   open?: (args: { roomId: string }) => Promise<string>
 } = {}) {
@@ -109,6 +121,7 @@ function build(overrides: {
   const appends: IngestWrite[] = []
   const rooms: string[] = []
   const finished: string[] = []
+  const withdrawals: { liveId: string; deletedIds: string[] }[] = []
   let mints = 0
 
   const bridge = createIngestBridge({
@@ -128,6 +141,13 @@ function build(overrides: {
       transport.order.push(`finish:${liveId}`)
       return overrides.finish === undefined ? null : await overrides.finish({ liveId })
     },
+    // The withdraw callable the panel wires to `liveIngest:withdraw` (R3.7, issue #69). Recorded
+    // with its whole argument, so a test can prove the batch's deletions travel in one call.
+    withdraw: async (args: { liveId: string; deletedIds: string[] }) => {
+      withdrawals.push(args)
+      transport.order.push(`withdraw:${args.liveId}:${args.deletedIds.join(',')}`)
+      return overrides.withdraw === undefined ? null : await overrides.withdraw(args)
+    },
     mintTicket: async () => {
       mints += 1
       return overrides.mintTicket === undefined ? TICKET : await overrides.mintTicket()
@@ -145,6 +165,7 @@ function build(overrides: {
     appends,
     rooms,
     finished,
+    withdrawals,
     mints: () => mints,
     last: () => statuses[statuses.length - 1],
   }
@@ -407,5 +428,67 @@ describe('ingest bridge — the session main hands back', () => {
 
     expect(transport.started).toHaveLength(2)
     expect(transport.stopped).toEqual(['s1'])
+  })
+})
+describe('ingest bridge — a comment the platform withdrew', () => {
+  // R3.7 (issue #69). The frame in these tests is constructed from the documented shape and is not
+  // a capture (see `deletion` above). The order is the rule: the comments are stored and the batch
+  // acknowledged first, and only then is the platform's withdrawal said to the server — a deletion
+  // for a comment nobody stored has nothing to mark.
+  it('says the withdrawal once, with the id the frame carried, after the batch is acknowledged', async () => {
+    const { bridge, transport, withdrawals } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle(batch('s1', 1, [chat('m1', 'hola'), deletion('7648470148944628496')]))
+
+    expect(withdrawals).toEqual([{ liveId: 'live_1', deletedIds: ['7648470148944628496'] }])
+    expect(transport.order).toEqual([
+      'start',
+      'attach:s1:live_1',
+      'pending',
+      'append:1',
+      'ack:1',
+      'withdraw:live_1:7648470148944628496',
+    ])
+  })
+
+  // The vendor's field is documented as one id; a build that carries several is the same fact said
+  // in a list, and anything that is not an id says nothing at all.
+  it('accepts a list of ids and ignores anything that is not an id', async () => {
+    const { bridge, withdrawals } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle(batch('s1', 1, [deletion(['111', '222'])]))
+    await bridge.handle(batch('s1', 2, [deletion(42), deletion({ id: '333' }), deletion('')]))
+
+    expect(withdrawals).toEqual([{ liveId: 'live_1', deletedIds: ['111', '222'] }])
+  })
+
+  // The comments are already stored when the withdrawal is said, so a failing withdrawal is a
+  // warning and not a lost batch: the ack stands and the reading goes on.
+  it('acknowledges the batch anyway when the withdrawal throws, and reports it', async () => {
+    const { bridge, transport, withdrawals, statuses, appends } = build({
+      withdraw: async () => {
+        throw new Error('no se pudo marcar')
+      },
+    })
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle(batch('s1', 1, [chat('m1', 'hola'), deletion('7648470148944628496')]))
+
+    expect(withdrawals).toHaveLength(1)
+    expect(appends).toHaveLength(1)
+    // The batch is stored and acknowledged: the withdrawal that failed did not cost the comment.
+    expect(transport.acked).toEqual([{ session: 's1', through: 1 }])
+    // Said out loud through the status, and the reading is not marked as failed.
+    expect(statuses[statuses.length - 1]).toMatchObject({ reason: 'no se pudo marcar' })
+    expect(statuses[statuses.length - 1].state).not.toBe('failed')
+
+    // The reading continues: the next batch is written normally.
+    await bridge.handle(batch('s1', 2, [chat('m2', 'sigue')]))
+    expect(appends.map(written => written.n)).toEqual([1, 2])
   })
 })

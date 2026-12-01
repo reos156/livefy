@@ -122,7 +122,7 @@ const commentRow = (
   shopId: Id<'shops'>,
   liveId: Id<'lives'>,
   sentAt: number,
-  overrides: Partial<{ direction: 'in' | 'out'; text: string; handle: string }> = {},
+  overrides: Partial<{ direction: 'in' | 'out'; text: string; handle: string; deletedAt: number }> = {},
 ) => ({
   shopId,
   liveId,
@@ -133,6 +133,7 @@ const commentRow = (
   sentAt,
   receivedAt: sentAt + 5,
   direction: overrides.direction ?? ('in' as const),
+  ...(overrides.deletedAt === undefined ? {} : { deletedAt: overrides.deletedAt }),
 })
 
 async function said(t: Test, row: ReturnType<typeof commentRow>) {
@@ -284,6 +285,54 @@ describe('liveFeed.feed — the comments, in the order the rail renders them', (
 
     expect(forty.comments).toHaveLength(40)
     expect(forty.hasMore).toBe(false)
+  })
+})
+
+describe('liveFeed.feed — a comment the platform withdrew', () => {
+  // R3.7 (issue #69): the row stays, the mark is what hides it. Neither the rail nor the timeline
+  // may draw it, and `hasMore` counts what the rail will actually show.
+  it('draws neither the rail row nor the timeline row of a marked comment, and keeps the row', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, {
+      ...liveRow(shopId, 1_000),
+      stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
+    })
+    await said(t, commentRow(shopId, liveId, 100, { text: 'primero' }))
+    await said(t, commentRow(shopId, liveId, 200, { text: 'borrado', deletedAt: 250 }))
+    await said(t, commentRow(shopId, liveId, 300, { text: 'tercero' }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.comments.map(comment => comment.text)).toEqual(['primero', 'tercero'])
+    expect(answer.timeline.filter(row => row.kind === 'comment').map(row => row.id)).toHaveLength(2)
+    expect(answer.timeline.some(row => row.kind === 'comment' && row.at === 200)).toBe(false)
+    expect(answer.hasMore).toBe(false)
+    // The header's counter is the reading's own count of what it stored, and a withdrawal is not
+    // an un-saying: it keeps reading 3.
+    expect(answer.live?.comments).toBe(3)
+    // Marked, not deleted: the row is still there to be audited.
+    const stored = await t.run(async ctx => ctx.db.query('liveComments').collect())
+    expect(stored).toHaveLength(3)
+    expect(stored.filter(row => row.deletedAt !== undefined)).toHaveLength(1)
+  })
+
+  // A marked row must not be what makes the rail say there is more to read: it is not drawn, so it
+  // is not part of the page it describes. Without the filter these 41 fetched rows would answer
+  // `hasMore` for a page the rail can show whole.
+  it('does not count a marked comment towards hasMore', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    for (let index = 1; index <= 39; index += 1) {
+      await said(t, commentRow(shopId, liveId, index))
+    }
+    await said(t, commentRow(shopId, liveId, 40, { deletedAt: 45 }))
+    await said(t, commentRow(shopId, liveId, 41, { deletedAt: 46 }))
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.comments).toHaveLength(39)
+    expect(answer.comments[38].sentAt).toBe(39)
+    expect(answer.hasMore).toBe(false)
   })
 })
 
