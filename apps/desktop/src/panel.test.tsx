@@ -2143,7 +2143,7 @@ describe('panel — the products column', () => {
     fireEvent.change(screen.getByLabelText('Descripción'), { target: { value: 'Blanca · tallas S a L' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await act(async () => {})
 
     // S7: the wire carries integer minor units, never a decimal. S11: no currency is sent, because
@@ -2169,7 +2169,7 @@ describe('panel — the products column', () => {
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await act(async () => {})
 
     // The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop anywhere.
@@ -2192,7 +2192,7 @@ describe('panel — the products column', () => {
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await act(async () => {})
 
     const alert = screen.getByRole('alert')
@@ -2218,6 +2218,10 @@ describe('panel — the products column', () => {
     // No input, no disabled input pretending to be one, and no select.
     expect(screen.queryByLabelText('Moneda')).toBeNull()
     expect(screen.queryByRole('textbox', { name: 'Moneda' })).toBeNull()
+    // The code lives inside the price field as a suffix: readable, not choosable, and it sits
+    // beside the amount instead of in a section of its own.
+    const price = screen.getByLabelText('Precio')
+    expect(price.parentElement?.textContent).toContain('MXN')
     expect(screen.queryByRole('combobox')).toBeNull()
     expect(screen.getByText('MXN').closest('input, select, textarea')).toBeNull()
   })
@@ -2233,7 +2237,7 @@ describe('panel — the products column', () => {
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '7' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await act(async () => {})
 
     expect(state.creates).toHaveLength(1)
@@ -2256,7 +2260,7 @@ describe('panel — the products column', () => {
     expect(quantity.value).toBe('12')
 
     fireEvent.change(quantity, { target: { value: '7' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await act(async () => {})
 
     // S11: the edit carries no currency either — the shop decides it.
@@ -2280,7 +2284,7 @@ describe('panel — the products column', () => {
     fireEvent.change(screen.getByLabelText('Nombre'), { target: { value: 'Camisa de lino' } })
     fireEvent.change(screen.getByLabelText('Precio'), { target: { value: '89.900' } })
     fireEvent.change(screen.getByLabelText('Cantidad'), { target: { value: '1,5' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar producto' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
     await act(async () => {})
 
     expect(screen.getByText(productMessage('product-quantity-invalid'))).toBeTruthy()

@@ -4,7 +4,8 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldTitle } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
 import { Column } from './column'
@@ -370,18 +371,25 @@ function ProductForm({ initial, currency, saving, onAttempt, onSubmit, onCancel 
       </Field>
       <Field data-invalid={priceProblem !== null ? true : undefined}>
         <FieldLabel htmlFor={PRICE_ID}>Precio</FieldLabel>
-        <Input
-          id={PRICE_ID}
-          value={price}
-          inputMode="decimal"
-          autoComplete="off"
-          placeholder="89.900"
-          aria-invalid={priceProblem !== null || undefined}
-          onChange={event => {
-            setPrice(event.target.value)
-            setPriceProblem(null)
-          }}
-        />
+        {/* S11: the money is stated where the amount is read, as a suffix inside the field, instead of
+            a section of its own. It is text, not a control and not a disabled one pretending to be. */}
+        <InputGroup>
+          <InputGroupInput
+            id={PRICE_ID}
+            value={price}
+            inputMode="decimal"
+            autoComplete="off"
+            placeholder="89.900"
+            aria-invalid={priceProblem !== null || undefined}
+            onChange={event => {
+              setPrice(event.target.value)
+              setPriceProblem(null)
+            }}
+          />
+          {currency !== null && <InputGroupAddon align="inline-end">
+            <InputGroupText className="tabular-nums">{currency}</InputGroupText>
+          </InputGroupAddon>}
+        </InputGroup>
         <FieldDescription>En pesos, sin decimales. Se guarda en unidades menores.</FieldDescription>
         <FieldError>{priceProblem}</FieldError>
       </Field>
@@ -402,19 +410,12 @@ function ProductForm({ initial, currency, saving, onAttempt, onSubmit, onCancel 
         <FieldDescription>Unidades en mano: un número entero, cero o más.</FieldDescription>
         <FieldError>{quantityProblem}</FieldError>
       </Field>
-      {/* S11: the money is the shop's, so it is stated where the raw code would be formatted. It is
-          not an input and not a disabled one pretending to be a control: there is no choice here. */}
-      {currency !== null && <Field>
-        <FieldTitle>Moneda</FieldTitle>
-        <p className="text-sm tabular-nums">{currency}</p>
-        <FieldDescription>La moneda la define tu tienda: el catálogo la hereda y no se cambia desde acá.</FieldDescription>
-      </Field>}
     </FieldGroup>
     <div className="flex flex-wrap gap-1.5">
       {/* The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop. */}
       <Button type="submit" size="sm" disabled={saving} data-icon={saving ? 'inline-start' : undefined}>
         {saving && <Spinner data-icon="inline-start" />}
-        {saving ? 'Guardando…' : 'Guardar producto'}
+        {saving ? 'Guardando…' : 'Guardar'}
       </Button>
       <Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancelar</Button>
     </div>
