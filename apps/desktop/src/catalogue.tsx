@@ -42,7 +42,7 @@ import {
 // starts in the table either.
 //
 // The live's list is a rail on the right, because the catalogue administers and the list chooses. Its
-// header names its reading (S8): «En este live» while a transmission is being read, «Lista preparada»
+// header names its reading (S8): «En este live» while a transmission is being read, «Lista live»
 // while none is, and «La lista» while the query has not answered — a title is a claim, and a wait is
 // not a fact about the shop. Its two arrows move one entry a place (L19) through `lineup:reorder`,
 // which is a write: an order that only lives on screen is not an order, and this screen has already
@@ -69,11 +69,11 @@ const NO_LIVE_OFFER = 'No hay un live en curso, así que nada se puede ofrecer: 
 const LIVE_OFFER_NOTE = 'Ofrecer se decide en el panel del live: acá se arma la lista con la que ese live arrancó.'
 // The two readings of the rail's empty state, and what happens when a transmission ends (S1, S8.3).
 const LIVE_LANE_EMPTY = 'La lista de este live está vacía: marcá productos en la tabla y sumalos con la barra de acciones.'
-const PREPARED_LANE_EMPTY = 'Tu lista preparada está vacía: sumá productos del catálogo y el próximo live arranca con ellos.'
+const PREPARED_LANE_EMPTY = 'Tu lista live está vacía: enviá productos del catálogo y el próximo live arranca con ellos.'
 const REORDER_HINT = 'Sobre la fila marcada, o la que tiene el foco.'
 const NOTHING_TO_MOVE = 'Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.'
 const LIVE_NOTE = 'La lista de este live, en su orden: marcá filas de la tabla y usá la barra de acciones para sumarlas o quitarlas.'
-const PREPARED_NOTE = 'Esta es la lista preparada de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Marcá filas de la tabla y usá la barra de acciones para sumarlas o quitarlas.'
+const PREPARED_NOTE = 'Esta es la lista live de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Marcá filas de la tabla y usá la barra de acciones para enviarlas o quitarlas.'
 
 // The failure titles, one per transition, so a refusal says which write it was about.
 const SAVE_FAILURE = 'No pudimos guardar el producto'
@@ -81,18 +81,15 @@ const ARCHIVE_FAILURE = 'No pudimos archivar el producto'
 const RESTORE_FAILURE = 'No pudimos restaurar el producto'
 const ADD_FAILURE = 'No pudimos sumar el producto a la lista'
 const REMOVE_FAILURE = 'No pudimos quitar el producto de la lista'
-const SEND_FAILURE = 'No pudimos enviar el catálogo al live'
-const SEND_PREPARED_FAILURE = 'No pudimos sumar el catálogo a tu lista preparada'
 const REORDER_FAILURE = 'No pudimos mover el producto en la lista'
 
 // The rail's three titles: the live's list, the shop's prepared one, and neither claim while the list
 // is still being read (S8).
 const LIVE_LANE = 'En este live'
-const PREPARED_LANE = 'Lista preparada'
+const PREPARED_LANE = 'Lista live'
 const WAITING_LANE = 'La lista'
 const CATALOGUE_TABLE = 'Productos del catálogo'
 const LIVE_LIST = 'Productos de este live'
-const SEND_ALL = 'Enviar todos'
 const OPEN_DETAIL_ID = 'catalogue-detail'
 const BULK_BAR = 'Acciones sobre la selección'
 // The arrows' copy: one hint while they work, one reason per disabled control when they do not.
@@ -130,7 +127,6 @@ type PendingKey =
   | 'restore'
   | 'add'
   | 'remove'
-  | 'addAll'
   | 'bulkAdd'
   | 'bulkRemove'
   | 'clearList'
@@ -153,7 +149,7 @@ const STATE_LABEL: Record<RowState, string> = {
  * shop's prepared one, and the chip says which list the product is in.
  */
 function stateLabel(state: RowState, live: boolean): string {
-  if (state === 'listed') return live ? 'En este live' : 'En la lista preparada'
+  if (state === 'listed') return live ? 'En este live' : 'En la lista live'
   return STATE_LABEL[state]
 }
 
@@ -227,7 +223,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   const archiveProduct = useMutation(catalogueFunctions.archive)
   const restoreProduct = useMutation(catalogueFunctions.restore)
   const addToLineup = useMutation(lineupFunctions.add)
-  const sendLineup = useMutation(lineupFunctions.addAll)
   const removeFromLineup = useMutation(lineupFunctions.remove)
   const reorderLineup = useMutation(lineupFunctions.reorder)
 
@@ -241,8 +236,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   // The refusal of the last write, with the transition it was about. A write that goes through
   // clears it, and a refusal keeps every field the operator filled (the form is not remounted).
   const [failure, setFailure] = useState<{ title: string; message: string } | null>(null)
-  // What «Enviar todos» did, said once: the operator should not have to count rows to know.
-  const [sent, setSent] = useState<string | null>(null)
   // What the operator marked, in the order they marked it: the bulk bar is what acts on a product, so
   // this is the screen's whole notion of "the chosen ones".
   const [chosen, setChosen] = useState<string[]>([])
@@ -332,7 +325,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
     // A new attempt supersedes the last refusal and the last report: both are about a write the
     // operator already moved on from.
     setFailure(null)
-    setSent(null)
     try {
       return await run()
     } catch (cause) {
@@ -418,27 +410,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
     }))
   }
 
-  /**
-   * «Enviar todos»: fills the shop's list with everything the catalogue has and the list is missing —
-   * the live's list while one is being read, the prepared one otherwise (S8.1), which is the same
-   * preparation one product at a time would do. The count is read from the answer and the list the
-   * screen had, so the sentence says what the backend did instead of what the click hoped for, and it
-   * names the list it filled: with no live there is no live to report about.
-   */
-  async function sendAll() {
-    const before = lineup?.items.length ?? 0
-    const after = await attempt('addAll', null, live ? SEND_FAILURE : SEND_PREPARED_FAILURE, () => sendLineup({}))
-    if (after === null) return
-    const added = Math.max(0, after.items.length - before)
-    const count = added === 1 ? '1 producto' : `${added} productos`
-    setSent(added === 0
-      ? live
-        ? 'No faltaba nada: el live ya tenía todo el catálogo.'
-        : 'No faltaba nada: tu lista preparada ya tenía todo el catálogo.'
-      : live
-        ? `Sumamos ${count} al live.`
-        : `Sumamos ${count} a tu lista preparada.`)
-  }
 
   const sheetTitle = editing?.kind === 'new'
     ? 'Nuevo producto'
@@ -492,26 +463,9 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           {live ? 'Live en curso' : 'Sin live en curso'}
         </span>}
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="outline"
-            // S8.1: sending the whole catalogue fills the list, and the list exists with or without
-            // a live — only a wait forbids it, because nothing is known yet.
-            disabled={catalogueWaiting || lineupWaiting || pending?.key === 'addAll'}
-            onClick={() => { void sendAll() }}
-            data-icon={pending?.key === 'addAll' ? 'inline-start' : undefined}
-          >
-            {pending?.key === 'addAll' && <Spinner data-icon="inline-start" />}
-            {SEND_ALL}
-          </Button>
-          <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
-            <PlusIcon aria-hidden="true" />
-            Nuevo
-          </Button>
         </div>
       </header>
 
-      {sent !== null && <p role="status" className="px-4 pt-2 text-xs text-pretty text-muted-foreground">{sent}</p>}
 
       <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
         <Input
@@ -539,6 +493,12 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
         {!catalogueWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">
           {counted(visible.length, rows.length)}
         </span>}
+        {/* «Nuevo» closes the search row: creating a product belongs to the tooling of the catalogue,
+            not to the page's title. */}
+        <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
+          <PlusIcon aria-hidden="true" />
+          Nuevo
+        </Button>
       </div>
 
       {/* The artboard's tradeoff, stated instead of hidden: the table and the rail need width, so below
@@ -761,7 +721,7 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                 data-icon={bulk('bulkAdd') ? 'inline-start' : undefined}
               >
                 {bulk('bulkAdd') && <Spinner data-icon="inline-start" />}
-                {`Sumar ${addable} a la lista`}
+                {`Enviar ${addable} al live`}
               </Button>
               <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>Limpiar</Button>
             </div>

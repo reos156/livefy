@@ -10,12 +10,12 @@ import { lineupMessage, productMessage } from './lib/product-api'
 // a bulk bar that appears with the selection and is the only thing that moves products in and out of the
 // list; and the live's list as a rail, where each entry carries its own way out and «Vaciar la lista»
 // empties it whole. What is proven here is the screen's own promise: the waiting state before
-// the queries answer, the rows and their readings, the selection and its four actions, «Enviar todos»,
+// the queries answer, the rows and their readings, the selection and its actions,
 // the editable detail, the refusals that keep the operator's place, the two empty readings and the
 // narrow window. The visual result and the acceptance are the human's (S7).
 //
 // S8 (L12) gives the rail two readings of one list: «En este live» while a transmission is being read,
-// «Lista preparada» while none is — the shop's list for the next live, which is exactly what the
+// «Lista live» while none is — the shop's list for the next live, which is exactly what the
 // catalogue is for. Assembling it is preparation, so adding, removing and sending everything work in
 // both readings; what still needs a transmission is offering, which this screen no longer does (L18):
 // the panel owns it, and the rail states the gate.
@@ -285,7 +285,7 @@ function bulkBar(): HTMLElement {
  * preparada» while none is, and neither is claimed while the list is still being read.
  */
 function rail(): HTMLElement {
-  return screen.getByRole('region', { name: /(En este live|Lista preparada|La lista)/ })
+  return screen.getByRole('region', { name: /(En este live|Lista live|La lista)/ })
 }
 
 /** The rail's entries in the order it paints them, without their place number. */
@@ -337,8 +337,8 @@ describe('catálogo — la espera', () => {
     expect(screen.queryByText(/Tu catálogo está vacío/)).toBeNull()
     expect(screen.queryByText(/La lista de este live está vacía/)).toBeNull()
     expect(screen.queryByText('Sin live en curso')).toBeNull()
-    // Nothing can be sent before the list is known, and the button says nothing it cannot know.
-    expect((screen.getByRole('button', { name: 'Enviar todos' }) as HTMLButtonElement).disabled).toBe(true)
+    // Nothing is offered to act on before the list is known: no rows, and therefore no selection bar.
+    expect(screen.queryByRole('region', { name: 'Acciones sobre la selección' })).toBeNull()
   })
 
   // The two queries are read by different parts: the catalogue that arrived paints its rows while the
@@ -500,7 +500,7 @@ describe('catálogo — la selección', () => {
 
     const bar = bulkBar()
     expect(within(bar).getByText('2 seleccionados')).toBeTruthy()
-    expect((within(bar).getByRole('button', { name: 'Sumar 1 a la lista' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((within(bar).getByRole('button', { name: 'Enviar 1 al live' }) as HTMLButtonElement).disabled).toBe(false)
     // Removing lives on each rail entry now, so the bar never carries a count of what it can take out.
     expect(within(bar).queryByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeNull()
     expect(within(bar).getByRole('button', { name: 'Limpiar' })).toBeTruthy()
@@ -517,7 +517,7 @@ describe('catálogo — la selección', () => {
 
     fireEvent.click(check('Vestido midi satinado'))
     fireEvent.click(check('Faja moldeadora alta'))
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Sumar 2 a la lista' }))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Enviar 2 al live' }))
     await act(async () => {})
 
     expect(state.adds).toEqual(['p2', 'p1'])
@@ -553,7 +553,7 @@ describe('catálogo — la selección', () => {
     const bar = bulkBar()
     expect(within(bar).queryByRole('button', { name: 'Archivar' })).toBeNull()
     expect(within(bar).queryByRole('button', { name: 'Restaurar' })).toBeNull()
-    expect(within(bar).getByRole('button', { name: /^Sumar \d+ a la lista$/ })).toBeTruthy()
+    expect(within(bar).getByRole('button', { name: /^Enviar \d+ al live$/ })).toBeTruthy()
     expect(within(bar).queryByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeNull()
     expect(within(bar).getByRole('button', { name: 'Limpiar' })).toBeTruthy()
   })
@@ -598,10 +598,10 @@ describe('catálogo — la selección', () => {
     renderScreen()
 
     fireEvent.click(check('Faja moldeadora alta'))
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Sumar 1 a la lista' }))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Enviar 1 al live' }))
     await act(async () => {})
 
-    const adding = within(bulkBar()).getByRole('button', { name: /Sumar 1 a la lista/ }) as HTMLButtonElement
+    const adding = within(bulkBar()).getByRole('button', { name: /Enviar 1 al live/ }) as HTMLButtonElement
     expect(adding.disabled).toBe(true)
     expect(adding.getAttribute('data-icon')).toBe('inline-start')
     expect(adding.querySelector('[data-slot="spinner"]')).toBeTruthy()
@@ -675,18 +675,18 @@ describe('catálogo — el riel', () => {
 
   // S8.2: without a live the rail is the shop's prepared list, the one the next live will use, and it
   // says what happens when that live ends (S8.3) instead of leaving it to surprise.
-  it('sin live el riel es la lista preparada y dice qué pasa al terminar', () => {
+  it('sin live el riel es la lista live y dice qué pasa al terminar', () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'], null)
     renderScreen()
 
-    const section = screen.getByRole('region', { name: 'Lista preparada' })
-    expect(within(section).getByRole('heading', { name: 'Lista preparada' })).toBeTruthy()
+    const section = screen.getByRole('region', { name: 'Lista live' })
+    expect(within(section).getByRole('heading', { name: 'Lista live' })).toBeTruthy()
     expect(plain(section.textContent)).toContain('1 de 2')
     expect(plain(section.textContent)).toContain('el próximo live arranca con ella y la vacía cuando termina')
     // The membership follows the reading: without a live, «En este live» would name a live that is not
     // happening.
-    expect(within(row('Vestido midi satinado')).getByText('En la lista preparada')).toBeTruthy()
+    expect(within(row('Vestido midi satinado')).getByText('En la lista live')).toBeTruthy()
   })
 
   it('dice que la lista está vacía sin decir que no hay lista', () => {
@@ -695,7 +695,7 @@ describe('catálogo — el riel', () => {
     renderScreen()
 
     expect(screen.queryByText(/Sin live no hay lista/i)).toBeNull()
-    expect(screen.getByText(/Tu lista preparada está vacía/)).toBeTruthy()
+    expect(screen.getByText(/Tu lista live está vacía/)).toBeTruthy()
 
     cleanup()
     state.lineup = lineup([])
@@ -972,7 +972,7 @@ describe('catálogo — los rechazos', () => {
     renderScreen()
 
     fireEvent.click(check('Vestido midi satinado'))
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Sumar 1 a la lista' }))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Enviar 1 al live' }))
     await act(async () => {})
 
     const alert = screen.getByRole('alert')
@@ -1019,7 +1019,7 @@ describe('catálogo — vacíos y archivados', () => {
 
     fireEvent.click(check('Blazer largo oversize'))
 
-    expect((within(bulkBar()).getByRole('button', { name: 'Sumar 0 a la lista' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(bulkBar()).getByRole('button', { name: 'Enviar 0 al live' }) as HTMLButtonElement).disabled).toBe(true)
     expect(within(bulkBar()).queryByRole('button', { name: 'Archivar' })).toBeNull()
     expect(within(bulkBar()).queryByRole('button', { name: 'Restaurar' })).toBeNull()
   })
@@ -1028,43 +1028,32 @@ describe('catálogo — vacíos y archivados', () => {
 describe('catálogo — enviar todos', () => {
   // L6: the block action fills the list with what is missing, and says what it did instead of leaving
   // the operator to count rows.
-  it('suma lo que falta y dice cuántos sumó', async () => {
+  // L28: «Enviar todos» se fue. Marcar todo y enviar hace lo mismo sin un segundo camino que explique
+  // el mismo resultado con otras palabras, y el conteo de la barra ya dice cuántos va a mover.
+  it('envía al live lo que se marca, con la casilla del encabezado', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'])
     renderScreen()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Enviar todos' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Seleccionar todos los productos' }))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Enviar 1 al live' }))
     await act(async () => {})
 
-    expect(state.sends).toHaveLength(1)
-    const report = screen.getByText('Sumamos 1 producto al live.')
-    expect(report.getAttribute('role')).toBe('status')
+    expect(state.adds).toEqual(['p1'])
     expect(plain(rail().textContent)).toContain('Faja moldeadora alta')
   })
 
-  // S8.1: «Enviar todos» is how the preparation is done, so without a live it works too, and its report
-  // names the list it filled instead of a live that does not exist.
-  it('sin live dice cuántos sumó a la lista preparada', async () => {
+  // Y sin live el mismo botón nombra el live igual, porque la lista es la del próximo.
+  it('sin live envía a la lista del próximo', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'], null)
     renderScreen()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Enviar todos' }))
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Enviar 1 al live' }))
     await act(async () => {})
 
-    expect(state.sends).toHaveLength(1)
-    expect(plain(screen.getByText('Sumamos 1 producto a tu lista preparada.').textContent)).toBe('Sumamos 1 producto a tu lista preparada.')
-  })
-
-  it('dice que no faltaba nada cuando ya estaba todo', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Enviar todos' }))
-    await act(async () => {})
-
-    expect(plain(screen.getByText('No faltaba nada: el live ya tenía todo el catálogo.').textContent)).toBe('No faltaba nada: el live ya tenía todo el catálogo.')
+    expect(state.adds).toEqual(['p1'])
   })
 })
 
@@ -1269,7 +1258,7 @@ describe('catálogo — teclado y ventana angosta', () => {
     expect(box.className).toContain('focus-visible:ring-3')
 
     fireEvent.click(box)
-    for (const name of ['Sumar 1 a la lista', 'Limpiar']) {
+    for (const name of ['Enviar 1 al live', 'Limpiar']) {
       const button = within(bulkBar()).getByRole('button', { name })
       button.focus()
       expect(document.activeElement).toBe(button)
