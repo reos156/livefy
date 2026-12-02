@@ -15,7 +15,7 @@ import { productMessage } from './lib/product-api'
 // narrow window. The visual result and the acceptance are the human's (S7).
 //
 // S8 (L12) gives the rail two readings of one list: «En este live» while a transmission is being read,
-// «Lista live» while none is — the shop's list for the next live, which is exactly what the
+// «Lista Productos del Live» while none is — the shop's list for the next live, which is exactly what the
 // catalogue is for. Assembling it is preparation, so adding, removing and sending everything work in
 // both readings; what still needs a transmission is offering, which this screen no longer does (L18):
 // the panel owns it, and the rail states the gate.
@@ -277,7 +277,7 @@ function doubleClick(target: HTMLElement) {
  * preparada» while none is, and neither is claimed while the list is still being read.
  */
 function rail(): HTMLElement {
-  return screen.getByRole('region', { name: /(En este live|Lista live|La lista)/ })
+  return screen.getByRole('region', { name: /(En este live|Lista Productos del Live|La lista)/ })
 }
 
 /** The rail's entries in the order it paints them, without their place number. */
@@ -792,18 +792,18 @@ describe('catálogo — el riel', () => {
 
   // S8.2: without a live the rail is the shop's prepared list, the one the next live will use, and it
   // says what happens when that live ends (S8.3) instead of leaving it to surprise.
-  it('sin live el riel es la lista live y dice qué pasa al terminar', () => {
+  it('sin live el riel es la lista del live y dice qué pasa al terminar', () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p2'], null)
     renderScreen()
 
-    const section = screen.getByRole('region', { name: 'Lista live' })
-    expect(within(section).getByRole('heading', { name: 'Lista live' })).toBeTruthy()
+    const section = screen.getByRole('region', { name: 'Lista Productos del Live' })
+    expect(within(section).getByRole('heading', { name: 'Lista Productos del Live' })).toBeTruthy()
     expect(plain(section.textContent)).toContain('1 de 2')
     expect(plain(section.textContent)).toContain('el próximo live arranca con ella y la vacía cuando termina')
     // The membership follows the reading: without a live, «En este live» would name a live that is not
     // happening.
-    expect(within(row('Vestido midi satinado')).getByText('En la lista live')).toBeTruthy()
+    expect(within(row('Vestido midi satinado')).getByText('En la lista del live')).toBeTruthy()
   })
 
   it('dice que la lista está vacía sin decir que no hay lista', () => {
@@ -812,7 +812,7 @@ describe('catálogo — el riel', () => {
     renderScreen()
 
     expect(screen.queryByText(/Sin live no hay lista/i)).toBeNull()
-    expect(screen.getByText(/Tu lista live está vacía/)).toBeTruthy()
+    expect(screen.getByText(/Tu Lista Productos del Live está vacía/)).toBeTruthy()
 
     cleanup()
     state.lineup = lineup([])
@@ -829,8 +829,9 @@ describe('catálogo — el riel', () => {
 
     expect(screen.queryByRole('button', { name: /Ofrecer/ })).toBeNull()
     expect(screen.queryByRole('region', { name: 'Oferta fijada' })).toBeNull()
-    expect(plain(rail().textContent)).toContain('No hay un live en curso, así que nada se puede ofrecer')
-    expect(plain(rail().textContent)).toContain('Preparar la lista no necesita live.')
+    // L31: the rail no longer explains the offer gate; it already says what the list is for, and the
+    // gate is stated where offering happens — the panel's column.
+    expect(plain(rail().textContent)).not.toContain('nada se puede ofrecer')
     // The offer stored in the data is not read as one without a live: nobody is watching it.
     expect(within(row('Faja moldeadora alta')).queryByText('En vivo')).toBeNull()
   })

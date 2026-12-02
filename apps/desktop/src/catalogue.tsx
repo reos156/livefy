@@ -42,7 +42,7 @@ import {
 // starts in the table either.
 //
 // The live's list is a rail on the right, because the catalogue administers and the list chooses. Its
-// header names its reading (S8): «En este live» while a transmission is being read, «Lista live»
+// header names its reading (S8): «En este live» while a transmission is being read, «Lista Productos del Live»
 // while none is, and «La lista» while the query has not answered — a title is a claim, and a wait is
 // not a fact about the shop. The list is read in the order it was saved: this screen chooses what
 // enters it and empties it, and it never promises to reorder it (the human's correction).
@@ -64,15 +64,14 @@ const OFFER_NOTE = 'Editar es del catálogo. Ofrecer se decide en el panel del l
 const ARCHIVED_NOTE = 'Un producto archivado se conserva en tu catálogo y no se puede editar. Restauralo para volver a tenerlo vigente: vuelve sin ofrecerse.'
 // L18/S8.4: the offer is the one thing a transmission enables, and the screen says so instead of
 // offering. It is the copy the gate keeps, in the reading that is being shown.
-const NO_LIVE_OFFER = 'No hay un live en curso, así que nada se puede ofrecer: la oferta se decide en el panel durante un live. Preparar la lista no necesita live.'
 const LIVE_OFFER_NOTE = 'Ofrecer se decide en el panel del live: acá se arma la lista con la que ese live arrancó.'
 // The two readings of the rail's empty state, and what happens when a transmission ends (S1, S8.3).
 const LIVE_LANE_EMPTY = 'La lista de este live está vacía: marcá productos en la tabla y sumalos con la barra de acciones.'
-const PREPARED_LANE_EMPTY = 'Tu lista live está vacía: enviá productos del catálogo y el próximo live arranca con ellos.'
+const PREPARED_LANE_EMPTY = 'Tu Lista Productos del Live está vacía: enviá productos del catálogo y el próximo live arranca con ellos.'
 // The rail's copy in its two readings: the list of a transmission, and the shop's prepared one, which
 // is where products are chosen and taken out. Neither promises a manual order.
 const LIVE_NOTE = 'La lista de este live: marcá filas de la tabla y usá la barra de acciones para sumarlas o quitarlas.'
-const PREPARED_NOTE = 'Esta es la lista live de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Marcá filas de la tabla y usá la barra de acciones para enviarlas o quitarlas.'
+const PREPARED_NOTE = 'Esta es la Lista Productos del Live de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Marcá filas de la tabla y usá la barra de acciones para enviarlas o quitarlas.'
 
 // The failure titles, one per transition, so a refusal says which write it was about.
 const SAVE_FAILURE = 'No pudimos guardar el producto'
@@ -84,7 +83,7 @@ const REMOVE_FAILURE = 'No pudimos quitar el producto de la lista'
 // The rail's three titles: the live's list, the shop's prepared one, and neither claim while the list
 // is still being read (S8).
 const LIVE_LANE = 'En este live'
-const PREPARED_LANE = 'Lista live'
+const PREPARED_LANE = 'Lista Productos del Live'
 const WAITING_LANE = 'La lista'
 const CATALOGUE_TABLE = 'Productos del catálogo'
 const LIVE_LIST = 'Productos de este live'
@@ -139,7 +138,7 @@ const STATE_LABEL: Record<RowState, string> = {
  * shop's prepared one, and the chip says which list the product is in.
  */
 function stateLabel(state: RowState, live: boolean): string {
-  if (state === 'listed') return live ? 'En este live' : 'En la lista live'
+  if (state === 'listed') return live ? 'En este live' : 'En la lista del live'
   return STATE_LABEL[state]
 }
 
@@ -865,7 +864,9 @@ function LineupRail({ title, live, waiting, count, products, pending, onRemoveEn
             {CLEAR_LIST}
           </Button>
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_NOTE : PREPARED_NOTE}</p>
-          <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_OFFER_NOTE : NO_LIVE_OFFER}</p>
+          {/* With no live the rail says nothing about offering: it already says what the list is
+              for, and the gate is stated where offering happens — the panel's column. */}
+          {live && <p className="text-xs text-pretty text-muted-foreground">{LIVE_OFFER_NOTE}</p>}
         </div>
       </>}
   </section>
