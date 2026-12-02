@@ -422,7 +422,13 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
       </header>
 
 
-      <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
+      {/* The row above the content uses the content's own grid: the search and its filters end where the
+          table ends, «Nuevo» closes that column, and the count sits over the rail it counts for. */}
+      <div className={cn(
+        'grid items-center gap-4 px-4 pt-3',
+        narrow ? 'grid-cols-1' : 'grid-cols-[minmax(0,1fr)_20rem]',
+      )}>
+        <div className="flex flex-wrap items-center gap-1.5">
         <Input
           type="search"
           aria-label="Buscar productos"
@@ -445,17 +451,16 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
             {entry.label}
           </Button>)}
         </div>
-        {/* «Nuevo» and the count travel together to the right, off the filters: creating does not belong
-            with browsing, and the count is still what closes the row. */}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
+          {/* «Nuevo» closes the table's column, at the width the table ends: it is neither glued to the
+              filters nor pushed onto the rail's side. */}
+          <Button size="sm" className="ml-auto" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
             <PlusIcon aria-hidden="true" />
             Nuevo
           </Button>
-          {!catalogueWaiting && <span className="text-xs text-muted-foreground tabular-nums">
-            {counted(visible.length, rows.length)}
-          </span>}
         </div>
+        {!catalogueWaiting && <span className="text-right text-xs text-muted-foreground tabular-nums">
+          {counted(visible.length, rows.length)}
+        </span>}
       </div>
 
       {/* The artboard's tradeoff, stated instead of hidden: the table and the rail need width, so below

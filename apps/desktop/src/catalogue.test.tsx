@@ -461,7 +461,7 @@ describe('catálogo — la barra de herramientas', () => {
 
   // The human's correction: «Nuevo» is not glued to the filters. It and the count travel together to the
   // right — with air off the chips and the count still last — instead of the button sitting after them.
-  it('arrastra «Nuevo» y el conteo a la derecha, con el conteo al final', () => {
+  it('cierra la columna de la tabla con «Nuevo» y pone el conteo sobre el riel', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
@@ -473,14 +473,11 @@ describe('catálogo — la barra de herramientas', () => {
     // In this order: the filters, «Nuevo», and the count last.
     expect(filters.compareDocumentPosition(nuevo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(nuevo.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // «Nuevo» and the count are one group pushed to the right, so the button leaves the chips alone.
-    const trailing = nuevo.parentElement as HTMLElement
-    expect(trailing).toBe(count.parentElement)
-    expect(trailing.className.split(/\s+/)).toContain('ml-auto')
-    // The air between the two is the row's own spacing, not a value of its own.
-    expect(trailing.className.split(/\s+/)).toContain('gap-2')
-    expect(nuevo.className).not.toContain('ml-auto')
-    expect(count.className).not.toContain('ml-auto')
+    // «Nuevo» ends the table's column on its own, pushed away from the chips, and the count lives in
+    // the rail's column — the row above the content shares the content's grid.
+    expect(nuevo.className).toContain('ml-auto')
+    expect(nuevo.parentElement).not.toBe(count.parentElement)
+    expect(count.className).toContain('text-right')
   })
 
   // A search that finds nothing is not an empty catalogue, and it says which of the two it is.
