@@ -23,7 +23,10 @@ const INGEST_CHANNELS = [
   'livefy:ingest-pending',
   'livefy:ingest-ack',
   'livefy:ingest-sessions',
+  'livefy:ingest-readers',
 ]
+// The ingest channels that take no argument at all.
+const INGEST_BARE_CHANNELS = ['livefy:ingest-sessions', 'livefy:ingest-readers']
 
 // A session id the double never produces: used where the shape has to be checked, not the file.
 const STRANGER = '11111111-1111-4111-8111-111111111111'
@@ -190,7 +193,7 @@ it('refuses every ingest channel for an untrusted sender', async () => {
   for (const channel of INGEST_CHANNELS) {
     const handler = h.handlers.get(channel)
     expect(handler, channel).toBeTypeOf('function')
-    const payload = channel === 'livefy:ingest-sessions' ? [] : [request]
+    const payload = INGEST_BARE_CHANNELS.includes(channel) ? [] : [request]
     for (const event of [
       // Not the renderer this window registered.
       { sender: {}, senderFrame: frame },
@@ -264,6 +267,143 @@ it('answers an empty pending list before a batch was ever written', async () => 
   const { session } = await h.start()
   expect(await h.invoke('livefy:ingest-pending', { session })).toEqual([])
   expect(await h.invoke('livefy:ingest-sessions')).toEqual([])
+})
+
+// S7 (T4): liveness is the reader, not the outbox. `livefy:ingest-sessions` answers what still
+// needs replaying — it is empty during a healthy reading and non-empty after a crash — so the
+// stale-reading heal cannot read it. This channel answers who is reading now.
+it('answers only the sessions a reader is actually reading with', async () => {
+  const h = await booted()
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+
+  const { session } = await h.start()
+  // A fresh reading has nothing waiting to be replayed, and is still a reader: the two questions
+  // have opposite answers here, which is why one cannot stand in for the other.
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: null }])
+
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+
+  // A stopped socket is not a reader any more, and its rows are still there to replay.
+  h.appendStored(session, [{ event: 'chat', comment: 'hola' }])
+  await h.invoke('livefy:ingest-stop', { session })
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([
+    { session, liveId: 'live-42', count: 1 },
+  ])
+  // The old observable behaviour is unchanged: a stop still publishes the `idle` status.
+  expect(h.window().webContents.send).toHaveBeenCalledWith('livefy:ingest-status', {
+    session,
+    state: 'idle',
+    buffered: 1,
+  })
+})
+
+it('stops answering for the readers of a closing window, and keeps their rows', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  h.appendStored(session, [{ event: 'chat', comment: 'hola' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+
+  // The reader goes with the window that owned it; the row stays for the next one to replay.
+  h.window().listeners.closed()
+
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([{ session, liveId: 'live-42', count: 1 }])
+})
+
+// S7 (T4): a socket that died is not a reading. The stream keeps saying why it failed — the rail
+// needs that — but the heal must not read the dead handle as «somebody is still reading».
+it('drops a reader whose socket died, while the status stream still reports the failure', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+
+  // The vendor closed the socket: the reader is finished for good.
+  h.sockets[0].emit('close', { code: 1006 })
+  await settle()
+
+  expect(h.window().webContents.send).toHaveBeenCalledWith('livefy:ingest-status', {
+    session,
+    state: 'failed',
+    reason: 'socket closed (code 1006)',
+    buffered: 0,
+  })
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+})
+
+// Known duplication, deliberately documented: a start registers its own session and leaves whatever
+// reader existed before alone (base behaviour). Releasing the previous one is not safe while a reader
+// can still be inside `connect()`: its continuation builds a socket nobody holds. A future unit that
+// fixes the reader's lifecycle will change this test on purpose.
+it('lists a replaced-but-still-alive reading alongside the new one', async () => {
+  const h = await booted()
+  const first = await h.start('paraiso.kawaiistore', 'first-ticket')
+  await h.invoke('livefy:ingest-attach', { session: first.session, liveId: 'live-1' })
+  h.appendStored(first.session, [{ event: 'chat', comment: 'hola' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session: first.session, liveId: 'live-1' }])
+
+  const second = await h.start('otro.canal', 'second-ticket')
+  await settle()
+
+  // Both readings are alive, so both are listed: main does not stop the old reader on a new start.
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([
+    { session: first.session, liveId: 'live-1' },
+    { session: second.session, liveId: null },
+  ])
+  expect(h.sockets[0].closed).toBe(false)
+  // What the first session wrote is still reported for the replay, beside the second one.
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([
+    { session: first.session, liveId: 'live-1', count: 1 },
+  ])
+})
+
+// S7 (T4): a reading the vendor ended is finished for good, so it is not a live reader. `idle`
+// never reaches this channel: a stopped session's handle is cleared by `livefy:ingest-stop`, and
+// `unsupported` is a renderer-side state with no reader in main at all.
+it('stops counting a reading the vendor ended', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  h.sockets[0].emit('open')
+  await settle()
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+
+  // The vendor announces the end inside the stream. The frame goes out with the batch, so the
+  // writer's ack is what lets the reader close the reading for good.
+  h.sockets[0].emit('message', { data: JSON.stringify({ event: 'streamEnd', data: {} }) })
+  await settle()
+  const batches = h.window().webContents.send.mock.calls.filter(([channel]) => channel === 'livefy:ingest-batch')
+  expect(batches).toHaveLength(1)
+  await h.invoke('livefy:ingest-ack', { session, through: batches[0][1].n })
+  await settle()
+
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+})
+
+// The replay bookkeeping only: no assertion here depends on a start releasing the previous reader.
+it('answers a second stop and a stop of an adopted session with nothing, keeping the replay list', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  h.appendStored(session, [{ event: 'chat', comment: 'hola' }])
+
+  expect(await h.invoke('livefy:ingest-stop', { session })).toBeUndefined()
+  // Stopping again is a no-op, not an error and not a deletion.
+  expect(await h.invoke('livefy:ingest-stop', { session })).toBeUndefined()
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([{ session, liveId: 'live-42', count: 1 }])
+
+  // The window goes; the session is adopted from disk on the next call, without a reader.
+  h.window().listeners.closed()
+  expect(await h.invoke('livefy:ingest-stop', { session })).toBeUndefined()
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([{ session, liveId: 'live-42', count: 1 }])
+  expect(await h.invoke('livefy:ingest-pending', { session })).toEqual([
+    { n: 1, at: expect.any(Number), frames: [{ event: 'chat', comment: 'hola' }], liveId: 'live-42' },
+  ])
 })
 
 it('persists the attachment and reports it with the batches it owns', async () => {
@@ -414,7 +554,7 @@ it('exposes the ingest bridge and one subscription for the three push channels',
 
   const [name, api] = exposeInMainWorld.mock.calls.at(-1)
   expect(name).toBe('livefyIngest')
-  expect(Object.keys(api)).toEqual(['start', 'attach', 'stop', 'pending', 'ack', 'sessions', 'onEvent'])
+  expect(Object.keys(api)).toEqual(['start', 'attach', 'stop', 'pending', 'ack', 'sessions', 'readers', 'onEvent'])
 
   const request = { session: STRANGER, liveId: 'live-1', through: 3 }
   for (const [method, channel] of [
@@ -431,6 +571,10 @@ it('exposes the ingest bridge and one subscription for the three push channels',
   invoke.mockClear()
   api.sessions('untrusted-argument')
   expect(invoke).toHaveBeenCalledWith('livefy:ingest-sessions')
+
+  invoke.mockClear()
+  api.readers('untrusted-argument')
+  expect(invoke).toHaveBeenCalledWith('livefy:ingest-readers')
 
   const listener = vi.fn()
   const unsubscribe = api.onEvent(listener)

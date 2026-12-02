@@ -36,11 +36,22 @@ const ingestFunctions = {
   withdraw: makeFunctionReference<'mutation', { liveId: string; deletedIds: string[] }, unknown>('liveIngest:withdraw'),
 }
 
+/** The readings main is actually reading with (S7, T4). `null` is «unknown», never «none». */
+export type IngestReaders = { session: string; liveId: string | null }[]
+
 /** What the power control drives, and what a surface may paint about the reading. */
 export type LiveIngest = {
   start: () => Promise<void>
   stop: () => Promise<void>
   status: IngestStatus
+  /**
+   * The readings main is reading with right now, or `null` when this renderer cannot tell: no
+   * shell, a main process older than this build, or a call that failed. `null` is «unknown» and
+   * never «nobody is reading»: a caller that heals on an unknown answer would close somebody
+   * else's live from a browser tab. This is the only honest answer to «is somebody reading?» — the
+   * hook starts at `idle` on every mount, and `sessions()` reports the pending outbox instead (S7).
+   */
+  readers: () => Promise<IngestReaders | null>
 }
 
 /** No main process, no reading: the one state this side of the bridge can state on its own. */
@@ -99,5 +110,21 @@ export function useLiveIngest(): LiveIngest {
     await bridge.stop()
   }, [bridge])
 
-  return { start, stop, status }
+  const readers = useCallback(async (): Promise<IngestReaders | null> => {
+    const bridge = transport
+    const ask = bridge?.readers
+    // No shell, or a preload older than this renderer: the answer is unknown, not empty. An empty
+    // answer licenses closing a transmission, and guessing it here would close the shop's live from
+    // a browser tab that cannot see main at all (S7).
+    if (bridge === undefined || typeof ask !== 'function') return null
+    try {
+      const answer = await ask.call(bridge)
+      return Array.isArray(answer) ? answer : null
+    } catch {
+      // A call that failed is unknown too: nothing here may throw, and nothing may pretend to know.
+      return null
+    }
+  }, [transport])
+
+  return { start, stop, status, readers }
 }

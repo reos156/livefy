@@ -38,6 +38,9 @@ contextBridge.exposeInMainWorld('livefyIngest', {
   pending: request => ipcRenderer.invoke('livefy:ingest-pending', request),
   ack: request => ipcRenderer.invoke('livefy:ingest-ack', request),
   sessions: () => ipcRenderer.invoke('livefy:ingest-sessions'),
+  // S7 (T4): the sessions main is reading with right now, which is what a freshly mounted panel
+  // asks before it decides a transmission has nobody behind it.
+  readers: () => ipcRenderer.invoke('livefy:ingest-readers'),
   onEvent: listener => {
     const forwards = INGEST_EVENTS.map(([channel, type]) => {
       const forward = (_event, payload) => listener({ channel: type, ...payload })

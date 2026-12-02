@@ -164,6 +164,23 @@ function ingestStatusOf(entry) {
   }
 }
 
+// S7 (T4): the states in which a reader is still trying to read. `connecting`, `reading`,
+// `reconnecting` and `paused` count — a first socket, a reading one, a retry and a buffer pause all
+// have somebody behind them. `failed`, `ended` and `unsupported` are finished for good, and `idle`
+// is a socket nobody is using, so a dead handle stops counting the moment the reader's own status
+// says so. The state lives in the reader: this reads it instead of keeping a second copy.
+const LIVE_READER_STATES = new Set(['connecting', 'reading', 'reconnecting', 'paused'])
+
+function isLiveReader(entry) {
+  if (entry.reader === null) return false
+  try {
+    return LIVE_READER_STATES.has(entry.reader.status().state)
+  } catch {
+    // A reader that cannot answer its own status cannot be called alive.
+    return false
+  }
+}
+
 /**
  * The status the reader reports, forwarded to the window that owns the session whenever it
  * changes. The reader has no subscription of its own, so the transitions that matter are the
@@ -511,7 +528,14 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
     if (entry.reader === null) return undefined
     // The outbox is left open and untouched: the batches already written are still there to
     // replay, and this session can still be read and acknowledged while it is stopped.
-    return entry.reader.stop().then(() => { scheduleIngestStatus(entry) })
+    const reader = entry.reader
+    return reader.stop().then(() => {
+      // The stop still publishes the `idle` status the window read before this change.
+      publishIngestStatus(entry)
+      // S7 (T4): a stopped socket is not a reader. `livefy:ingest-readers` answers who is reading
+      // right now, so the handle goes once its stop ran; pending and ack keep working without it.
+      if (entry.reader === reader) entry.reader = null
+    })
   })
   ipcMain.handle('livefy:ingest-pending', (event, ...args) => {
     requireRenderer(event)
@@ -528,6 +552,18 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
     requireRenderer(event)
     if (args.length) throw new Error('Denied')
     return listIngestSessions()
+  })
+  // S7 (T4): the reading the heal asks about. `sessions` answers what still needs replaying — it
+  // includes rows a crashed run left behind and omits a healthy reading whose outbox is empty — so
+  // it can never say whether somebody is reading. This does: a session whose reader is still trying
+  // is a live reading; a failed socket is not, so a stale `connected` live can still be healed. A
+  // renderer that just mounted reads it from here instead of inferring it.
+  ipcMain.handle('livefy:ingest-readers', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length) throw new Error('Denied')
+    return [...ingestEntries.values()]
+      .filter(isLiveReader)
+      .map(entry => ({ session: entry.session, liveId: entry.liveId }))
   })
   createWindow()
   app.on('activate', () => {
@@ -557,6 +593,7 @@ app.on('will-quit', () => {
   ipcMain.removeHandler('livefy:ingest-pending')
   ipcMain.removeHandler('livefy:ingest-ack')
   ipcMain.removeHandler('livefy:ingest-sessions')
+  ipcMain.removeHandler('livefy:ingest-readers')
   protocol.unhandle('livefy')
 })
 app.on('window-all-closed', () => {

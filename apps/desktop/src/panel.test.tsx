@@ -44,6 +44,16 @@ const state = vi.hoisted(() => ({
   stopReads: 0,
   // Issue #60: how many times the main-process reader was asked for a socket.
   ingestStarts: 0,
+  // S7 (T4): what `livefyIngest.readers()` answers. A session main is reading with is the only
+  // proof that the transmission still has a reader; an empty list is the only thing that
+  // licenses the stale-reading heal.
+  readers: [] as { session: string; liveId: string | null }[],
+  // The reader query failing, which is an unknown answer and never «nobody is reading».
+  readersReject: false,
+  // An answer that is not a list at all: also unknown, never an empty list.
+  readersGarbage: false,
+  // Holds the reader query open so a test can read the heal while the answer is in flight.
+  holdReaders: null as Promise<void> | null,
   // T6 (issue #60): the public write path the renderer uses for the reading. `opens` counts the
   // transmissions it opened and `appends` keeps the batches, so a test can read what was written.
   opens: 0,
@@ -261,6 +271,10 @@ afterEach(() => {
     shopReconnectRequired: false,
     shopCurrency: 'COP',
     stopReads: 0,
+    readers: [] as { session: string; liveId: string | null }[],
+    readersReject: false,
+    readersGarbage: false,
+    holdReaders: null as Promise<void> | null,
     opens: 0,
     appends: [],
     products: [] as ProductView[] | undefined,
@@ -311,10 +325,14 @@ function bridgeStub(mountFails = false) {
   return { api, calls, emit: (status: LiveSurfaceStatus) => emit?.(status) }
 }
 
-function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = NO_LIVE, onOpenProducts, onEditStore }: {
+function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = NO_LIVE, withIngest = true, onOpenProducts, onEditStore }: {
   mountFails?: boolean
   handle?: string | null
   feed?: LiveFeed
+  // S7 (T4): the browser build has no preload bridge at all. The harness can mount the panel the
+  // way the web app does, so the heal's behaviour without `window.livefyIngest` is proven and not
+  // assumed.
+  withIngest?: boolean
   // P3 (issue #76), L3: the way to the catalogue the panel hands the column, which is the same
   // callback the sidebar receives.
   onOpenProducts?: () => void
@@ -327,7 +345,8 @@ function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = 
   // T6/T7 (issue #60): the reading main hands over. The stub answers the IPC contract the preload
   // bridge exposes, so the power control drives it exactly as it drives the real one.
   const ingest = ingestStub()
-  window.livefyIngest = ingest.api
+  if (withIngest) window.livefyIngest = ingest.api
+  else delete window.livefyIngest
   state.stats = stats
   state.shopHandle = handle
   state.feed = feed
@@ -362,6 +381,14 @@ function ingestStub() {
     pending: vi.fn(async (_args: { session: string }): Promise<{ n: number; at: number; frames: string[]; liveId?: string }[]> => []),
     ack: vi.fn(async (_args: { session: string; through: number }): Promise<void> => {}),
     sessions: vi.fn(async (): Promise<{ session: string; liveId?: string; count: number }[]> => []),
+    // S7 (T4): the sessions main is actually reading with. Read from `state` when asked, so a test
+    // can change the answer between a mount and a remount, the way a reader that never stopped is.
+    readers: vi.fn(async (): Promise<{ session: string; liveId: string | null }[]> => {
+      if (state.holdReaders) await state.holdReaders
+      if (state.readersReject) throw new Error('Denied')
+      if (state.readersGarbage) return undefined as unknown as { session: string; liveId: string | null }[]
+      return state.readers
+    }),
     onEvent: (next: Listener) => {
       listener = next
       return () => {
@@ -1654,22 +1681,148 @@ describe('panel — the live card regions', () => {
   // the rail would show those old comments as if they were arriving. It closed silently once
   // because it was gated on the dashboard's `liveConnection`, which is always null — this test is
   // what keeps it honest.
+  // S7 (T4): what licenses closing it is an empty answer from the main process, not this renderer's
+  // hook state, and one mount closes the transmission at most once.
   it('closes a transmission left running by a run that ended without the power control', async () => {
     state.stopReads = 0
-    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
 
+    await act(async () => {})
+
+    expect(ingest.api.readers).toHaveBeenCalled()
+    expect(state.stopReads).toBe(1)
+
+    // The same mount never heals twice, even if the feed flaps and comes back `connected`.
+    state.feed = readingFeed({ live: liveOf({ status: 'reconnecting' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+    state.feed = readingFeed({ live: liveOf({ status: 'connected' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
     expect(state.stopReads).toBe(1)
   })
 
-  it('leaves a transmission that is not running alone', async () => {
+  // S7 (T4), the defect itself: `private-access.tsx` unmounts the panel while `useConvexAuth`
+  // reports `isLoading || isRefreshing`, with no click at all. The reading lives in the main process
+  // and keeps its socket, so a renderer that just mounted is not «nobody is reading».
+  it('leaves a transmission alone when a reading session is still alive in the main process', async () => {
     state.stopReads = 0
-    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    const first = renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(first.ingest.api.start).toHaveBeenCalledTimes(1)
+
+    // The reading survives the unmount: main still answers with the session it is reading with.
+    state.readers = [{ session: 's1', liveId: '7711752005601594113' }]
+    first.view.unmount()
+
+    const second = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+
+    expect(second.ingest.api.readers).toHaveBeenCalled()
+    expect(state.stopReads).toBe(0)
+    // The remounted panel only looked: it did not open a second reader.
+    expect(second.ingest.api.start).not.toHaveBeenCalled()
+  })
+
+  // S7 (T4): the attempt is claimed before the await, so a feed that flaps and comes back
+  // `connected` while the answer is in flight still asks main once and heals once.
+  it('asks main once and heals once when the feed flaps before the answer arrives', async () => {
+    state.stopReads = 0
+    let release: () => void = () => {}
+    state.holdReaders = new Promise<void>(resolve => { release = resolve })
+    const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+    expect(ingest.api.readers).toHaveBeenCalledTimes(1)
+
+    state.feed = readingFeed({ live: liveOf({ status: 'reconnecting' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+    state.feed = readingFeed({ live: liveOf({ status: 'connected' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+
+    release()
+    await act(async () => {})
+
+    expect(ingest.api.readers).toHaveBeenCalledTimes(1)
+    expect(state.stopReads).toBe(1)
+  })
+
+  // S7 (T4): the question is «is anybody reading?», not «is anybody reading this live?». A reader
+  // on another live is still a reader, and closing this transmission is not the heal's call.
+  it('leaves the transmission alone when the only reader is on another live', async () => {
+    state.stopReads = 0
+    state.readers = [{ session: 's9', liveId: 'another-live' }]
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+
+    await act(async () => {})
+
+    expect(ingest.api.readers).toHaveBeenCalled()
+    expect(state.stopReads).toBe(0)
+  })
+
+  // S7 (T4): `reconnecting` is a transmission the backend calls connected; with no reader behind
+  // it, it is exactly the stale row the heal exists for.
+  it('closes a reconnecting transmission nobody is reading', async () => {
+    state.stopReads = 0
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'reconnecting' }) }) })
+
+    await act(async () => {})
+
+    expect(ingest.api.readers).toHaveBeenCalled()
+    expect(state.stopReads).toBe(1)
+  })
+
+  // S7 (T4): a rejected reader query is an unknown answer, not an empty one. The baseline is to
+  // leave the transmission alone; the call is guarded so it never throws.
+  it('leaves the transmission alone when the reader query fails', async () => {
+    state.stopReads = 0
+    state.readersReject = true
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+
+    await act(async () => {})
+
+    expect(ingest.api.readers).toHaveBeenCalled()
+    expect(state.stopReads).toBe(0)
+  })
+
+  // S7 (T4): an answer that is not a list is unknown too, not empty: the main process answered
+  // something this build cannot read, so nothing may be closed on the strength of it.
+  it('treats a non-list answer as unknown and emits nothing', async () => {
+    state.stopReads = 0
+    state.readersGarbage = true
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+
+    await act(async () => {})
+
+    expect(ingest.api.readers).toHaveBeenCalled()
+    expect(state.stopReads).toBe(0)
+  })
+
+  // S7 (T4): the browser build has no preload bridge at all, so its answer is unknown, not empty.
+  // Nothing is emitted there — the baseline — because a second client closing the shop's live is
+  // the failure this unit exists to avoid.
+  it('emits nothing on the web build, where there is no main process to ask', async () => {
+    state.stopReads = 0
+    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }), withIngest: false })
 
     await act(async () => {})
 
     expect(state.stopReads).toBe(0)
+  })
+
+  it('leaves a transmission that is not running alone', async () => {
+    state.stopReads = 0
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+
+    await act(async () => {})
+
+    expect(state.stopReads).toBe(0)
+    // Nothing was asked: a transmission nobody is running is not the heal's business.
+    expect(ingest.api.readers).not.toHaveBeenCalled()
   })
 
   // Issue #60: the reading starts with the power control and nowhere else. A panel that merely

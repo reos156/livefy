@@ -470,20 +470,33 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   const list = useRef<HTMLUListElement | null>(null)
 
   // A transmission left `connected` by a run that ended without the power control — the app closed
-  // from a terminal, the machine crashed — is not a reading. Nothing is reading when this panel
-  // mounts, so the row is closed once and the rail says the reading stopped instead of presenting
-  // old comments as live. It reads the same status the rail renders: the dashboard's own
-  // `liveConnection` is always null and would never have fired.
+  // from a terminal, the machine crashed — is not a reading, and the rail would present its old
+  // comments as if they were arriving. It reads the same status the rail renders: the dashboard's
+  // own `liveConnection` is always null and would never have fired.
+  //
+  // S7 (T4): what licenses closing it is main having no reader, never this renderer's hook. The
+  // hook starts at `idle` on every mount, so a panel remounted while a reading runs —
+  // `private-access.tsx` unmounts it whenever `useConvexAuth` reports `isLoading || isRefreshing` —
+  // used to read as «nobody is reading» and closed the operator's live with no click at all.
   const stopStale = useMutation(liveFeedFunctions.stopReading)
   const healed = useRef(false)
   const feedStatus = feed?.live?.status
-  const ingestIdle = ingest.status.state === 'idle'
+  const readersOf = ingest.readers
   useEffect(() => {
-    if (healed.current || !ingestIdle) return
+    if (healed.current) return
     if (feedStatus !== 'connected' && feedStatus !== 'reconnecting') return
+    // Claimed before the look, so one mount heals a transmission at most once even if the feed
+    // flaps back to `connected` before the answer arrives.
     healed.current = true
-    void stopStale({}).catch(() => undefined)
-  }, [ingestIdle, feedStatus, stopStale])
+    void (async () => {
+      const readers = await readersOf()
+      // `null` is an unknown answer — no shell, a main process older than this build, a call that
+      // failed — and the baseline is to leave the transmission alone. Only a list main actually
+      // answered may say nobody is reading, and a reader anywhere in it is a live reading.
+      if (readers === null || readers.length > 0) return
+      await stopStale({}).catch(() => undefined)
+    })()
+  }, [feedStatus, stopStale, readersOf])
 
   const state = railStateOf(feed)
   const live = feed?.live ?? null
