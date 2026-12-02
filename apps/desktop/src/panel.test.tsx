@@ -60,10 +60,13 @@ const state = vi.hoisted(() => ({
   // control asked, not that a deployment ran it. Each stub also mutates `products` the way the
   // mutation would, so the next render reads the effect instead of a stale list.
   creates: [] as ProductInput[],
+  // T2 (S2, S6): the row editor saves through the catalogue's own `products:update`, so the suite records
+  // that write the way it records the other three.
+  updates: [] as (ProductInput & { productId: string })[],
   activations: [] as string[],
   deactivations: [] as string[],
   // The refusal the next catalogue write answers with, or `null` for a write that goes through.
-  productRejection: null as null | { on: 'create' | 'activate' | 'deactivate'; code: string },
+  productRejection: null as null | { on: 'create' | 'update' | 'activate' | 'deactivate'; code: string },
   // Holds a create open so the pending state can be read while it is in flight.
   holdProduct: null as Promise<void> | null,
 }))
@@ -167,6 +170,17 @@ vi.mock('convex/react', () => {
         }
         return created
       }
+      if (name === 'products:update') {
+        state.updates.push(args as unknown as ProductInput & { productId: string })
+        if (state.productRejection?.on === 'update') throw refused(state.productRejection.code)
+        const { productId, ...input } = args as unknown as ProductInput & { productId: string }
+        // The backend answers the stored row, and the column reads the list it subscribes to: both views
+        // move together, exactly as they do after the catalogue's own save.
+        const written = (row: ProductView): ProductView => row.productId === productId ? { ...row, ...input } : row
+        if (state.products !== undefined) state.products = state.products.map(written)
+        if (state.lineup !== undefined) state.lineup = { liveId: state.lineup.liveId, items: state.lineup.items.map(written) }
+        return state.products?.find(row => row.productId === productId) ?? null
+      }
       if (name === 'products:activate') {
         const { productId } = args as unknown as { productId: string }
         state.activations.push(productId)
@@ -252,6 +266,7 @@ afterEach(() => {
     products: [] as ProductView[] | undefined,
     lineup: { liveId: null, items: [] } as LineupView | undefined,
     creates: [],
+    updates: [],
     activations: [],
     deactivations: [],
     productRejection: null,
@@ -296,13 +311,15 @@ function bridgeStub(mountFails = false) {
   return { api, calls, emit: (status: LiveSurfaceStatus) => emit?.(status) }
 }
 
-function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = NO_LIVE, onOpenProducts }: {
+function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = NO_LIVE, onOpenProducts, onEditStore }: {
   mountFails?: boolean
   handle?: string | null
   feed?: LiveFeed
   // P3 (issue #76), L3: the way to the catalogue the panel hands the column, which is the same
   // callback the sidebar receives.
   onOpenProducts?: () => void
+  // S1 (T1): the way to the shop screen, so a test can prove a locked item never reaches its host.
+  onEditStore?: () => void
 } = {}) {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   const bridge = bridgeStub(mountFails)
@@ -315,7 +332,7 @@ function renderWithSurface({ mountFails = false, handle = 'mundokawaii', feed = 
   state.shopHandle = handle
   state.feed = feed
   state.ingestStarts = 0
-  const view = render(<Panel onEditStore={() => {}} onOpenProducts={onOpenProducts} />)
+  const view = render(<Panel onEditStore={onEditStore ?? (() => {})} onOpenProducts={onOpenProducts} />)
   return { ...bridge, ingest, view }
 }
 
@@ -360,6 +377,10 @@ function describedText(control: HTMLElement): string {
   expect(id).toBeTruthy()
   return document.getElementById(id as string)?.textContent ?? ''
 }
+
+// Intl groups the Colombian way with a non-breaking space after the symbol; the assertions read it as an
+// ordinary space so they fail on the number, not on the ICU version.
+const plain = (value: string) => value.replace(/\u00a0/g, ' ')
 
 describe('panel — the empty three-column dashboard', () => {
   it('waits on the dashboard query without painting the panel', () => {
@@ -957,11 +978,11 @@ describe('panel — the live surface', () => {
 
   // A move is not a resize: collapsing the sidebar shifts the live column by the sidebar
   // width without changing the column's own width, so `ResizeObserver` never fires and the
-  // guest would keep painting at the origin it had. The toggle has to re-report.
+  // guest would keep painting at the origin it had. The toggle has to re-report. No live is
+  // ordered here on purpose: with a reading in progress the rail is retracted by the live (T1, S1),
+  // which its own test covers, and this one is about the operator's toggle.
   it('re-reports the rectangle when the sidebar collapses, which moves the column without resizing it', async () => {
     const bridge = renderWithSurface()
-
-    await orderLive()
     const reported = bridge.api.setBounds.mock.calls.length
 
     fireEvent.click(within(screen.getByRole('complementary', { name: 'Principal' })).getByRole('button', { name: 'Contraer barra lateral' }))
@@ -2189,20 +2210,34 @@ describe('panel — the products column', () => {
     expect(screen.getAllByText('Vestido midi satinado')).toHaveLength(1)
   })
 
-  // S3 (P3, L3): editing belongs to the catalogue. The column keeps a way there instead of a form,
-  // over the callback the panel already threads for the create gate — no second mechanism.
-  it('has no «Editar» and takes the operator to the catalogue instead', async () => {
+  // S2 (L7): the ficha of the product on offer has one action — the one that takes it out of the air —
+  // and no way to edit, neither a form nor a door. The products that are not on offer unfold their
+  // fields in their own row instead, which the tests below cover.
+  it('offers no edit on the product on offer, and one trigger per row that is not', async () => {
     const onOpenProducts = vi.fn()
     await readingPanel(catalogue(), { onOpenProducts })
 
     const card = ficha() as HTMLElement
-    // No edit action and no edit form: nothing in the column can change a product's fields.
-    expect(within(card).queryByRole('button', { name: 'Editar' })).toBeNull()
-    expect(screen.queryByRole('form', { name: 'Editar producto' })).toBeNull()
-    expect(screen.queryByLabelText('Precio')).toBeNull()
+    // Not a disabled button: the action is not there.
+    expect(within(card).queryByRole('button', { name: /^Editar/ })).toBeNull()
+    expect(within(card).queryByRole('button', { name: 'Editar en el catálogo' })).toBeNull()
+    expect(within(card).getByRole('button', { name: 'Dejar de ofrecer' })).toBeTruthy()
+    expect(within(card).queryByRole('textbox')).toBeNull()
 
-    fireEvent.click(within(card).getByRole('button', { name: 'Editar en el catálogo' }))
-    expect(onOpenProducts).toHaveBeenCalledOnce()
+    // One icon trigger per row of «Otros productos», named after its product, closed, and pointing at the
+    // block it unfolds (T2.2, S4).
+    const rows = within(otherProducts()).getAllByRole('listitem')
+    expect(rows).toHaveLength(2)
+    for (const [index, name] of ['Blusa oversize en lino', 'Jean mom fit tiro alto'].entries()) {
+      const trigger = within(rows[index]).getByRole('button', { name: `Editar ${name}` }) as HTMLButtonElement
+      expect(trigger.getAttribute('aria-expanded')).toBe('false')
+      expect(trigger.getAttribute('aria-controls')).toBeTruthy()
+      // Closed, there is no block to unfold yet.
+      expect(document.getElementById(trigger.getAttribute('aria-controls') as string)).toBeNull()
+    }
+    // Nothing left the panel to get here.
+    expect(onOpenProducts).not.toHaveBeenCalled()
+    expect(state.updates).toEqual([])
   })
 
   // S9.3 (L13), the human's words: «mientras no haya un live no puede haber un producto ofreciendose».
@@ -2629,5 +2664,320 @@ describe('panel — the products column', () => {
       view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
     })
     expect(createButton().disabled).toBe(false)
+  })
+
+  /** The block one row unfolds, found through the trigger's own `aria-controls`. */
+  function rowEditor(name: string): HTMLElement | null {
+    const trigger = within(otherProducts()).getByRole('button', { name: new RegExp(`(Editar|Contraer la edición de) ${name}$`) })
+    return document.getElementById(trigger.getAttribute('aria-controls') as string)
+  }
+
+  // S2 (L7), the human's correction: «Quiero que se despliegue hacia abajo del producto los campos a
+  // editar y cuando le de guardar se retraiga y listo sin perder foco sin tapar nada». The fields unfold
+  // inside the row, with the copy of the approved artboard, and nothing covers the panel.
+  it('unfolds the fields inside the row, with the copy of the artboard, and puts the focus in the first one', async () => {
+    const onOpenProducts = vi.fn()
+    await readingPanel(catalogue(), { onOpenProducts })
+
+    const row = within(otherProducts()).getAllByRole('listitem')[0]
+    const trigger = within(row).getByRole('button', { name: 'Editar Blusa oversize en lino' }) as HTMLButtonElement
+    fireEvent.click(trigger)
+
+    const editor = rowEditor('Blusa oversize en lino') as HTMLElement
+    expect(editor).toBeTruthy()
+    // Inside the row and below the name/price line: it grew, it did not float over the panel.
+    expect(row.contains(editor)).toBe(true)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    // No overlay and no modal: the rows below are still there, they only moved down.
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(within(otherProducts()).getAllByRole('listitem')).toHaveLength(2)
+
+    const form = within(editor).getByRole('form', { name: 'Editar Blusa oversize en lino' })
+    for (const label of ['Nombre', 'Descripción', 'Precio', 'Cantidad']) {
+      expect(within(form).getByLabelText(label)).toBeTruthy()
+    }
+    // S4: the copy of the approved artboard, verbatim, and the two actions in that order.
+    expect(plain(editor.textContent)).toContain('En pesos, sin decimales. La moneda la define tu tienda.')
+    expect(plain(editor.textContent)).toContain('Unidades en mano: un número entero, cero o más.')
+    expect(plain(editor.textContent)).toContain('COP')
+    expect(within(editor).getByRole('button', { name: 'Cancelar' })).toBeTruthy()
+    expect(within(editor).getByRole('button', { name: 'Guardar cambios' })).toBeTruthy()
+
+    // The fields open on the stored product, in the notation the parsers read.
+    expect((within(form).getByLabelText('Nombre') as HTMLInputElement).value).toBe('Blusa oversize en lino')
+    expect((within(form).getByLabelText('Precio') as HTMLInputElement).value).toBe('89.900')
+    expect((within(form).getByLabelText('Cantidad') as HTMLInputElement).value).toBe('4')
+    // The keyboard lands in the first field, which is where the operator asked to be.
+    expect(document.activeElement).toBe(within(form).getByLabelText('Nombre'))
+    // Unfolding a row never leaves the panel and never writes anything by itself.
+    expect(onOpenProducts).not.toHaveBeenCalled()
+    expect(state.updates).toEqual([])
+  })
+
+  // S2: saving the row writes through the catalogue's mutation, folds the block and gives the focus back
+  // to the trigger of that row.
+  it('saves the row, folds it and returns the focus to its trigger', async () => {
+    await readingPanel(catalogue())
+
+    const trigger = within(otherProducts()).getByRole('button', { name: 'Editar Blusa oversize en lino' }) as HTMLButtonElement
+    fireEvent.click(trigger)
+    const form = within(rowEditor('Blusa oversize en lino') as HTMLElement).getByRole('form', { name: 'Editar Blusa oversize en lino' })
+    fireEvent.change(within(form).getByLabelText('Nombre'), { target: { value: 'Blusa de lino' } })
+    fireEvent.change(within(form).getByLabelText('Descripción'), { target: { value: 'Blanca · tallas S a L' } })
+    fireEvent.change(within(form).getByLabelText('Precio'), { target: { value: '94.900' } })
+    fireEvent.change(within(form).getByLabelText('Cantidad'), { target: { value: '6' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar cambios' }))
+    await act(async () => {})
+
+    // S6: the wire is the catalogue's — integer minor units, the whole count, and no currency (S11).
+    expect(state.updates).toEqual([{
+      productId: 'p2',
+      name: 'Blusa de lino',
+      description: 'Blanca · tallas S a L',
+      priceMinor: 9_490_000,
+      quantity: 6,
+    }])
+    // Folded, the block is gone and its trigger says so — on the same row, which now reads the new name.
+    expect(rowEditor('Blusa de lino')).toBeNull()
+    const closed = within(otherProducts()).getByRole('button', { name: 'Editar Blusa de lino' }) as HTMLButtonElement
+    expect(closed.getAttribute('aria-expanded')).toBe('false')
+    // The focus is back on the control that opened it, not at the top of the column.
+    expect(document.activeElement).toBe(closed)
+  })
+
+  // S2: cancelling does what saving does *without* writing a field.
+  it('cancels without writing, folds the block and returns the focus to its trigger', async () => {
+    await readingPanel(catalogue())
+
+    const trigger = within(otherProducts()).getByRole('button', { name: 'Editar Jean mom fit tiro alto' }) as HTMLButtonElement
+    fireEvent.click(trigger)
+    const form = within(rowEditor('Jean mom fit tiro alto') as HTMLElement).getByRole('form', { name: 'Editar Jean mom fit tiro alto' })
+    fireEvent.change(within(form).getByLabelText('Nombre'), { target: { value: 'Otra cosa' } })
+    fireEvent.change(within(form).getByLabelText('Cantidad'), { target: { value: '99' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Cancelar' }))
+    await act(async () => {})
+
+    expect(state.updates).toEqual([])
+    expect(rowEditor('Jean mom fit tiro alto')).toBeNull()
+    const closed = within(otherProducts()).getByRole('button', { name: 'Editar Jean mom fit tiro alto' }) as HTMLButtonElement
+    expect(closed.getAttribute('aria-expanded')).toBe('false')
+    expect(document.activeElement).toBe(closed)
+
+    // The stored product is untouched: reopening shows it as it was, not what was cancelled.
+    fireEvent.click(closed)
+    const again = within(rowEditor('Jean mom fit tiro alto') as HTMLElement).getByRole('form', { name: 'Editar Jean mom fit tiro alto' })
+    expect((within(again).getByLabelText('Nombre') as HTMLInputElement).value).toBe('Jean mom fit tiro alto')
+    expect((within(again).getByLabelText('Cantidad') as HTMLInputElement).value).toBe('0')
+  })
+
+  // S6: one validation of price, units and currency. The row refuses exactly what the catalogue refuses,
+  // with the backend's sentence, and writes nothing while it does.
+  it('refuses the row’s price with the catalogue’s own sentence and writes nothing', async () => {
+    await readingPanel(catalogue())
+
+    fireEvent.click(within(otherProducts()).getByRole('button', { name: 'Editar Blusa oversize en lino' }))
+    const editor = rowEditor('Blusa oversize en lino') as HTMLElement
+    const form = within(editor).getByRole('form', { name: 'Editar Blusa oversize en lino' })
+    fireEvent.change(within(form).getByLabelText('Precio'), { target: { value: '8,5' } })
+    fireEvent.click(within(form).getByRole('button', { name: 'Guardar cambios' }))
+    await act(async () => {})
+
+    expect(within(editor).getByText(productMessage('product-price-invalid'))).toBeTruthy()
+    expect(state.updates).toEqual([])
+    // The block stays unfolded with what was typed, so the operator can fix it instead of starting over.
+    expect((within(form).getByLabelText('Precio') as HTMLInputElement).value).toBe('8,5')
+  })
+
+  // S3 (T2.6): the panel does not navigate during a live. The door the empty list draws stays on screen —
+  // hiding it would hide the step — disabled and pointing at the reason.
+  it('keeps the empty list’s door from leaving the panel while a live is reading', async () => {
+    const onOpenProducts = vi.fn()
+    // The live's list is empty and the catalogue is not: this is the one door that is on screen while a
+    // transmission is being read.
+    await readingPanel([], { catalogue: catalogue(), onOpenProducts })
+
+    const door = screen.getByRole('button', { name: 'Armar la lista en el catálogo' }) as HTMLButtonElement
+    expect(door.disabled).toBe(true)
+    const reason = document.getElementById(door.getAttribute('aria-describedby') ?? '')
+    expect(reason?.textContent).toContain('Durante el live no se sale del panel')
+
+    fireEvent.click(door)
+    expect(onOpenProducts).not.toHaveBeenCalled()
+  })
+
+  // The same rule for the create gate's door, which is on screen while a live is in progress and not yet
+  // reading: the operator cannot walk out of a live that is connecting either.
+  it('keeps the create gate’s door from leaving the panel while a live is connecting', async () => {
+    const onOpenProducts = vi.fn()
+    state.stats = stats
+    state.products = []
+    state.lineup = { liveId: 'live_1', items: [] }
+    const view = renderWithSurface({ onOpenProducts })
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'connecting', buffered: 0 })
+    })
+
+    const door = screen.getByRole('button', { name: 'Ir al catálogo' }) as HTMLButtonElement
+    expect(door.disabled).toBe(true)
+    const reason = document.getElementById(door.getAttribute('aria-describedby') ?? '')
+    expect(reason?.textContent).toContain('Durante el live no se sale del panel')
+    fireEvent.click(door)
+    expect(onOpenProducts).not.toHaveBeenCalled()
+  })
+})
+
+// S1 (T1), the operator's words: «Durante un live mejor retraemos el panel izquierdo y deshabilitamos las
+// opciones de ese panel porque no le veo mucho sentido a mientras se este en el live navegar por ahi y
+// perder el foco». Walking out of the panel is what closed the live before (S3), so during a live the rail
+// retracts, its three destinations stay on screen and cannot be used, and the reason is reachable from the
+// keyboard — the only things left working on it are the ones that do not navigate.
+describe('panel — the rail is locked while a live reads', () => {
+  // S4: the reason the approved artboard fixes, verbatim.
+  const LOCKED = 'No disponible durante el live'
+
+  function rail(): HTMLElement {
+    return screen.getByRole('complementary', { name: 'Principal' })
+  }
+
+  /** An item by the part of its name that does not change: locked items append their reason to it. */
+  function navItem(label: string): HTMLButtonElement {
+    return within(rail()).getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
+  }
+
+  /** The panel with a reading in progress: the power control opens it and main reports the state. */
+  async function readingRail(options: { onOpenProducts?: () => void; onEditStore?: () => void } = {}) {
+    const view = renderWithSurface(options)
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
+    })
+    return view
+  }
+
+  it('retracts the rail and disables every destination with its reason while a live reads', async () => {
+    const onOpenProducts = vi.fn()
+    const onEditStore = vi.fn()
+    await readingRail({ onOpenProducts, onEditStore })
+
+    // S1: the rail is the icon one — no labels and no group headings are painted.
+    expect(within(rail()).queryByText('Operación')).toBeNull()
+    expect(within(rail()).queryByText('Productos')).toBeNull()
+
+    for (const label of ['Panel', 'Productos', 'Tienda']) {
+      const item = navItem(label)
+      expect(item.getAttribute('aria-disabled')).toBe('true')
+      // Still focusable: nothing takes its tab stop away, so the reason is reachable from the keyboard.
+      expect(item.disabled).toBe(false)
+      expect(item.getAttribute('tabindex')).toBeNull()
+      item.focus()
+      expect(document.activeElement).toBe(item)
+      // S4: the reason travels in the name and in the tooltip — the same sentence in both.
+      expect(item.getAttribute('title')).toBe(LOCKED)
+      expect(item.getAttribute('aria-label')).toBe(`${label}, ${LOCKED}`)
+      // The glyph is what is attenuated, not the button: a dimmed button dims its focus ring too.
+      expect(item.className).not.toContain('opacity-55')
+      expect(item.querySelector('svg')?.getAttribute('class')).toContain('opacity-55')
+    }
+    // The current destination is still the current one, and «pronto» is not painted for this case.
+    expect(navItem('Panel').getAttribute('aria-current')).toBe('page')
+    expect(rail().textContent).not.toContain('pronto')
+    // The items that already said «pronto» keep their own reading: no reason is appended to them.
+    for (const label of ['Leads', 'Ventas']) {
+      const item = navItem(label)
+      expect(item.disabled).toBe(true)
+      expect(item.getAttribute('aria-disabled')).toBe('true')
+      expect(item.getAttribute('aria-label')).toBe(label)
+    }
+
+    // No click reaches the host: nothing navigates out of a live.
+    fireEvent.click(navItem('Panel'))
+    fireEvent.click(navItem('Productos'))
+    fireEvent.click(navItem('Tienda'))
+    expect(onOpenProducts).not.toHaveBeenCalled()
+    expect(onEditStore).not.toHaveBeenCalled()
+  })
+
+  // T1.2: the retraction is derived, and the guest is positioned from a column that just moved without
+  // resizing — so the same effect that follows the toggle has to report the rectangle again.
+  it('re-reports the guest rectangle when the live retracts the rail', async () => {
+    const view = await readingRail()
+    const reported = view.api.setBounds.mock.calls.length
+
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'ended', buffered: 0 })
+    })
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
+    })
+
+    expect(view.api.setBounds.mock.calls.length).toBeGreaterThan(reported)
+  })
+
+  // S1: the lock lasts as long as the reading does and not one moment longer. The operator's own choice
+  // was never touched, so stopping the live restores exactly the rail they had chosen — expanded here.
+  it('restores the rail and its destinations as soon as the reading ends', async () => {
+    const onOpenProducts = vi.fn()
+    const view = await readingRail({ onOpenProducts })
+    expect(within(rail()).queryByText('Operación')).toBeNull()
+
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'ended', buffered: 0 })
+    })
+
+    expect(within(rail()).getByText('Operación')).toBeTruthy()
+    for (const label of ['Panel', 'Productos', 'Tienda']) {
+      const item = within(rail()).getByRole('button', { name: label }) as HTMLButtonElement
+      expect(item.disabled).toBe(false)
+      expect(item.getAttribute('aria-disabled')).toBeNull()
+      expect(item.getAttribute('title')).toBeNull()
+      expect(item.getAttribute('aria-label')).toBeNull()
+    }
+    fireEvent.click(within(rail()).getByRole('button', { name: 'Productos' }))
+    expect(onOpenProducts).toHaveBeenCalledOnce()
+  })
+
+  // S1: «El control de contraer/expandir, el tema y el menú de cuenta siguen operativos», and the live with
+  // its «Detener lectura» is the escape hatch — it is never part of the lock.
+  it('keeps the rail control, the theme, the account menu and the live working while the rail is locked', async () => {
+    await readingRail()
+
+    // The rail control answers: it flips the operator's choice, and the rail stays retracted for as long as
+    // the live lasts, which is what the derived width means.
+    const toggle = within(rail()).getByRole('button', { name: 'Expandir barra lateral' }) as HTMLButtonElement
+    expect(toggle.disabled).toBe(false)
+    expect(toggle.getAttribute('aria-disabled')).toBeNull()
+    fireEvent.click(toggle)
+    expect(within(rail()).queryByText('Operación')).toBeNull()
+    expect((within(rail()).getByRole('button', { name: 'Expandir barra lateral' }) as HTMLButtonElement).getAttribute('aria-expanded')).toBe('false')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar a tema oscuro' }))
+    expect(document.documentElement.classList.contains('dark')).toBe(true)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Menú de la cuenta' }))
+    expect(await screen.findByRole('menu')).toBeTruthy()
+
+    // The escape hatch itself is untouched: the live stays open and its power control keeps working.
+    expect((screen.getByRole('button', { name: 'Cerrar el live' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(screen.queryByText(/No disponible durante el live/)).toBeNull()
+  })
+
+  // The `soon` contract, unchanged (S4): the destinations with no screen keep their copy, their disabled
+  // state and the «pronto» they paint — the lock is a different reason and never borrows them.
+  it('leaves the destinations that already said «pronto» exactly as they were', () => {
+    state.stats = stats
+    render(<Panel onEditStore={() => {}} />)
+
+    for (const label of ['Leads', 'Ventas']) {
+      const item = within(rail()).getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
+      expect(item.disabled).toBe(true)
+      expect(item.getAttribute('aria-disabled')).toBe('true')
+      expect(item.getAttribute('aria-label')).toBeNull()
+      expect(item.getAttribute('title')).toBeNull()
+      expect(item.textContent).toContain(`${label}pronto`)
+      expect(item.className).toContain('opacity-55')
+    }
   })
 })
