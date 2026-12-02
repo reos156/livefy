@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { ArchiveIcon, PencilIcon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
@@ -346,6 +346,15 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
     await attempt('remove', productId, REMOVE_FAILURE, () => removeFromLineup({ productId }))
   }
 
+  /**
+   * The row's shortcut. A double click on a row sends that product to the list with the same write the
+   * bar's «Enviar N al live» makes for a marked row, so it shares one transition, one refusal sentence
+   * and one pending state — which is what keeps a repeated double click from enqueueing a second send.
+   */
+  async function sendEntry(product: CatalogueProductView) {
+    await attempt('add', product.productId, ADD_FAILURE, () => addToLineup({ productId: product.productId }))
+  }
+
   async function clearList() {
     await actOn(listed, 'clearList', REMOVE_FAILURE, product => removeFromLineup({ productId: product.productId }))
   }
@@ -498,6 +507,7 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           onBulkRemove={() => { void actOn(removable, 'bulkRemove', REMOVE_FAILURE, product => removeFromLineup({ productId: product.productId })) }}
           onArchive={productId => { void attempt('archive', productId, ARCHIVE_FAILURE, () => archiveProduct({ productId })) }}
           onRestore={productId => { void attempt('restore', productId, RESTORE_FAILURE, () => restoreProduct({ productId })) }}
+          onSend={product => { void sendEntry(product) }}
         />
 
         <LineupRail
@@ -567,9 +577,11 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
  *
  * Moving the list — sumar, quitar — stays in the selection bar at the foot, which exists only while
  * something is marked (L18). Archiving left that bar for the row: it is about the product, not about a
- * mark, and it is reversible without asking.
+ * mark, and it is reversible without asking. A double click on a row is the bar's «Enviar» for one
+ * product: a shortcut, never the only way, because the checkbox and the bar remain the path a keyboard
+ * and a screen reader take.
  */
-function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, allVisible, someVisible, busy, pending, chosen, addable, removable, noResults, waitingBox, onMark, onMarkVisible, onCreate, onEdit, onClear, onBulkAdd, onBulkRemove, onArchive, onRestore }: {
+function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, allVisible, someVisible, busy, pending, chosen, addable, removable, noResults, waitingBox, onMark, onMarkVisible, onCreate, onEdit, onClear, onBulkAdd, onBulkRemove, onArchive, onRestore, onSend }: {
   rows: CatalogueProductView[]
   visible: CatalogueProductView[]
   live: boolean
@@ -594,6 +606,7 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
   onBulkRemove: () => void
   onArchive: (productId: string) => void
   onRestore: (productId: string) => void
+  onSend: (product: CatalogueProductView) => void
 }) {
   const bulk = (key: PendingKey) => pending?.key === key
 
@@ -652,6 +665,7 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                     product={product}
                     state={rowState(product, live, lineupIds.has(product.productId))}
                     live={live}
+                    listed={lineupIds.has(product.productId)}
                     chosen={chosenIds.has(product.productId)}
                     busy={busy}
                     pending={pending}
@@ -659,6 +673,7 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                     onEdit={onEdit}
                     onArchive={onArchive}
                     onRestore={onRestore}
+                    onSend={onSend}
                   />)}
               </TableBody>
             </Table>
@@ -693,11 +708,14 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
  * archive icon, which restores an archived product instead of archiving it again — and both name the
  * product they are about: a column of identical icons is still unambiguous read aloud, which is what
  * `aria-label` is for. Archiving asks nothing: it is undone by the restore the same row then offers.
+ *
+ * It is also a shortcut: a double click anywhere else in the row sends this product to the list.
  */
-function ProductRow({ product, state, live, chosen, busy, pending, onMark, onEdit, onArchive, onRestore }: {
+function ProductRow({ product, state, live, listed, chosen, busy, pending, onMark, onEdit, onArchive, onRestore, onSend }: {
   product: CatalogueProductView
   state: RowState
   live: boolean
+  listed: boolean
   chosen: boolean
   busy: boolean
   pending: Pending
@@ -705,12 +723,30 @@ function ProductRow({ product, state, live, chosen, busy, pending, onMark, onEdi
   onEdit: (productId: string) => void
   onArchive: (productId: string) => void
   onRestore: (productId: string) => void
+  onSend: (product: CatalogueProductView) => void
 }) {
   const archived = product.archivedAt !== null
   const archiving = pending?.key === 'archive' && pending.productId === product.productId
   const restoring = pending?.key === 'restore' && pending.productId === product.productId
 
-  return <TableRow data-slot="catalogue-row" data-state={chosen ? 'selected' : undefined}>
+  /**
+   * What a double click on the row does. Three things are not a send: a product with nothing to send —
+   * archived, or already in the list, where the backend would answer a no-op — a write already in
+   * flight, which is the screen's one pending state, and a double click that is really one of the
+   * row's own controls (the pencil, the archive icon, the checkbox), which has already done what the
+   * operator asked. Sending the product on top of that would be a second, unasked write.
+   */
+  function sendOnDoubleClick(event: MouseEvent<HTMLTableRowElement>) {
+    // The registry's checkbox is a `span[role="checkbox"]` with the hidden input beside it, so the
+    // row's controls are matched by what they are, not by a tag name alone.
+    const control = event.target instanceof Element
+      ? event.target.closest('button, input, [role="checkbox"]')
+      : null
+    if (control !== null || archived || listed || busy) return
+    onSend(product)
+  }
+
+  return <TableRow data-slot="catalogue-row" data-state={chosen ? 'selected' : undefined} onDoubleClick={sendOnDoubleClick}>
     <TableCell>
       <Checkbox
         aria-label={`Seleccionar ${product.name}`}

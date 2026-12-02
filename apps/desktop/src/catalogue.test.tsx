@@ -46,8 +46,6 @@ const state = vi.hoisted(() => ({
   // proves the screen asked, not that a deployment ran it.
   adds: [] as string[],
   removes: [] as string[],
-  // The reorder write the screen no longer makes: recorded so a test can prove it stays unsent.
-  reorders: [] as { productId: string; direction: string }[],
   sends: [] as Record<string, never>[],
   creates: [] as Record<string, unknown>[],
   updates: [] as Record<string, unknown>[],
@@ -115,22 +113,6 @@ vi.mock('convex/react', () => {
           .filter(row => row.archivedAt === null && !listed().includes(row.productId))
           .map(row => row.productId)
         setListed([...listed(), ...missing])
-        return lineup()
-      }
-      if (name === 'lineup:reorder') {
-        state.reorders.push({ productId, direction: String(args.direction) })
-        if (state.rejection?.on === 'reorder') throw refused(state.rejection.code)
-        if (state.hold) await state.hold
-        const ids = listed()
-        const at = ids.indexOf(productId)
-        const to = args.direction === 'up' ? at - 1 : at + 1
-        // The edge writes nothing, exactly like the backend: the view comes back as it was.
-        if (at !== -1 && to >= 0 && to < ids.length) {
-          const next = [...ids]
-          next[at] = ids[to]
-          next[to] = ids[at]
-          setListed(next)
-        }
         return lineup()
       }
       if (name === 'lineup:remove') {
@@ -242,7 +224,6 @@ afterEach(() => {
     shop: { currency: 'COP' },
     adds: [],
     removes: [],
-    reorders: [],
     sends: [],
     creates: [],
     updates: [],
@@ -278,6 +259,17 @@ function check(name: string): HTMLElement {
 /** The bar that exists only while something is marked. */
 function bulkBar(): HTMLElement {
   return screen.getByRole('group', { name: 'Acciones sobre la selección' })
+}
+
+/**
+ * A double click the way a browser delivers it: the two clicks and the `dblclick` after them. The
+ * screen must ignore the row for the clicks and act once on the double click, and a control of the row
+ * has to keep doing its own thing instead of sending the product as well.
+ */
+function doubleClick(target: HTMLElement) {
+  fireEvent.click(target)
+  fireEvent.click(target)
+  fireEvent.doubleClick(target)
 }
 
 /**
@@ -671,6 +663,120 @@ describe('catálogo — archivar y restaurar desde la fila', () => {
     }
     expect(within(row('Blazer largo oversize')).getByRole('button', { name: 'Restaurar Blazer largo oversize' })).toBeTruthy()
     expect(within(railEntry('Vestido midi satinado')).getByRole('button', { name: 'Quitar Vestido midi satinado de la lista' })).toBeTruthy()
+  })
+})
+
+describe('catálogo — el doble clic envía al live', () => {
+  // The human's request: the row itself is a shortcut. A double click on a product sends it to the
+  // list with the same write the bar's «Enviar N al live» makes for a marked row, one product at a
+  // time and with the same refusal path.
+  it('envía la fila al live con doble clic', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    doubleClick(row('Faja moldeadora alta'))
+    await act(async () => {})
+
+    expect(state.adds).toEqual(['p1'])
+    expect(plain(rail().textContent)).toContain('Faja moldeadora alta')
+    expect(within(row('Faja moldeadora alta')).getByText('En este live')).toBeTruthy()
+  })
+
+  // The backend already treats a second add as a no-op. The screen does not even make the write: a
+  // product that is in the list has nothing to send.
+  it('no envía un producto que ya está en la lista', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'])
+    renderScreen()
+
+    doubleClick(row('Vestido midi satinado'))
+    await act(async () => {})
+
+    expect(state.adds).toEqual([])
+    expect(plain(rail().textContent)).toContain('1 de 2')
+  })
+
+  // An archived product is history: it is read, never listed.
+  it('no envía un producto archivado', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    doubleClick(row('Blazer largo oversize'))
+    await act(async () => {})
+
+    expect(state.adds).toEqual([])
+    expect(plain(rail().textContent)).toContain('La lista de este live está vacía')
+  })
+
+  // The row's controls are the row's business. A double click that lands on the pencil, on the archive
+  // icon or on the checkbox has already done what the operator asked, and sending the product as well
+  // would be a second, unasked write: opening the detail and listing the product in one gesture is
+  // exactly the defect this rule exists for.
+  it('no envía cuando el doble clic nace en un control de la fila', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    doubleClick(within(row('Vestido midi satinado')).getByRole('button', { name: 'Editar Vestido midi satinado' }))
+    expect(within(sheet()).getByRole('form', { name: 'Editar Vestido midi satinado' })).toBeTruthy()
+    expect(state.adds).toEqual([])
+
+    fireEvent.click(within(sheet()).getByRole('button', { name: 'Cerrar' }))
+    await act(async () => {})
+
+    doubleClick(check('Faja moldeadora alta'))
+    // The checkbox is the keyboard's own way in, with the bar: the row does not add a write on top of it.
+    expect(state.adds).toEqual([])
+    expect(within(row('Faja moldeadora alta')).getByText('En catálogo')).toBeTruthy()
+
+    doubleClick(within(row('Faja moldeadora alta')).getByRole('button', { name: 'Archivar Faja moldeadora alta' }))
+    await act(async () => {})
+
+    expect(state.archives).toEqual(['p1'])
+    expect(state.adds).toEqual([])
+  })
+
+  // The shortcut travels through the screen's one pending state, so a second double click while the
+  // first send is in flight does not enqueue a second write.
+  it('no encola dos envíos con un doble clic repetido', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    let release = () => {}
+    state.hold = new Promise<void>(resolve => { release = resolve })
+    renderScreen()
+
+    doubleClick(row('Faja moldeadora alta'))
+    await act(async () => {})
+    doubleClick(row('Faja moldeadora alta'))
+    await act(async () => {})
+
+    expect(state.adds).toEqual(['p1'])
+
+    release()
+    await act(async () => {})
+    expect(state.adds).toEqual(['p1'])
+    expect(plain(rail().textContent)).toContain('1 de 2')
+  })
+
+  // S7: a refusal is the same one the bar paints — the mapped sentence of the backend's code, above the
+  // table, with the table and the row exactly where the operator left them.
+  it('mapea el rechazo del envío sin sacar al operador', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    state.rejection = { on: 'add', code: 'product-not-found' }
+    renderScreen()
+
+    doubleClick(row('Faja moldeadora alta'))
+    await act(async () => {})
+
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toContain(productMessage('product-not-found'))
+    expect(alert.textContent).toContain('No pudimos sumar el producto a la lista')
+    // The operator's place: the row is still there, still catalogued, and the rail did not grow.
+    expect(within(row('Faja moldeadora alta')).getByText('En catálogo')).toBeTruthy()
+    expect(plain(rail().textContent)).not.toContain('Faja moldeadora alta')
   })
 })
 
@@ -1110,7 +1216,6 @@ describe('catálogo — el riel no reordena', () => {
     await act(async () => {})
 
     expect(state.removes).toEqual(['p1', 'p2'])
-    expect(state.reorders).toEqual([])
     expect(screen.getByText(/La lista de este live está vacía/)).toBeTruthy()
     // The catalogue is untouched by either write.
     expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(3)

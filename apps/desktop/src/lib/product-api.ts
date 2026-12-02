@@ -250,14 +250,12 @@ export const catalogueFunctions = {
 /**
  * The list of the live in progress, as `convex/lineup.ts` answers it (P3, L2): the transmission the
  * entries belong to — or `null` when none is happening — and the products listed for it, in the
- * list's own order. `add` and `remove` put a product in and take it out, `addAll` is «Enviar todos»,
- * `reorder` moves one entry a single place (naming the product and a direction, never a position: an
- * index the screen computed has already moved when a concurrent add lands), and all five answer the
- * same view and are the backend's own shape, never a second one. The catalogue screen chooses what
- * enters the list and empties it, and reads it in the order it was saved: `reorder` — like `addAll` —
- * is a reference this screen keeps for the transition it names, not a control it draws. Offering is
- * not here on purpose: it is `productFunctions.activate`/`deactivate`, the same two writes the panel
- * uses, because there is one offer per shop and not one per screen.
+ * list's own order. `add` and `remove` put a product in and take it out, and `addAll` is «Enviar
+ * todos»; all three answer the same view and are the backend's own shape, never a second one. The
+ * catalogue screen chooses what enters the list and empties it, and reads it in the order it was
+ * saved: there is no reordering write, because the backend no longer has one. Offering is not here on
+ * purpose: it is `productFunctions.activate`/`deactivate`, the same two writes the panel uses,
+ * because there is one offer per shop and not one per screen.
  */
 export type LineupView = { liveId: string | null; items: ProductView[] }
 
@@ -266,11 +264,6 @@ export const lineupFunctions = {
   add: makeFunctionReference<'mutation', { productId: string }, LineupView>('lineup:add'),
   addAll: makeFunctionReference<'mutation', Record<string, never>, LineupView>('lineup:addAll'),
   remove: makeFunctionReference<'mutation', { productId: string }, LineupView>('lineup:remove'),
-  reorder: makeFunctionReference<
-    'mutation',
-    { productId: string; direction: 'up' | 'down' },
-    LineupView
-  >('lineup:reorder'),
 }
 
 /**
@@ -278,8 +271,8 @@ export const lineupFunctions = {
  * itself, so it carries its own sentence instead of the catalogue's. S8 (L12) removed the other code
  * this set had — `lineup-no-live` — with the rule that produced it: assembling the list is what the
  * catalogue does before a transmission, so no write to the list is refused for the absence of a live.
- * L19 made `product-not-in-lineup` the refusal of the list's own move too: a product that is not in
- * the list has no neighbour to trade places with.
+ * The offer is the one rule this code still carries: offering a product that is not in the list is the
+ * one transition it refuses, now that the list has no reordering write of its own.
  */
 export type LineupCode = 'product-not-in-lineup'
 

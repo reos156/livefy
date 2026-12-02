@@ -8,7 +8,7 @@
       "sentAt": "2026-12-01T23:33:18.979Z",
       "startedAt": "2026-12-01T23:33:45.708Z",
       "implementedAt": "2026-12-01T23:53:15.884Z",
-      "note": "Implementado: tabla con casillas, barra de acciones, lápiz por fila, hoja intacta con foco de vuelta, riel con ↑/↓ persistido (lineup:reorder desplegado) y sin arrastre ni @dnd-kit."
+      "note": "Implementado: tabla con casillas, barra de acciones, lápiz por fila, hoja intacta con foco de vuelta, riel con ↑/↓ persistido (la lista no se reordena desplegado) y sin arrastre ni @dnd-kit."
     }
   }
 }

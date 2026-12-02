@@ -304,7 +304,7 @@ export async function lineupEntry(
  * products they mean, so the ordering cannot drift into two rules that disagree about where a new
  * entry goes. The entries of that state are read once and the floor is the highest stored position
  * plus one, not the count: an ending deletes rows, and a list whose positions were reused would
- * reorder itself after the next add.
+ * come back out of order after the next add.
  *
  * The answer counts the products it actually wrote, so a caller can tell a fill from a no-op.
  */
@@ -353,43 +353,6 @@ export async function removeFromLineup(
   if (entry === null) return null
   await ctx.db.delete(entry._id)
   return entry
-}
-
-/**
- * Moves one entry of one state of the shop's list a single place, exchanging the stored position with
- * its neighbour's (L19). It is the rail's ↑/↓, and it is the second place that touches `order` —
- * `appendToLineup` above assigns a new row's position, this one exchanges two that already exist — so
- * the rule stays stated in this module instead of in the screen.
- *
- * It takes the product and a direction and never a position: with a concurrent add an index computed
- * by the client has already moved by the time the write lands, and «the place next to it» cannot be
- * stale. Only the two rows that trade places are written; nothing is deleted and nothing is
- * re-inserted, so an entry keeps the identity `lineupEntry` reads and the offer is untouched.
- *
- * It answers `null` when the product is not an entry of that state — the caller refuses with
- * `notInLineup` — and `'edge'` when the move does not exist (the first going up, the last going
- * down): the operator asked for a move that has nowhere to go, and that is a success that writes
- * nothing rather than a refusal.
- */
-export async function moveInLineup(
-  ctx: MutationCtx,
-  shopId: Id<'shops'>,
-  liveId: Id<'lives'> | undefined,
-  productId: Id<'products'>,
-  direction: 'up' | 'down',
-): Promise<'moved' | 'edge' | null> {
-  const entries = await lineupStateOf(ctx, shopId, liveId)
-  const at = entries.findIndex(row => row.productId === productId)
-  if (at === -1) return null
-  const neighbour = direction === 'up' ? at - 1 : at + 1
-  if (neighbour < 0 || neighbour >= entries.length) return 'edge'
-  const moving = entries[at]
-  const other = entries[neighbour]
-  // The two positions are exchanged in one transaction, so the list is never read with a duplicate
-  // position or with a hole where one of the two was.
-  await ctx.db.patch(moving._id, { order: other.order })
-  await ctx.db.patch(other._id, { order: moving.order })
-  return 'moved'
 }
 
 /**
