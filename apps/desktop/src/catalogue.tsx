@@ -485,14 +485,14 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
             {entry.label}
           </Button>)}
         </div>
-        {/* «Nuevo» closes the filters: creating a product is part of browsing the catalogue. */}
+        {!catalogueWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+          {counted(visible.length, rows.length)}
+        </span>}
+        {/* «Nuevo» closes the row, at the far end: browsing is the left, creating is the right. */}
         <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
           <PlusIcon aria-hidden="true" />
           Nuevo
         </Button>
-        {!catalogueWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {counted(visible.length, rows.length)}
-        </span>}
       </div>
 
       {/* The artboard's tradeoff, stated instead of hidden: the table and the rail need width, so below
