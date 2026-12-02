@@ -14,6 +14,7 @@ import {
   ownedProduct,
   productDescription,
   productName,
+  productOnOffer,
   productPrice,
   productQuantity,
   productView,
@@ -33,7 +34,8 @@ import {
 //   `list`        reads the shop's unarchived products in presentation order (S1).
 //   `catalogue`   reads every product of the shop, archived included, with its archive mark (P2, S3).
 //   `create`      adds a row, inactive, appended after the ones already stored (S1, S7).
-//   `update`      edits the content of a live product, never which one is on offer.
+//   `update`      edits the content of a live product, never which one is on offer, and refuses the
+//                 product that is on offer in the live being read (B1, S5).
 //   `activate`    makes one product the offer and steps the previous one down (S6) — only while a
 //                 transmission of the shop is connected and reading (S9).
 //   `deactivate`  stops offering it, leaving the shop offering nothing (S3, S5, S6).
@@ -180,6 +182,19 @@ export const create = mutation({
  * Edits what a product says. It cannot make the product the offer and cannot bring an archived one
  * back: those are `activate` and a new row, and folding them in here would let an edit change the
  * offer silently (S6).
+ *
+ * Since B1 (issue #82), S5, it also refuses the product that is **on offer in the live being read**:
+ * the operator's rule is «a product that is being offered cannot be edited; it has to be taken off
+ * offer first», and the renderer only hides the action — this is the half that holds when a caller
+ * ignores the interface. The two facts it reads are the existing ones and no second definition of
+ * either: «on offer» is the row's `active` flag, the single column `activate`, `deactivate` and
+ * `clearOffer` all write, and «being read» is `currentLive`, the state `activate` already requires.
+ *
+ * The refusal is temporary by construction: every ending of the transmission (`stopReading`, a batch
+ * that carries one of `isOver`, `recordFailure`, `supersedeReading`) calls `clearOffer` in its own
+ * transaction, so the row stops being the offer the moment the live stops reading and the very same
+ * edit is allowed then. A row that still carries the flag with no live behind it is stale data that
+ * `clearOffersWithoutLive` corrects, not an edit this transition has to refuse.
  */
 export const update = mutation({
   args: {
@@ -195,8 +210,13 @@ export const update = mutation({
   returns: productView,
   handler: async (ctx, args) => {
     const input = validated(args)
-    const { product } = await ownedProduct(ctx, args.productId)
+    const { shop, product } = await ownedProduct(ctx, args.productId)
+    // The archive mark first, as in `activate`: an archived product is history whether or not a live
+    // is running, and that is the refusal the screen already translates.
     currentProduct(product)
+    // Then the offer, before the first write, so the stored name, price and units are the ones the
+    // operator read while the ficha said «Ofreciéndose» (S5).
+    if (product.active && (await currentLive(ctx, shop._id)) !== null) productOnOffer()
 
     // The currency is recorded when the product is created and this transition leaves it alone
     // (S11): a price is a number in the money it was recorded in, and re-labelling it from `COP` to

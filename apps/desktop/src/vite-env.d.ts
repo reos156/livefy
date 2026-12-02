@@ -61,6 +61,10 @@ interface Window {
     pending(args: { session: string }): Promise<{ n: number; at: number; frames: string[]; liveId?: string }[]>
     ack(args: { session: string; through: number }): Promise<void>
     sessions(): Promise<{ session: string; liveId?: string; count: number }[]>
+    // S7 (T4): the readings main has right now. A freshly mounted panel asks this before it can
+    // call a transmission stale; `sessions` answers the pending outbox, not a reader. Absent in a
+    // preload older than this renderer, which the hook reads as an unknown answer.
+    readers?(): Promise<{ session: string; liveId: string | null }[]>
     onEvent(listener: (event: LivefyIngestEvent) => void): () => void
   }
 }

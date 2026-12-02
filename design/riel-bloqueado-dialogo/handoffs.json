@@ -3,12 +3,12 @@
   "chosen": "02-campos-en-la-fila.html",
   "handoffs": {
     "02-campos-en-la-fila.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": true,
       "sentAt": "2026-12-02T20:15:44.615Z",
       "startedAt": "2026-12-02T20:16:55.982Z",
-      "implementedAt": null,
-      "note": "Arrancando: documento de feature, lista de tareas y despues riel bloqueado + edicion en la fila."
+      "implementedAt": "2026-12-02T21:42:33.442Z",
+      "note": "Implementado y verificado: riel de 56px con los items apagados y su motivo, edicion desplegada en la fila con guardar que retrae y devuelve el foco. Deploy a desarrollo hecho y espejo a Windows aplicado; falta tu aceptacion en la app."
     }
   }
 }

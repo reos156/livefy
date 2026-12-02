@@ -82,7 +82,6 @@ const CREATE_GATE_ACTION = 'Ir al catálogo'
 // receives, so the column still knows no route. It is deliberately not the create invitation: the
 // catalogue may already have every product this live needs.
 const EMPTY_LINEUP = 'La lista de este live está vacía: sumá productos desde el catálogo.'
-const EMPTY_LINEUP_ACTION = 'Armar la lista en el catálogo'
 
 // S1/S3 (T2.6): during a live the panel does not navigate, and the two doors the column still draws
 // toward the catalogue obey the same rule as the rail. The reason is text in the column, not a tooltip:
@@ -276,9 +275,15 @@ export function ProductsColumn({ live, onOpenProducts }: {
       Crear
     </Button>}
   >
-    {/* S6: the reason the quick create is inert, as the first row of the column so it reads directly
-        under the control it explains, wherever the live's own state has got to. */}
-    {!reading && <CreateGate blocked={liveRunning} onOpenProducts={onOpenProducts} />}
+    {/* S6: the reason the quick create is inert. It keeps a sentence of its own except when the empty
+        card already carries the same door (B1 correction, L15): with the list empty and a catalogue to
+        go to, the card says the way and offers it, so printing both was one instruction twice. There
+        the sentence stays in the DOM — screen-reader only — because the header's control points at it
+        from `aria-describedby`. Every other state keeps the gate: with an empty catalogue the card
+        invites creating, not visiting, and this link is the only way to the catalogue. */}
+    {!reading && (active === null && (items?.length ?? 0) === 0 && (catalogue?.length ?? 0) > 0
+      ? <p id={CREATE_GATE_ID} className="sr-only">{CREATE_GATE}</p>
+      : <CreateGate blocked={liveRunning} onOpenProducts={onOpenProducts} />)}
     {/* S1/S3 (T2.6): the reason the two doors to the catalogue do not open during a live. It is one
         sentence in the column, not one per control, so both doors can point at it from wherever the
         empty list puts them. */}
@@ -601,13 +606,16 @@ function EmptyOffer({ catalogueEmpty, lineupEmpty, formOpen, canCreate, blocked,
         // is what used to close it (S3): the door stays on screen, disabled, pointing at the reason.
         : <>
           <p className="max-w-[34ch] text-xs text-pretty text-muted-foreground">{EMPTY_LINEUP}</p>
+          {/* B1 correction (L15): the step is a link, not a second button. The card is centred text with
+              no other control, and a bordered button weighed more than the sentence it served. It wears
+              the same name as the column's own door, so one place has one name. */}
           {onOpenProducts !== undefined && <Button
-            size="sm"
-            variant="outline"
+            variant="link"
+            size="xs"
             disabled={blocked}
             aria-describedby={blocked ? NAVIGATION_GATE_ID : undefined}
             onClick={onOpenProducts}
-          >{EMPTY_LINEUP_ACTION}</Button>}
+          >{CREATE_GATE_ACTION}</Button>}
         </>
       // S13: the list has products and none is offered, so the missing step is choosing one of them.
       : <p className="max-w-[34ch] text-xs text-pretty text-muted-foreground">{NO_OFFER_CHOOSE}</p>}
