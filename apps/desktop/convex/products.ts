@@ -14,6 +14,7 @@ import {
   ownedProduct,
   productDescription,
   productName,
+  productOnOffer,
   productPrice,
   productQuantity,
   productView,
@@ -66,17 +67,6 @@ async function savedRow(ctx: MutationCtx, productId: Id<'products'>) {
   const product = await ctx.db.get(productId)
   if (product === null) throw new ConvexError({ code: 'product-not-found', field: 'productId' })
   return product
-}
-
-/**
- * The refusal of an edit on the product that is on offer in the live being read (B1, issue #82, S5):
- * «a product that is being offered cannot be edited; it has to be taken off offer first». The code is
- * spelled here rather than in the closed set of `lib/products.ts` because it is the one refusal this
- * module owns — the others are rules of a product, and this one is a rule of the moment it is offered
- * in — and the renderer maps it like the rest, by its stable code.
- */
-function onOffer(): never {
-  throw new ConvexError({ code: 'product-on-offer', field: 'productId' })
 }
 
 /** The stored row as the column reads it. */
@@ -226,7 +216,7 @@ export const update = mutation({
     currentProduct(product)
     // Then the offer, before the first write, so the stored name, price and units are the ones the
     // operator read while the ficha said «Ofreciéndose» (S5).
-    if (product.active && (await currentLive(ctx, shop._id)) !== null) onOffer()
+    if (product.active && (await currentLive(ctx, shop._id)) !== null) productOnOffer()
 
     // The currency is recorded when the product is created and this transition leaves it alone
     // (S11): a price is a number in the money it was recorded in, and re-labelling it from `COP` to

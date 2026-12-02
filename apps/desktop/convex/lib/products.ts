@@ -58,6 +58,10 @@ type ValidationCode =
   | 'product-live-required'
   // P3 (issue #76), S4: the offer may only come from the list of the live that is being read.
   | 'product-not-in-lineup'
+  // B1 (issue #82), S5: the product on offer in the live being read is not editable until it is taken
+  // off offer, and every ending write clears that offer in its own transaction, so the refusal is
+  // temporary by construction.
+  | 'product-on-offer'
 
 // A stable code per failure instead of prose: the screen owns the operator-facing copy, the same
 // contract `shops.ts` publishes.
@@ -216,6 +220,16 @@ export function liveRequired(): never {
  */
 export function notInLineup(): never {
   invalid('product-not-in-lineup', 'productId')
+}
+
+/**
+ * The refusal of an edit on the product that is on offer in the live being read (S5): «a product that
+ * is being offered cannot be edited; it has to be taken off offer first». It lives beside the closed
+ * set like `liveRequired` and `notInLineup`, so the code is spelled in one place and the screen
+ * translates one contract.
+ */
+export function productOnOffer(): never {
+  invalid('product-on-offer', 'productId')
 }
 
 // The refusal of a list operation on a shop with no live was `lineup-no-live` until S8 removed it:
