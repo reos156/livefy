@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-campos-en-la-fila.html",
+  "handoffs": {
+    "02-campos-en-la-fila.html": {
+      "status": "in_progress",
+      "queued": true,
+      "sentAt": "2026-12-02T20:15:44.615Z",
+      "startedAt": "2026-12-02T20:16:55.982Z",
+      "implementedAt": null,
+      "note": "Arrancando: documento de feature, lista de tareas y despues riel bloqueado + edicion en la fila."
+    }
+  }
+}

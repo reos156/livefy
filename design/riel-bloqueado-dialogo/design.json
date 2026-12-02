@@ -1,0 +1,20 @@
+{
+  "title": "Riel bloqueado y edición en la fila durante el live",
+  "brief": "Dos estados de una sola dirección, no dos propuestas: con una lectura conectada el operador no navega, así que el lateral se colapsa a un riel de 56px con Panel, Tienda y Productos apagados pero enfocables, y el live sigue vivo en su columna. El primer estado muestra el riel bloqueado con la razón pegada al ítem «Productos» y una edición por fila en «Otros productos», nunca en el producto que se está ofreciendo. El segundo muestra esa edición desplegada dentro de la propia fila: los campos bajan debajo del nombre, guardar los retrae, y no hay modal ni velo que tape el panel ni que saque el live de la vista.",
+  "artboards": [
+    {
+      "file": "01-riel-bloqueado.html",
+      "title": "El riel bloqueado: íconos apagados, live intacto y edición sólo en «Otros productos»",
+      "tradeoff": "Durante el live el operador pierde todo el catálogo —Tienda y Productos no se abren— y conserva únicamente el alta rápida de la columna y la edición desplegada en la fila. El motivo sólo aparece al enfocar o pasar por el ítem apagado.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-campos-en-la-fila.html",
+      "title": "Los campos se despliegan dentro de la fila, sin tapar el panel",
+      "tradeoff": "Los cuatro campos se apilan en una columna de 304px: el formulario se lee en vertical y empuja hacia abajo el resto de «Otros productos»; a cambio no tapa nada y el live sigue a la vista.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}
