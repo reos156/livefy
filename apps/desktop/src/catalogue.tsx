@@ -989,17 +989,14 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
                 : <ArrowDownIcon aria-hidden="true" />}
             </Button>
             <span id={REORDER_HINT_ID} className="text-xs text-pretty text-muted-foreground">{REORDER_HINT}</span>
-          </div>
-          {sharedReason !== null && <p id={REORDER_REASON_ID} className="text-xs text-pretty text-muted-foreground">{sharedReason}</p>}
-          {sharedReason === null && upReason !== null && <p id={REORDER_UP_REASON_ID} className="text-xs text-pretty text-muted-foreground">{upReason}</p>}
-          {sharedReason === null && downReason !== null && <p id={REORDER_DOWN_REASON_ID} className="text-xs text-pretty text-muted-foreground">{downReason}</p>}
-          {/* «Vaciar la lista» is the rail's, and «Limpiar» is the table's selection: different words for
-              different things, both on the screen at once. Emptying needs no confirmation — the
-              catalogue keeps every product, and the list is put back with «Sumar» or «Enviar todos». */}
-          <div className="flex flex-wrap items-center gap-1.5">
+            {/* «Vaciar la lista» is the rail's own way out, and it sits at the far end of the arrows so it
+                reads as an action of the rail instead of a line of text. «Limpiar» is the table's
+                selection: different words for different things, both on screen at once. Emptying needs no
+                confirmation — the catalogue keeps every product and the list comes back with «Sumar». */}
             <Button
-              variant="ghost"
+              variant="default"
               size="sm"
+              className="ml-auto"
               aria-describedby={empty ? CLEAR_LIST_REASON_ID : undefined}
               disabled={busy || empty}
               onClick={onClearList}
@@ -1009,6 +1006,9 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
               {CLEAR_LIST}
             </Button>
           </div>
+          {sharedReason !== null && <p id={REORDER_REASON_ID} className="text-xs text-pretty text-muted-foreground">{sharedReason}</p>}
+          {sharedReason === null && upReason !== null && <p id={REORDER_UP_REASON_ID} className="text-xs text-pretty text-muted-foreground">{upReason}</p>}
+          {sharedReason === null && downReason !== null && <p id={REORDER_DOWN_REASON_ID} className="text-xs text-pretty text-muted-foreground">{downReason}</p>}
           {empty && <p id={CLEAR_LIST_REASON_ID} className="text-xs text-pretty text-muted-foreground">{CLEAR_LIST_EMPTY}</p>}
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_NOTE : PREPARED_NOTE}</p>
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_OFFER_NOTE : NO_LIVE_OFFER}</p>
