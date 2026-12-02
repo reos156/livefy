@@ -501,7 +501,8 @@ describe('catálogo — la selección', () => {
     const bar = bulkBar()
     expect(within(bar).getByText('2 seleccionados')).toBeTruthy()
     expect((within(bar).getByRole('button', { name: 'Sumar 1 a la lista' }) as HTMLButtonElement).disabled).toBe(false)
-    expect((within(bar).getByRole('button', { name: 'Quitar 1 de la lista' }) as HTMLButtonElement).disabled).toBe(false)
+    // Removing lives on each rail entry now, so the bar never carries a count of what it can take out.
+    expect(within(bar).queryByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeNull()
     expect(within(bar).getByRole('button', { name: 'Limpiar' })).toBeTruthy()
 
     // One product marked: the singular is written as one.
@@ -523,13 +524,15 @@ describe('catálogo — la selección', () => {
     expect(plain(rail().textContent)).toContain('2 de 2')
   })
 
-  it('quita los seleccionados de la lista sin sacarlos del catálogo', async () => {
+  it('saca de la lista desde el riel sin sacarlo del catálogo', async () => {
     state.catalogue = catalogue()
     state.lineup = lineup(['p1', 'p2'])
     renderScreen()
 
     fireEvent.click(check('Vestido midi satinado'))
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Quitar 1 de la lista' }))
+    expect(within(bulkBar()).queryByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeNull()
+
+    fireEvent.click(within(railEntry('Vestido midi satinado')).getByRole('button', { name: 'Quitar Vestido midi satinado de la lista' }))
     await act(async () => {})
 
     expect(state.removes).toEqual(['p2'])
@@ -551,7 +554,7 @@ describe('catálogo — la selección', () => {
     expect(within(bar).queryByRole('button', { name: 'Archivar' })).toBeNull()
     expect(within(bar).queryByRole('button', { name: 'Restaurar' })).toBeNull()
     expect(within(bar).getByRole('button', { name: /^Sumar \d+ a la lista$/ })).toBeTruthy()
-    expect(within(bar).getByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeTruthy()
+    expect(within(bar).queryByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeNull()
     expect(within(bar).getByRole('button', { name: 'Limpiar' })).toBeTruthy()
   })
 
@@ -1266,7 +1269,7 @@ describe('catálogo — teclado y ventana angosta', () => {
     expect(box.className).toContain('focus-visible:ring-3')
 
     fireEvent.click(box)
-    for (const name of ['Sumar 1 a la lista', 'Quitar 0 de la lista', 'Limpiar']) {
+    for (const name of ['Sumar 1 a la lista', 'Limpiar']) {
       const button = within(bulkBar()).getByRole('button', { name })
       button.focus()
       expect(document.activeElement).toBe(button)

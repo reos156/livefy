@@ -763,16 +763,6 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                 {bulk('bulkAdd') && <Spinner data-icon="inline-start" />}
                 {`Sumar ${addable} a la lista`}
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || removable === 0}
-                onClick={onBulkRemove}
-                data-icon={bulk('bulkRemove') ? 'inline-start' : undefined}
-              >
-                {bulk('bulkRemove') && <Spinner data-icon="inline-start" />}
-                {`Quitar ${removable} de la lista`}
-              </Button>
               <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>Limpiar</Button>
             </div>
           </div>}
@@ -988,7 +978,6 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
                 ? <Spinner className="size-3.5" aria-label="Bajando el producto" />
                 : <ArrowDownIcon aria-hidden="true" />}
             </Button>
-            <span id={REORDER_HINT_ID} className="text-xs text-pretty text-muted-foreground">{REORDER_HINT}</span>
             {/* «Vaciar la lista» is the rail's own way out, and it sits at the far end of the arrows so it
                 reads as an action of the rail instead of a line of text. «Limpiar» is the table's
                 selection: different words for different things, both on screen at once. Emptying needs no
@@ -1006,6 +995,7 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
               {CLEAR_LIST}
             </Button>
           </div>
+          <p id={REORDER_HINT_ID} className="text-xs text-pretty text-muted-foreground">{REORDER_HINT}</p>
           {sharedReason !== null && <p id={REORDER_REASON_ID} className="text-xs text-pretty text-muted-foreground">{sharedReason}</p>}
           {sharedReason === null && upReason !== null && <p id={REORDER_UP_REASON_ID} className="text-xs text-pretty text-muted-foreground">{upReason}</p>}
           {sharedReason === null && downReason !== null && <p id={REORDER_DOWN_REASON_ID} className="text-xs text-pretty text-muted-foreground">{downReason}</p>}
