@@ -13,7 +13,8 @@ function fieldNames(
     | 'liveComments'
     | 'liveEvents'
     | 'channelAccounts'
-    | 'products',
+    | 'products'
+    | 'lineupItems',
 ) {
   const { fields } = schema.tables[table].validator as unknown as { fields: Record<string, unknown> }
   return Object.keys(fields).sort()
@@ -32,6 +33,7 @@ describe('Clerk-only application schema', () => {
       'liveEvents',
       'products',
       'channelAccounts',
+      'lineupItems',
     ])
   })
 })
@@ -317,6 +319,41 @@ describe('the shop\'s own catalogue (P1, issue #74)', () => {
     }
 
     expect(fields.archivedAt?.isOptional).toBe('optional')
+  })
+})
+
+describe('the live\'s list, prepared before the transmission (P3, issue #76; S8)', () => {
+  // S8: the shop is on every row, because a prepared row has no live to reach it through, and the
+  // live is kept only when the row belongs to one. The order is the list's own, not the catalogue's,
+  // and the three indexes are the three questions the module asks: the shop's whole list in order,
+  // the entries of one product in one shop (one per state), and one transmission's list in order.
+  it('keys each entry by its shop, its live when it has one, and its own order', () => {
+    expect(fieldNames('lineupItems')).toEqual(['liveId', 'order', 'productId', 'shopId'])
+    const { indexes } = schema.tables.lineupItems as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual([
+      'by_shop_order',
+      'by_shop_product',
+      'by_live_order',
+    ])
+    expect(indexes[0].fields).toEqual(['shopId', 'order'])
+    expect(indexes[1].fields).toEqual(['shopId', 'productId'])
+    expect(indexes[2].fields).toEqual(['liveId', 'order'])
+  })
+
+  // S8: the shop is required — a prepared row has no live to deduce it from — and the live is
+  // optional, because «preparada» is exactly the state of belonging to no transmission yet. Absence
+  // is a fact with a meaning, not a row waiting for a migration.
+  it('requires the shop on every entry, keeps the live optional and carries no archive mark', () => {
+    const { fields } = schema.tables.lineupItems.validator as unknown as {
+      fields: Record<string, { kind?: string; isOptional?: string } | undefined>
+    }
+
+    expect(fields.shopId?.isOptional).toBe('required')
+    expect(fields.liveId?.isOptional).toBe('optional')
+    expect(fields.productId?.isOptional).toBe('required')
+    expect(fields.order?.isOptional).toBe('required')
   })
 })
 

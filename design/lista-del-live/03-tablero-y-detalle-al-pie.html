@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Lista del live — tablero y detalle al pie</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477);
+    --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; font-size: 14px; line-height: 1.45; }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .brand span { font-weight: 500; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .nav svg { flex: none; }
+
+  main { padding: 14px 18px; display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 12px; min-width: 0; }
+  .page-head { display: flex; align-items: baseline; gap: 10px; grid-column: 1; }
+  .page-head h1 { margin: 0; font-size: 1.0625rem; font-weight: 500; }
+  .page-head .live { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--muted-foreground); }
+  .page-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-ghost { color: var(--muted-foreground); }
+  .btn-sm { height: 24px; font-size: 0.75rem; }
+
+  .top { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .bar { display: flex; align-items: baseline; gap: 10px; }
+  .bar .right { margin-left: auto; display: flex; gap: 8px; }
+
+  .board { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; min-height: 0; }
+  .lane { border: 1px solid var(--border); border-radius: var(--radius-xl); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .lane.offering { border-color: var(--foreground); }
+  .lane-head { display: flex; align-items: baseline; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  .lane-head h2 { margin: 0; font-size: 0.68rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); font-weight: 500; }
+  .lane-head .n { margin-left: auto; font-size: 0.7rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .cards { padding: 8px; display: flex; flex-direction: column; gap: 6px; overflow: hidden; }
+
+  .card { border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--card); padding: 8px 10px; display: flex; align-items: baseline; gap: 8px; cursor: grab; }
+  .card:hover { background: var(--muted); }
+  .card .name { margin: 0; font-size: 0.8125rem; font-weight: 500; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card .price { margin-left: auto; font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .card.hero { box-shadow: inset 3px 0 0 0 var(--primary); }
+  .badge { display: inline-flex; align-items: center; height: 18px; padding: 0 7px; border-radius: 999px; font-size: 0.625rem; font-weight: 500; background: var(--primary); color: var(--primary-foreground); white-space: nowrap; }
+  .empty-lane { margin: 8px; padding: 12px; border: 1px dashed var(--border); border-radius: var(--radius-lg); text-align: center; font-size: 0.75rem; color: var(--muted-foreground); }
+
+  /* The detail is docked: the board keeps the whole width above it, and editing never covers
+     what is being edited. */
+  .dock { border-top: 1px solid var(--border); padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+  .dock-head { display: flex; align-items: baseline; gap: 10px; }
+  .dock-head h2 { margin: 0; font-size: 0.9375rem; font-weight: 500; }
+  .dock-head .actions { margin-left: auto; display: flex; gap: 8px; }
+  .fields { display: grid; grid-template-columns: 1.3fr 1.6fr 0.7fr 0.5fr; gap: 10px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  label { font-size: 0.75rem; font-weight: 500; }
+  .input { height: 30px; border: 1px solid var(--input); border-radius: var(--radius-lg); padding: 0 9px; font: inherit; font-size: 0.8125rem; background: transparent; color: inherit; width: 100%; }
+  .input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .suffix { position: relative; display: flex; align-items: center; }
+  .suffix .input { padding-right: 46px; }
+  .suffix .code { position: absolute; right: 9px; font-size: 0.7rem; color: var(--muted-foreground); }
+  .hint { margin: 0; font-size: 0.7rem; color: var(--muted-foreground); }
+  .lane-note { margin: 6px 2px 0; font-size: 0.7rem; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav current" aria-current="page"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Panel</div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Leads<span class="tag">pronto</span></div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2z"/></svg>Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v3"/><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg>Productos</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11H3z"/></svg>Tienda</div>
+  </nav>
+
+  <main>
+    <div class="top">
+      <div class="bar">
+        <h1 style="margin:0;font-size:1.0625rem;font-weight:500">Productos</h1>
+        <span class="live" style="display:inline-flex;align-items:center;gap:6px;font-size:0.75rem;color:var(--muted-foreground)"><span class="dot" aria-hidden="true"></span>Live en curso · El Container Variedades</span>
+        <div class="right"><button class="btn btn-primary" type="button">Nuevo</button></div>
+      </div>
+
+      <div class="board">
+        <section class="lane" aria-labelledby="k1">
+          <div class="lane-head"><h2 id="k1">Catálogo</h2><span class="n">4</span></div>
+          <div class="cards">
+            <article class="card"><p class="name">Faja moldeadora alta</p><span class="price">$ 89.900 COP</span></article>
+            <article class="card"><p class="name">Vestido midi satinado</p><span class="price">$ 159.900 COP</span></article>
+            <article class="card"><p class="name">Blusa oversize en lino</p><span class="price">$ 89.900 COP</span></article>
+            <article class="card"><p class="name">Blazer largo oversize</p><span class="price">$ 189.900 COP</span></article>
+          </div>
+          <p class="lane-note">Lo que no está acá está en el live o archivado.</p>
+        </section>
+
+        <section class="lane" aria-labelledby="k2">
+          <div class="lane-head"><h2 id="k2">En este live</h2><span class="n">2</span></div>
+          <div class="cards">
+            <article class="card"><p class="name">Peluche Sencillo</p><span class="price">$ 35.000 COP</span></article>
+            <article class="card"><p class="name">Squishy Queso</p><span class="price">$ 25.000 COP</span></article>
+          </div>
+          <p class="lane-note">Se vacía cuando termina el live.</p>
+        </section>
+
+        <section class="lane offering" aria-labelledby="k3">
+          <div class="lane-head"><h2 id="k3">Ofreciéndose</h2><span class="n">1</span></div>
+          <div class="cards">
+            <article class="card hero"><p class="name">Squishy Queso</p><span class="badge">En vivo</span></article>
+          </div>
+          <p class="lane-note">Una tarjeta, y sólo con live.</p>
+        </section>
+      </div>
+    </div>
+
+    <section class="dock" aria-labelledby="d">
+      <div class="dock-head">
+        <h2 id="d">Squishy Queso</h2>
+        <div class="actions">
+          <button class="btn btn-outline btn-sm" type="button">Quitar del live</button>
+          <button class="btn btn-ghost btn-sm" type="button" style="color:var(--destructive)">Archivar</button>
+          <button class="btn btn-primary btn-sm" type="button">Guardar</button>
+        </div>
+      </div>
+      <div class="fields">
+        <div class="field"><label for="n">Nombre</label><input class="input" id="n" value="Squishy Queso"></div>
+        <div class="field"><label for="ds">Descripción</label><input class="input" id="ds" value="Juguete sensorial para apretar"></div>
+        <div class="field"><label for="p">Precio</label><span class="suffix"><input class="input" id="p" value="25.000" inputmode="decimal"><span class="code">COP</span></span></div>
+        <div class="field"><label for="q">Cantidad</label><input class="input" id="q" value="10" inputmode="numeric"></div>
+      </div>
+      <p class="hint">Editar vive acá: la columna del live ya no edita productos, sólo los ofrece.</p>
+    </section>
+  </main>
+</div>
+</body>
+</html>

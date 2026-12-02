@@ -1,0 +1,9 @@
+{
+  "title": "Catálogo — cómo se arma la lista cuando hay muchos productos",
+  "brief": "El tablero actual muestra dos carriles de tarjetas y no escala a decenas de productos. Estas tres direcciones resuelven la misma tarea —elegir qué productos entran a la lista del live, sin live y durante el live— con patrones de transferencia y selección masiva: búsqueda, listas que scrollean y acciones en bloque. El humano pidió el patrón de «listas disponibles / lista elegida» con mover arriba y abajo (referencia de Image#6).",
+  "artboards": [
+    { "file": "01-transferencia-dos-listas.html", "title": "Transferencia de dos listas con buscador", "tradeoff": "Es el patrón de la referencia: dos listas, botones al medio y orden explícito, y escala porque cada lado scrollea y se busca. Gasta un tercio del ancho en los botones y no muestra el contexto del producto (unidades, estado) sin abrir nada.", "width": 1440, "height": 940 },
+    { "file": "02-tabla-con-seleccion.html", "title": "Tabla con selección y barra de acciones", "tradeoff": "El que mejor escala a cientos de productos: columnas comparables, filtros y una barra que aparece al seleccionar. La lista del live queda chica al costado, así que ordenarla es incómodo cuando crece.", "width": 1440, "height": 940 },
+    { "file": "03-una-lista-dos-secciones.html", "title": "Una lista con dos secciones", "tradeoff": "Todo en una sola tirada: lo que está en la lista arriba con su orden, lo que falta abajo con selección múltiple, sin columnas enfrentadas ni botones al medio. La sección de arriba empuja a la de abajo cuando la lista crece, y el orden compite por el espacio.", "width": 1440, "height": 940 }
+  ]
+}

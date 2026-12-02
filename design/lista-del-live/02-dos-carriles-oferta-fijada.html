@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Lista del live — dos carriles con la oferta fijada</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477);
+    --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; font-size: 14px; line-height: 1.45; }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .brand span { font-weight: 500; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .nav svg { flex: none; }
+
+  main { padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .page-head { display: flex; align-items: baseline; gap: 10px; }
+  .page-head h1 { margin: 0; font-size: 1.0625rem; font-weight: 500; }
+  .page-head .live { display: inline-flex; align-items: center; gap: 6px; font-size: 0.75rem; color: var(--muted-foreground); }
+  .page-head .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--primary); }
+  .page-head .right { margin-left: auto; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.75rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-ghost { color: var(--muted-foreground); }
+  .btn-ghost:hover { color: var(--foreground); background: var(--muted); }
+  .btn-sm { height: 24px; font-size: 0.75rem; padding: 0 8px; }
+
+  .board { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-height: 0; flex: 1; }
+  .lane { display: flex; flex-direction: column; min-height: 0; }
+  .lane-head { display: flex; align-items: baseline; gap: 8px; padding: 0 2px 8px; }
+  .lane-head h2 { margin: 0; font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); font-weight: 500; }
+  .lane-head .n { margin-left: auto; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .lane-head .send { margin-left: 8px; }
+  .stack { display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+
+  /* One card shape for both lanes, the way a board reads: what it costs and its state, what it is,
+     what it says, its chips, and its actions behind a hairline. The offer is the same card, held
+     at the top of its lane. */
+  .card { border-radius: var(--radius-xl); background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 12%, transparent); padding: 12px; display: flex; flex-direction: column; gap: 6px; cursor: grab; }
+  .card:hover { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 22%, transparent); }
+  .card.on-air { box-shadow: 0 0 0 2px var(--foreground); }
+  .card-top { display: flex; align-items: center; gap: 8px; }
+  .amount { font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  /* The handle is the affordance drag needs: without one the card only looks draggable. */
+  .grip { color: var(--muted-foreground); display: inline-flex; align-items: center; margin-right: 2px; }
+  .state { margin-left: auto; display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; border: 1px solid var(--border); white-space: nowrap; }
+  .state.live { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+  .card h3 { margin: 0; font-size: 0.9375rem; font-weight: 500; line-height: 1.3; }
+  .card .desc { margin: 0; font-size: 0.8125rem; color: var(--muted-foreground); }
+  .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; background: var(--secondary); color: var(--foreground); font-variant-numeric: tabular-nums; }
+  .card-foot { display: flex; align-items: center; gap: 4px; border-top: 1px solid var(--border); padding-top: 8px; margin-top: 2px; }
+  .card-foot .lane-action { margin-left: auto; }
+  .lane-note { margin: 8px 2px 0; font-size: 0.75rem; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav current" aria-current="page"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Panel</div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Leads<span class="tag">pronto</span></div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2z"/></svg>Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v3"/><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg>Productos</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11H3z"/></svg>Tienda</div>
+  </nav>
+
+  <main>
+    <header class="page-head">
+      <h1>Productos</h1>
+      <span class="live"><span class="dot" aria-hidden="true"></span>Live en curso · El Container Variedades</span>
+      <div class="right"><button class="btn btn-primary" type="button">Nuevo</button></div>
+    </header>
+
+    <div class="board">
+      <section class="lane" aria-labelledby="c">
+        <div class="lane-head"><h2 id="c">Catálogo</h2><span class="n">5 productos</span><button class="btn btn-outline btn-sm send" type="button">Enviar todos</button></div>
+        <div class="stack">
+          <article class="card">
+            <div class="card-top"><span class="grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span><span class="amount">$ 89.900 COP</span><span class="state">En catálogo</span></div>
+            <h3>Faja moldeadora alta</h3>
+            <p class="desc">Control suave, tallas S a XL</p>
+            <div class="chips"><span class="chip">24 unidades</span></div>
+            <div class="card-foot">
+              <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+              <button class="btn btn-ghost btn-sm" type="button">Archivar</button>
+              <button class="btn btn-outline btn-sm lane-action" type="button">Sumar al live</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span><span class="amount">$ 159.900 COP</span><span class="state">En catálogo</span></div>
+            <h3>Vestido midi satinado</h3>
+            <p class="desc">Negro y vino</p>
+            <div class="chips"><span class="chip">6 unidades</span></div>
+            <div class="card-foot">
+              <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+              <button class="btn btn-ghost btn-sm" type="button">Archivar</button>
+              <button class="btn btn-outline btn-sm lane-action" type="button">Sumar al live</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span><span class="amount">$ 89.900 COP</span><span class="state">En catálogo</span></div>
+            <h3>Blusa oversize en lino</h3>
+            <div class="chips"><span class="chip">18 unidades</span></div>
+            <div class="card-foot">
+              <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+              <button class="btn btn-ghost btn-sm" type="button">Archivar</button>
+              <button class="btn btn-outline btn-sm lane-action" type="button">Sumar al live</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span><span class="amount">$ 189.900 COP</span><span class="state">En catálogo</span></div>
+            <h3>Blazer largo oversize</h3>
+            <div class="chips"><span class="chip">3 unidades</span></div>
+            <div class="card-foot">
+              <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+              <button class="btn btn-ghost btn-sm" type="button">Archivar</button>
+              <button class="btn btn-outline btn-sm lane-action" type="button">Sumar al live</button>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="lane" aria-labelledby="v">
+        <div class="lane-head"><h2 id="v">En este live</h2><span class="n">2 de 5 · se vacía al terminar</span></div>
+        <div class="stack">
+          <article class="card on-air">
+            <div class="card-top"><span class="grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span><span class="amount">$ 25.000 COP</span><span class="state live">En vivo</span></div>
+            <h3>Squishy Queso</h3>
+            <p class="desc">Juguete sensorial para apretar</p>
+            <div class="chips"><span class="chip">10 unidades</span></div>
+            <div class="card-foot">
+              <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+              <button class="btn btn-ghost btn-sm" type="button">Archivar</button>
+              <button class="btn btn-outline btn-sm lane-action" type="button">Dejar de ofrecer</button>
+            </div>
+          </article>
+
+          <article class="card">
+            <div class="card-top"><span class="grip" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span><span class="amount">$ 35.000 COP</span><span class="state">En este live</span></div>
+            <h3>Peluche Sencillo</h3>
+            <div class="chips"><span class="chip">40 unidades</span></div>
+            <div class="card-foot">
+              <button class="btn btn-ghost btn-sm" type="button">Editar</button>
+              <button class="btn btn-ghost btn-sm" type="button">Archivar</button>
+              <button class="btn btn-outline btn-sm lane-action" type="button">Ofrecer</button>
+            </div>
+          </article>
+        </div>
+        <p class="lane-note">Arrastrá al recuadro de arriba para ofrecer, o sacá una tarjeta a la izquierda para dejarla fuera de este live.</p>
+      </section>
+    </div>
+  </main>
+</div>
+</body>
+</html>

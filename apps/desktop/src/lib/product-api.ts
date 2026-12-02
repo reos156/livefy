@@ -104,7 +104,15 @@ export function productMessage(code: ProductCode): string {
 export function productFailure(cause: unknown): string {
   const payload = (cause as { data?: ProductValidationPayload })?.data
   const code = payload?.code
-  const known = code && Object.hasOwn(copy, code) ? copy[code as ProductCode] : undefined
+  // P3 (issue #76), L3: the column's writes can also be refused by the live's list — offering a product
+  // that is not in it is the one it reaches (S4) — so both closed sets are translated here. `lineupCopy`
+  // is declared below because the list is a later concern than the catalogue; it is read at call time,
+  // which is after both maps exist.
+  const known = code === undefined
+    ? undefined
+    : Object.hasOwn(copy, code)
+      ? copy[code as ProductCode]
+      : Object.hasOwn(lineupCopy, code) ? lineupCopy[code as LineupCode] : undefined
   // Anything the backend did not name — a server error, a code this build does not know, a failure
   // with no payload at all — still answers with a sentence, and with one that says the typed input
   // survived: a rejected save that says nothing leaves the operator pressing the button and guessing.
@@ -213,9 +221,10 @@ export function formatQuantity(quantity: number): string {
 
 // Typed references keep the renderer honest about the backend contract while `_generated/api` still
 // lacks the module, which only its codegen run can add. `archive` is deliberately absent: the ficha
-// offers «Dejar de ofrecer» and «Editar» (S3), and a reference nothing calls is a function the column
-// pretends to have. The catalogue screen's own pair of transitions lives in `catalogueFunctions`
-// below, beside the query that reads the wider catalogue they act on.
+// offers «Dejar de ofrecer» and nothing else — L3 took «Editar» out of the column, and `update` is the
+// catalogue screen's call, which is where a product is changed. The catalogue screen's own pair of
+// transitions lives in `catalogueFunctions` below, beside the query that reads the wider catalogue they
+// act on.
 export const productFunctions = {
   list: makeFunctionReference<'query', Record<string, never>, ProductView[]>('products:list'),
   create: makeFunctionReference<'mutation', ProductInput, ProductView>('products:create'),
@@ -236,4 +245,54 @@ export const catalogueFunctions = {
   catalogue: makeFunctionReference<'query', Record<string, never>, CatalogueProductView[]>('products:catalogue'),
   archive: makeFunctionReference<'mutation', { productId: string }, ProductView>('products:archive'),
   restore: makeFunctionReference<'mutation', { productId: string }, CatalogueProductView>('products:restore'),
+}
+
+/**
+ * The list of the live in progress, as `convex/lineup.ts` answers it (P3, L2): the transmission the
+ * entries belong to — or `null` when none is happening — and the products listed for it, in the
+ * list's own order. `add` and `remove` put a product in and take it out, and `addAll` is «Enviar
+ * todos»; all three answer the same view and are the backend's own shape, never a second one. The
+ * catalogue screen chooses what enters the list and empties it, and reads it in the order it was
+ * saved: there is no reordering write, because the backend no longer has one. Offering is not here on
+ * purpose: it is `productFunctions.activate`/`deactivate`, the same two writes the panel uses,
+ * because there is one offer per shop and not one per screen.
+ */
+export type LineupView = { liveId: string | null; items: ProductView[] }
+
+export const lineupFunctions = {
+  current: makeFunctionReference<'query', Record<string, never>, LineupView>('lineup:current'),
+  add: makeFunctionReference<'mutation', { productId: string }, LineupView>('lineup:add'),
+  addAll: makeFunctionReference<'mutation', Record<string, never>, LineupView>('lineup:addAll'),
+  remove: makeFunctionReference<'mutation', { productId: string }, LineupView>('lineup:remove'),
+}
+
+/**
+ * The refusal codes of the live's list (P3, issue #76). It is not a product rule but a rule of the list
+ * itself, so it carries its own sentence instead of the catalogue's. S8 (L12) removed the other code
+ * this set had — `lineup-no-live` — with the rule that produced it: assembling the list is what the
+ * catalogue does before a transmission, so no write to the list is refused for the absence of a live.
+ * The offer is the one rule this code still carries: offering a product that is not in the list is the
+ * one transition it refuses, now that the list has no reordering write of its own.
+ */
+export type LineupCode = 'product-not-in-lineup'
+
+const lineupCopy: Record<LineupCode, string> = {
+  'product-not-in-lineup': 'Ese producto no está en la lista de este live, así que no se ofreció. Sumalo primero con «Sumar al live»: reintentar el mismo botón no lo va a ofrecer.',
+}
+
+/** The sentence one list refusal is told with. */
+export function lineupMessage(code: LineupCode): string {
+  return lineupCopy[code]
+}
+
+/**
+ * The catalogue screen's mapper (P3, L2). The board makes both kinds of write — the catalogue's own
+ * transitions and the live's list — so one refusal sentence has to read codes from both closed sets.
+ * A code neither set knows still answers with a sentence, and with one that says the input survived.
+ */
+export function catalogueFailure(cause: unknown): string {
+  const code = (cause as { data?: ProductValidationPayload })?.data?.code
+  if (code !== undefined && Object.hasOwn(copy, code)) return copy[code as ProductCode]
+  if (code !== undefined && Object.hasOwn(lineupCopy, code)) return lineupCopy[code as LineupCode]
+  return 'No pudimos completar esa acción. No se perdió nada de lo que cargaste: probá de nuevo.'
 }

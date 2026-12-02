@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  catalogueFailure,
   formatPrice,
   priceText,
   formatQuantity,
+  lineupMessage,
   pesosText,
   priceMinorFromPesos,
   productFailure,
@@ -141,5 +143,34 @@ describe('products — what a refused write is told with', () => {
       expect(message).toMatch(/No pudimos guardar el producto/)
       expect(message).toMatch(/probá de nuevo/i)
     }
+  })
+})
+
+// P3 (issue #76), L3: the column's writes can be refused with the live's list code too — the one it can
+// actually reach is offering a product that is not in this live's list (S4) — so the column's mapper
+// translates it instead of reading as the generic fallback. S8 (L12) removed the other code the list
+// once published: preparing the list needs no live, so `lineup-no-live` is not a refusal the backend
+// can raise any more and neither mapper keeps a sentence for it.
+describe('products — the refusals of the live’s list', () => {
+  it('translates the code the list still publishes in the operator’s words', () => {
+    // S4: the sentence names what is missing and the step that fixes it.
+    expect(lineupMessage('product-not-in-lineup')).toMatch(/no está en la lista de este live/i)
+    expect(lineupMessage('product-not-in-lineup')).toMatch(/Sumalo primero/i)
+  })
+
+  it('tells a refused offer of a product outside the list with that sentence', () => {
+    const cause = Object.assign(new Error('rejected'), { data: { code: 'product-not-in-lineup' } })
+    expect(productFailure(cause)).toBe(lineupMessage('product-not-in-lineup'))
+  })
+
+  // S8 (L12): adding to the list stopped refusing for having no live, and the code that said so left
+  // the backend with the rule. A stale deployment that still sent it reads as the unknown failure
+  // the mappers already answer — which says the input survived — instead of naming a rule that does
+  // not exist any more.
+  it('no longer names a list refusal for having no live', () => {
+    const cause = Object.assign(new Error('rejected'), { data: { code: 'lineup-no-live' } })
+    expect(productFailure(cause)).toMatch(/No pudimos guardar el producto/)
+    expect(productFailure(cause)).toMatch(/probá de nuevo/i)
+    expect(catalogueFailure(cause)).toMatch(/No pudimos completar esa acción/)
   })
 })

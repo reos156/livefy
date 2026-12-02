@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "02-dos-carriles-oferta-fijada.html",
+  "handoffs": {
+    "02-dos-carriles-oferta-fijada.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-01T21:23:45.389Z",
+      "startedAt": "2026-12-01T21:24:11.583Z",
+      "implementedAt": "2026-12-01T22:06:00.680Z",
+      "note": "Implementado: tablero de dos carriles con tarjetas kanban, arrastrar y soltar con dnd-kit, «Enviar todos», detalle en Sheet, y la columna del panel leyendo sólo la lista del live, sin «Editar»."
+    }
+  }
+}

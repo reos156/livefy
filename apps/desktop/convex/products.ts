@@ -3,10 +3,14 @@ import { internalMutation, mutation, query } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Id } from './_generated/dataModel'
 import {
+  appendToLineup,
   catalogueView,
   clearOffer,
+  currentLive,
   currentProduct,
+  lineupEntry,
   liveRequired,
+  notInLineup,
   ownedProduct,
   productDescription,
   productName,
@@ -159,6 +163,15 @@ export const create = mutation({
       createdAt: now,
       updatedAt: now,
     })
+
+    // P3 (issue #76), S5: the quick create keeps working during a live. A product created while the
+    // shop is broadcasting is what the operator is about to show, so it leaves the catalogue **and**
+    // the live's list — through the same append helper `lineup:add` uses, so it goes last there too
+    // and a create can never write an entry nobody asked for. With no live it only creates: the
+    // prepared list is assembled by moving products into it (S8), never as a side effect of a create.
+    const live = await currentLive(ctx, shop._id)
+    if (live !== null) await appendToLineup(ctx, shop._id, live._id, [productId])
+
     return await saved(ctx, productId)
   },
 })
@@ -212,7 +225,15 @@ export const activate = mutation({
     // The archive mark first, as before: an archived product is history whether or not a live is
     // running, and that is the refusal the screen already translates.
     currentProduct(product)
-    if (!(await shopIsLive(ctx, shop._id))) liveRequired()
+    // Then the live, and only then the list: the order of the refusals is the order the screen
+    // already knows, so the new code never shadows one of the two that were there before it.
+    const live = await currentLive(ctx, shop._id)
+    if (live === null) liveRequired()
+    // P3 (issue #76), S4, S8 4: only what is in the list **of this live** can be offered. A product
+    // sitting in the catalogue but not listed for this transmission is refused here, before the
+    // first write, by its own code — and so is a product that is only in the shop's prepared list:
+    // choosing it is preparation, and offering it needs the row to belong to the live that is on air.
+    if ((await lineupEntry(ctx, shop._id, live._id, product._id)) === null) notInLineup()
 
     const now = Date.now()
     const active = await ctx.db

@@ -1,0 +1,9 @@
+{
+  "title": "Lista del live — kanban catálogo ⇄ live",
+  "brief": "La pantalla del catálogo deja de ser lista + detalle y pasa a un tablero kanban: a la izquierda el catálogo, a la derecha la lista curada de productos para el live en curso, que se arma moviendo tarjetas y se vacía al terminar la transmisión. La columna del panel muestra sólo esa lista y deja de editar. Issue #76.",
+  "artboards": [
+    { "file": "01-tres-carriles.html", "title": "Tres carriles: catálogo, en este live, ofreciéndose", "tradeoff": "El estado es la columna, así que ofrecer y dejar de ofrecer son un movimiento y no un menú. La tercera columna ocupa ancho para una sola tarjeta, y sin live queda un carril vacío que hay que saber explicar.", "width": 1440, "height": 940 },
+    { "file": "02-dos-carriles-oferta-fijada.html", "title": "Dos carriles con la oferta fijada arriba", "tradeoff": "Dos columnas dan tarjetas anchas, con descripción y foto, y la oferta se lee sin buscar. La oferta deja de ser un lugar al que arrastrar: se ofrece desde la tarjeta, así que el gesto y el estado se separan.", "width": 1440, "height": 940 },
+    { "file": "03-tablero-y-detalle-al-pie.html", "title": "Tablero arriba, detalle al pie", "tradeoff": "Entra más tablero a lo ancho y editar no tapa lo que se edita, porque el detalle está acoplado abajo. Cada tarjeta muestra menos (sólo nombre y precio) y el detalle come alto fijo aunque no se esté editando nada.", "width": 1440, "height": 940 }
+  ]
+}

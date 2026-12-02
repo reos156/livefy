@@ -329,19 +329,21 @@ Audio del live: **aceptado 2026-11-26** por el mismo operador en la app de Windo
 
 ## Columna Productos del panel (P1, issue #74)
 
-La columna 2 del panel dejó de ser un recuadro de relleno: lee el catálogo propio de la tienda
-desde Convex (`products:list`, sin argumentos: la tienda sale de la identidad) y lo presenta como
-la dirección 02 de `design/productos-columna`.
+La columna 2 del panel dejó de ser un recuadro de relleno y, desde P3, dejó de mostrar el catálogo
+entero: pinta **la lista de este live** (`lineup:current`, sin argumentos) en su orden, y administrar o
+elegir qué entra a esa lista es del tablero del catálogo. `products:list` sobrevive sólo como dato sin
+pintura —saber si la tienda tiene catálogo— para que «no hay catálogo» y «no hay nada en la lista» sigan
+siendo dos frases distintas. Dirección de diseño: `design/productos-columna`.
 
 | Aspecto | Contrato |
 | --- | --- |
-| Ficha | El producto en oferta es una `Card` con «En vivo» mientras la transmisión lee (sin live dice «En catálogo», S9.3), su radio marcado y la etiqueta «Activo», nombre, precio formateado, detalle y las acciones «Dejar de ofrecer» y «Editar». No se repite en la lista. |
-| Lista de respaldo | «Otros productos» con el conteo y una fila por producto con nombre y precio; cada fila lleva su propio radio. |
+| Ficha | El producto en oferta es una `Card` con «En vivo» mientras la transmisión lee (sin live dice «En catálogo», S9.3), su radio marcado y la etiqueta «Activo», nombre, precio formateado, detalle y las acciones «Dejar de ofrecer» y «Editar en el catálogo». No se repite en la lista. |
+| Lista de respaldo | «Otros productos» con el conteo y una fila por producto **de la lista del live**, en su orden, con nombre y precio; cada fila lleva su propio radio. Un producto del catálogo que no esté en la lista no aparece. |
 | La oferta | Un solo grupo de radios nativos `producto-activo`: un tab stop, flechas dentro del grupo y una selección. Elegir un radio llama a `products:activate`; el atajo de arrastrar no está implementado todavía. |
-| Alta y edición | Formulario en línea en la propia columna (nombre, descripción, precio en pesos y cantidad en unidades). La moneda no se edita ni tiene sección propia: se lee de la tienda (`shops:current`) y se muestra como sufijo dentro del campo de precio (`InputGroup` + `InputGroupAddon`), porque el producto la hereda del lado del servidor. Envía unidades menores enteras y la cantidad como entero: 89.900 COP viaja como `8990000`, sin `currency` en el payload. El botón usa `Button` + `Spinner` + `disabled`. |
-| Alta rápida: solo dentro de un live (P2, issue #75) | «Crear» —y la invitación de la ficha vacía— se habilitan **sólo con una transmisión conectada y leyendo** (`live.ingest.status.state === 'reading'`, el estado que el proceso principal marca cuando el socket está abierto y llegan frames). Fuera de un live el control queda `disabled`, no se esconde, y la razón es texto en la columna —no un tooltip, porque un control deshabilitado no recibe foco—: «Los productos se administran en el catálogo. Crear desde acá se activa cuando hay un live conectado y leyendo.», con «Ir al catálogo», que navega con el mismo callback que recibe la barra lateral (`onOpenProducts`), nunca con un router propio. Una superficie montada pero que todavía no lee, o una lectura `connecting`/`reconnecting`/`paused`, no cuenta como live. «Editar» y la lista siguen igual sin live; la oferta obedece la regla de S9.3, que es la fila siguiente. |
+| Alta | Formulario en línea en la propia columna (nombre, descripción, precio en pesos y cantidad en unidades). **No edita**: editar es del tablero (`Sheet`), y el camino es «Editar en el catálogo», que usa el mismo `onOpenProducts` que la barra lateral. Lo creado durante un live entra al catálogo y a la lista de ese live. La moneda no se edita ni tiene sección propia: se lee de la tienda (`shops:current`) y se muestra como sufijo dentro del campo de precio (`InputGroup` + `InputGroupAddon`), porque el producto la hereda del lado del servidor. Envía unidades menores enteras y la cantidad como entero: 89.900 COP viaja como `8990000`, sin `currency` en el payload. El botón usa `Button` + `Spinner` + `disabled`. |
+| Alta rápida: solo dentro de un live (P2, issue #75) | «Crear» —y la invitación de la ficha vacía— se habilitan **sólo con una transmisión conectada y leyendo** (`live.ingest.status.state === 'reading'`, el estado que el proceso principal marca cuando el socket está abierto y llegan frames). Fuera de un live el control queda `disabled`, no se esconde, y la razón es texto en la columna —no un tooltip, porque un control deshabilitado no recibe foco—: «Los productos se administran en el catálogo. Crear desde acá se activa cuando hay un live conectado y leyendo.», con «Ir al catálogo», que navega con el mismo callback que recibe la barra lateral (`onOpenProducts`), nunca con un router propio. Una superficie montada pero que todavía no lee, o una lectura `connecting`/`reconnecting`/`paused`, no cuenta como live. La lista de respaldo y las lecturas siguen igual sin live; la oferta obedece la regla de S9.3, que es la fila siguiente. |
 | Sin live no hay oferta (P2, issue #75 · S9.3 · L13) | Mientras no haya un live no puede haber un producto ofreciéndose. La columna usa **la misma señal** que habilita «Crear» —`live.ingest.status.state === 'reading'`— y fuera de una lectura no pinta «En vivo»: la ficha lee «En catálogo», su radio queda desmarcado y deshabilitado, y «Dejar de ofrecer» queda deshabilitado. Los radios de la lista de respaldo se deshabilitan por la misma regla, y ni el radio ni el botón llaman a `products:activate`/`products:deactivate`: la guarda está en la transición además de en el control. La razón es texto en la columna, encima del grupo de radios —«Ofrecer se activa cuando hay un live conectado y leyendo. Sin un live, ningún producto se está ofreciendo.»— y cada control deshabilitado la referencia con `aria-describedby`, porque un control deshabilitado no recibe foco. Un producto guardado como activo sin live se lee como lo que el dominio ya impone: en catálogo, no ofreciéndose. El rechazo `product-live-required` se traduce como los demás («No hay un live conectado y leyendo, así que el producto no se ofreció y tu catálogo quedó igual. Ofrecer se activa durante un live: reintentar ahora no lo cambia.») y pinta el `Alert` sin sacar al operador de donde estaba. |
-| Estados vacíos | Catálogo vacío y formulario cerrado: ficha vacía con «Nada se está ofreciendo», «Un live sin producto activo no avisa a los leads de ningún cambio.» y «Crear el primer producto» (sujeto a la regla del live: deshabilitado fuera de uno); debajo, «Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.». Con productos cargados pero ninguno ofreciéndose: la ficha explica la consecuencia y señala la lista («Elegí uno de la lista de abajo…»), sin invitar a crear. |
+| Estados vacíos | Tres casos, y no son el mismo. **Sin catálogo**: ficha vacía con «Nada se está ofreciendo» y «Crear el primer producto» (sujeto a la regla del live), más «Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.». **Con catálogo pero nada en la lista de este live**: lo dice y remite al tablero («Armar la lista en el catálogo»), sin invitar a crear lo que ya existe. **Con lista pero nada ofreciéndose**: la ficha explica la consecuencia y señala la lista («Elegí uno de la lista de abajo…»). |
 | Espera y errores | `undefined` es espera (`Spinner` con `role="status"`), nunca catálogo vacío ni filas inventadas. Un rechazo pinta `Alert` con la frase del código y conserva lo cargado; las frases dicen si reintentar es seguro. |
 | Reparto | Sin superficie, borde ni radio propios: solo la hairline bajo su rótulo, y el ancho de apertura de 320 px. La `Card` de la ficha es contenido de la columna, no la columna. |
 
@@ -361,7 +363,7 @@ caso está aceptado todavía.
 | --- | --- | --- | --- | --- |
 | Panel, columna Productos con ficha y lista (320 px de apertura) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, columna Productos en su ancho mínimo (240 px, separador arrastrado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, espera de `products:list` (Spinner, sin catálogo vacío) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, espera de `lineup:current` (Spinner, sin lista vacía) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, catálogo vacío (ficha vacía y copia del catálogo) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, «Dejar de ofrecer» durante un live (ficha vacía con el catálogo intacto en la lista) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, formulario de alta abierto y guardando (`Spinner` y botón deshabilitado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
@@ -376,55 +378,72 @@ caso está aceptado todavía.
 | Panel, rechazo `product-live-required`: frase traducida y columna todavía usable | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Panel, layout de una columna bajo 1100 CSS px con la columna Productos completa | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 
-## Pantalla del catálogo de productos (P2, issue #75)
+## Pantalla del catálogo de productos — tabla con selección y lista al costado (P2 #75 · P3 #76)
 
-El ítem «Productos» de la navegación lateral dejó de estar «pronto»: abre una pantalla propia, hermana
-de `/app/store`, en la dirección `03-lista-y-detalle` de `design/productos-catalogo` (lista maestra a
-la izquierda, detalle editable a la derecha). Es la parte principal del catálogo; la columna del panel
-queda para el alta rápida **durante un live**: fuera de una transmisión conectada y leyendo, su «Crear»
-queda deshabilitado y remite al catálogo (S6).
+El ítem «Productos» abre una pantalla propia, hermana de `/app/store`, en la dirección
+`design/catalogo-transferencia/02-tabla-con-seleccion.html`: una tabla con casillas y una barra de
+acciones para lo marcado, y la lista del live como riel al costado. Reemplaza el tablero de tarjetas,
+que no escalaba a un catálogo grande y repetía un botón por producto (L17, L18). Administrar el
+catálogo sigue siendo de esta pantalla, y elegir qué entra a la lista también. La columna del panel
+muestra sólo esa lista, la ofrece y ya no edita.
 
 | Aspecto | Contrato |
 | --- | --- |
 | Ruta | `/app/products`, hija de `/app` como `/app/store`: deep link propio, alcanzable por URL y releída de la URL en un remontaje. La barra lateral es el mismo componente que dibuja el panel (`Sidebar` en [panel.tsx](src/panel.tsx)), y cada pantalla declara cuál es el ítem actual en vez de leer el router. «Leads» y «Ventas» siguen «pronto». |
-| Datos | Todo sale de `products:catalogue` (sin argumentos: la tienda viene de la identidad), que devuelve también los archivados. La pantalla no inventa filas ni conteos. El estado que lee ya cumple S9: ninguna oferta sobrevive al live, así que la pantalla no puede mostrar «Ofreciéndose» fuera de una transmisión — y no lo cambia, sólo lo lee (S4). |
-| Lista maestra | Una fila por producto con nombre, precio terminado en el código de su moneda y estado. Cada fila es un `button` nativo (un tab stop por producto, `Enter`/`Espacio` seleccionan, foco visible) y `aria-current` dice cuál es el que el detalle muestra. Elegir no lleva el foco al formulario. La cabecera de la lista tiene dos filas (L9): «Productos» con el conteo de lo que se está listando —«5 en catálogo», nunca el total de la tabla— y, debajo, el conmutador de vistas con «Nuevo» como acción primaria a la derecha. El conmutador es un par de `Button` —el elegido en `default`, el otro en `outline`, cada uno con `aria-pressed`, dentro de `role="group"` con nombre «Qué productos ver»—, el mismo patrón que los chips del asistente de tienda; no hay `ToggleGroup` ni `Tabs` instalados y no se inventó un control. |
-| Detalle | Nombre, descripción, precio con la moneda como sufijo dentro del campo (`InputGroup` + `InputGroupAddon`, el patrón de la columna del live) y cantidad, con «Guardar», «Descartar cambios» y «Archivar». Editar ocurre en el detalle abierto: no hay diálogo ni segunda pantalla. La moneda no se edita ni tiene sección propia. |
-| Estados | Los tres son lectura, nunca elección: «Ofreciéndose» cuando `active`, «En catálogo» cuando es vigente y no se ofrece, «Archivado» cuando `archivedAt` está puesto. Se leen como `Badge` (información) en el detalle y como texto en cada fila. |
-| Archivados (conmutador de vistas) | «En catálogo / Archivados» parte la lista en dos vistas excluyentes (L9). La vista del catálogo lista sólo los vigentes: un archivado no convive atenuado entre ellos, porque una lista que dice ser el catálogo no puede mostrar lo que salió de él. La vista de archivados lista sólo los archivados y es donde se restaura: elegir uno abre su detalle en lectura —sin «Guardar» ni «Archivar», porque el backend lo rechaza— con «Restaurar», que lo devuelve al catálogo **sin ofrecerse** y deja la pantalla en la vista del catálogo con el producto elegido. Archivar desde el detalle abre la vista de archivados, para que la fila no desaparezca de la pantalla que la archivó. El conteo de la cabecera sigue a la vista («5 en catálogo» / «1 archivado»), y sin archivados esa vista dice «No hay productos archivados.». |
-| Alta | «Nuevo» vive en la cabecera de la lista como acción primaria (L9) y abre el mismo detalle en su estado vacío; en el catálogo vacío la invitación «Crear el primer producto» sigue dentro del estado vacío. Un producto creado entra como «En catálogo», la vista vuelve al catálogo y la pantalla lo dice: ofrecer se decide en el panel del live (L7). |
-| Archivados | Se esconden detrás de «Ver archivados» / «Ocultar archivados» (`aria-pressed`) y viven en la misma pantalla, con su propio estado. Seleccionar uno abre su detalle en lectura —sin «Guardar» ni «Archivar», porque el backend lo rechaza— con «Restaurar», que lo devuelve al catálogo **sin ofrecerse**. Archivar abre la vista de archivados para que la fila no desaparezca de la pantalla que la archivó. |
-| Alta | «Nuevo producto» abre el mismo detalle en su estado vacío. Un producto creado entra como «En catálogo» y la pantalla lo dice: ofrecer se decide en el panel del live (L7). |
-| Espera y errores | `undefined` es espera (`Spinner` con `role="status"` y su etiqueta), nunca catálogo vacío. Catálogo vacío: dice que lo está y ofrece «Crear el primer producto». Un catálogo con sólo archivados no se llama vacío: nombra el restore. Un rechazo pinta `Alert` con `role="alert"`, la frase del código (que dice si reintentar es seguro) y conserva los campos. El pendiente usa `Button` + `Spinner` + `disabled` + `data-icon`, sin prop `isPending`. |
-| Ventana angosta | Esta dirección cuesta ancho: bajo el ancho del artboard (1100 CSS px, el mismo breakpoint del panel) las dos columnas pasan a una sola, lista primero y detalle debajo, y la página scrollea. La lista se acota en alto y scrollea dentro de ese tope para que el detalle quede a mano. No hay cajón, ni overlay, ni una segunda pantalla escondida. |
+| Datos | `products:catalogue` publica todo el catálogo, archivados incluidos y con su marca; `lineup:current` publica la lista de la tienda —la del live en curso si lo hay, y si no la **lista preparada**, con `liveId: null` (S8)— en su orden. Un producto está en el riel cuando esa lista lo nombra. Las escrituras son las del backend: `lineup:add`, `lineup:remove` y `lineup:addAll` arman la lista, y ninguna necesita live (mientras no haya uno escriben la preparada, que el próximo live adopta). `products:activate`/`deactivate` no se llaman desde acá: la oferta se decide en el panel. La lista se lee en el orden en que se guardó y el backend ya no tiene reordenamiento: `lineup:reorder` y su helper `moveInLineup` se quitaron de `convex/`. |
+| Tabla | Una sola tabla, no dos carriles. Columnas: la casilla, el producto con su descripción como segunda línea, el precio con el código de su moneda, las unidades, el estado y, al final, el lápiz que abre el producto y el ícono de archivar. La tabla scrollea y el encabezado queda fijo (`sticky` sobre el único scroller de la tarjeta). Los vigentes van primero y los archivados después: la historia es parte del catálogo, no otra pantalla. |
+| Acción por fila | Dos controles, los dos del producto: el lápiz («Editar <producto>») y el ícono de archivar («Archivar <producto>», `ArchiveIcon` de `lucide-react`), ambos `Button` con `variant="ghost"`, `size="icon"`. En una fila archivada el segundo es restaurar («Restaurar <producto>», `Undo2Icon`) y escribe `products:restore`. Archivar no pide confirmación porque es reversible: se deshace con el restaurar de la misma fila. Enviar y quitar de la lista no son de la fila: son de la selección y del riel. |
+| Doble clic en la fila | Un atajo: el doble clic sobre una fila envía ese producto a la lista, con la misma escritura que «Enviar N al live» de la barra (`lineup:add`) y una fila por gesto. No escribe si el producto ya está en la lista (el backend lo trataría como no-op), si está archivado o si hay una escritura en vuelo, y un doble clic que nace en un control de la fila —el lápiz, archivar/restaurar, la casilla— no envía: ese control ya hizo lo suyo. El rechazo usa el mismo `Alert` mapeado y el mismo estado pendiente que el resto, sin sacar al operador de la pantalla. Es un atajo y nunca el único camino: la casilla y la barra siguen siendo el camino del teclado. |
+| Barra de herramientas | Sobre la tabla, en este orden: la búsqueda por nombre (`Input` con `type="search"`), los chips «Todos», «En la lista» y «Archivados» (`Button` con `aria-pressed`, el aplicado en variante `default`) y «Nuevo» (`Button` con `PlusIcon`) arrastrado a la derecha y separado de los chips: cierra la columna de la tabla. La fila **no** lleva conteo propio — el número que importa es el del riel («1 de 2»)—, así que no hay dos cifras diciendo cosas distintas. |
+| Selección y barra de acciones | La barra existe sólo con algo marcado y dice «N seleccionados». «Enviar N al live» y «Quitar N de la lista» cuentan lo que la acción puede mover de verdad (un archivado no se suma, uno que no está en la lista no se quita). «Limpiar» vacía la selección — la de la tabla, no la lista. Archivar y restaurar no están acá: pasaron a la fila del producto. Cada acción escribe una mutación por producto, en el orden en que se marcaron, y se detiene en el primer rechazo para decir de qué producto fue. La casilla del encabezado marca todo lo que la tabla está listando y lee `mixed` cuando la marca es parcial. |
+| Riel | La lista del live al costado, con dos lecturas (S8): «En este live» mientras un live se está leyendo, con el conteo «2 de 5 · se vacía al terminar»; y sin live, «Lista Productos del Live», que es la lista de la tienda para el próximo live, con «2 de 5» y la nota de que ese live arranca con ella y la vacía cuando termina. Mientras `lineup:current` no responde el riel se llama «La lista» y no afirma ninguna de las dos. Lista los productos en el orden en que se guardaron, numerados, y cada entrada trae su propio botón de quitar («Quitar <producto> de la lista»), que escribe `lineup:remove` sin tocar la selección de la tabla. |
+| Vaciar la lista | «Vaciar la lista», al pie del riel, escribe `lineup:remove` por cada entrada de la lista que se está leyendo, en su orden, y se detiene en el primer rechazo. Vacía la lista, nunca el catálogo, y no pide confirmación. Con la lista vacía simplemente se deshabilita, sin razón escrita. No se llama «Limpiar» porque «Limpiar» es de la selección de la tabla. |
+| Orden de la lista | El riel no reordena: se lee en el orden en que la lista se guardó, y ningún control promete mover una entrada. Las flechas (↑/↓) se quitaron por corrección del humano, y el reordenamiento salió también del backend: `lineup:reorder` y el helper `moveInLineup` ya no existen, así que una entrada sólo cambia de lugar si la lista se vuelve a armar. Lo que el riel hace es elegir qué entra a la lista (con la barra de acciones) y vaciarla. |
+| La oferta | La pantalla no ofrece (L18): ofrecer es del panel y exige un live. Lo que conserva es la regla escrita —sin live nada se puede ofrecer y preparar la lista no necesita live— y la lectura del estado: «En vivo» sólo aparece cuando un live leyendo tiene el producto en `active`. |
+| Detalle (hoja) | El lápiz abre la ficha en una hoja —el `sheet` del registro oficial de shadcn, sobre la tabla— para no sacar al operador de la pantalla: nombre, descripción, precio con la moneda como sufijo dentro del campo y cantidad, con «Guardar» («Guardando…» + `Spinner` + `disabled`), «Descartar cambios», «Archivar» en destructivo, «Restaurar» en un archivado y «Cerrar» al pie. Al cerrarla, el foco vuelve a la fila que la abrió. «Nuevo» abre la misma hoja vacía. |
+| Estados | Los cuatro son lectura, nunca elección: «En vivo» cuando se ofrece y hay live, «En este live» o «En la lista preparada» cuando está en la lista (la palabra sigue a la lectura, porque sin live no hay live al que pertenecer), «En catálogo» cuando es vigente y no está en la lista, «Archivado» cuando `archivedAt` está puesto. |
+| Espera y errores | `undefined` es espera por consulta (un `Spinner` con `role="status"`), nunca catálogo vacío ni lista vacía. Catálogo vacío lo dice y ofrece «Crear el primer producto»; un catálogo con sólo archivados nombra el restore; una búsqueda o un filtro sin resultados lo dicen sin llamar vacío al catálogo. Un rechazo pinta `Alert` con `role="alert"` y la frase del código, dentro de la hoja si está abierta y arriba de la tabla si no, y deja la tabla, la selección y lo cargado como estaban. |
+| Ventana angosta | Bajo el breakpoint del panel (1100 CSS px) la tabla y el riel se apilan —la tabla primero— y la página scrollea. La tabla conserva su scroll horizontal y la hoja sigue entrando por la derecha con el ancho de la ventana. |
 
-Las transiciones que la pantalla usa (`catalogue`, `create`, `update`, `archive`, `restore`) viven en
-`convex/products.ts`. `activate` y `deactivate` no se referencian desde acá (L7): ofrecer y dejar de
-ofrecer siguen siendo del panel del live. Desplegar Convex en el entorno que se vaya a ejercitar antes
-de probar la pantalla (`bunx convex dev` en desarrollo): el espejo de archivos a Windows no despliega
-funciones.
+Las transiciones viven en `convex/products.ts` y `convex/lineup.ts`, y la pantalla no referencia
+ninguna otra. El reordenamiento se quitó también del backend —`lineup:reorder` y su helper
+`moveInLineup`—, así que el entorno que se vaya a ejercitar necesita su deploy de Convex para dejar de
+exponerlo: nada lo llama, pero el código y lo desplegado no coinciden hasta que corra. El lápiz
+por fila trajo el `checkbox` del registro oficial de shadcn
+(`bunx --bun shadcn@latest add checkbox`), que es un archivo más y no una dependencia nueva: se
+apoya en `@base-ui/react`, que el paquete ya tenía. No hay dependencias nuevas, así que el lado
+Windows no necesita `bun install` por esta pantalla. Desplegar Convex en el entorno que se vaya a
+ejercitar: el espejo de archivos a Windows no despliega funciones.
 
 ### Matriz de aceptación de la pantalla del catálogo (pendiente)
 
-Requiere ejecutar la app (DevTools de Electron, no el navegador) y la aceptación del humano (S8). Los
-tests de Vitest/jsdom prueban composición y comportamiento, nunca layout ni aceptación. Ningún caso
-está aceptado todavía.
+Requiere ejecutar la app (DevTools de Electron, no el navegador) y la aceptación del humano (S7).
+Vitest/jsdom prueba composición y comportamiento, nunca layout ni aceptación.
 
 | Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
 | --- | --- | --- | --- | --- |
-| Catálogo, lista maestra y detalle del producto ofreciéndose | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, espera de `products:catalogue` (`Spinner`, sin catálogo vacío) |
-| Catálogo, cabecera de la lista con el conteo de la vista y «Nuevo producto» | claro / oscuro | registrar en DevTools | Electron dev | pendiente | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, tabla con vigentes y archivados, encabezado fijo al scrollear | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, espera de `products:catalogue` y de `lineup:current` por separado | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, búsqueda por nombre y chips «Todos / En la lista / Archivados», sin conteo propio | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, búsqueda sin resultados (dice que no coincide, no que el catálogo esté vacío) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, selección de varias filas y barra con «N seleccionados» y sus conteos | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, «Enviar N al live» y «Quitar N de la lista» con y sin live | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, «Archivar» y «Restaurar» desde la fila del producto | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, doble clic en una fila: envía al live, y no envía desde un producto ya listado, uno archivado ni desde los controles de la fila | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, casilla del encabezado marcando todo lo listado (y el estado parcial) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, «Enviar N al live» con su reporte en las dos lecturas («Sumamos N… al live» y «… a tu lista preparada», y «No faltaba nada…») | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, «Nuevo» arrastrado a la derecha con el conteo detrás, separado de los chips | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, riel «En este live» y riel «Lista Productos del Live» con su conteo y su nota | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, riel esperando: «La lista», sin afirmar si hay live | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, riel: quitar una entrada desde su botón y «Vaciar la lista» (con y sin su razón) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, riel: entradas en el orden guardado y sin flechas que las muevan | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, hoja abierta desde el lápiz y foco de vuelta en la fila al cerrarla | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, hoja guardando (`Spinner` y «Guardando…» deshabilitado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, rechazo mapeado (dentro de la hoja y arriba de la tabla) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, archivado abierto en lectura con «Restaurar» | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Catálogo, catálogo vacío («Crear el primer producto») | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, producto en catálogo sin ofrecerse (detalle editable) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, vista de archivados con el conmutador y su estado | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, detalle de un archivado en lectura con «Restaurar» | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, alta abierta y guardando (`Spinner` y botón deshabilitado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, precio con la moneda de la tienda como sufijo del campo | claro / oscuro | DevTools | Electron dev | pendiente |
-| Catálogo, guardado rechazado (mensaje mapeado y campos conservados) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, recorrido con `Tab`: lista, detalle y acciones | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, ventana angosta: una columna, lista acotada y detalle debajo | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, barra lateral colapsada en la pantalla del catálogo | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, ventana angosta: tabla y riel apilados, tabla primero | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, barra lateral colapsada | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 | Navegación: «Productos» se marca actual y «Panel» vuelve al panel | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
 
 ## Historial H1.1/H1.2 (no describe los proveedores actuales)
