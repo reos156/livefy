@@ -222,9 +222,11 @@ export function formatQuantity(quantity: number): string {
 // Typed references keep the renderer honest about the backend contract while `_generated/api` still
 // lacks the module, which only its codegen run can add. `archive` is deliberately absent: the ficha
 // offers «Dejar de ofrecer» and nothing else — L3 took «Editar» out of the column, and `update` is the
-// catalogue screen's call, which is where a product is changed. The catalogue screen's own pair of
-// transitions lives in `catalogueFunctions` below, beside the query that reads the wider catalogue they
-// act on.
+// catalogue screen's call. B1 (issue #82) brought editing back to the column, but only for products
+// that are not on offer, unfolded inside the row and through this same `update`: the backend is the
+// one that refuses a product on offer, so no caller can talk it into a different rule. The catalogue
+// screen's own pair of transitions lives in `catalogueFunctions` below, beside the query that reads
+// the wider catalogue they act on.
 export const productFunctions = {
   list: makeFunctionReference<'query', Record<string, never>, ProductView[]>('products:list'),
   create: makeFunctionReference<'mutation', ProductInput, ProductView>('products:create'),

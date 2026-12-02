@@ -27,7 +27,7 @@ import { WaitingScreen } from './components/waiting-screen'
 import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
 // P1 (issue #74), T4: the Productos column lives in its own module now that it renders a catalogue
 // instead of a placeholder. It draws itself with the panel's `Column`, so the pane stays the panel's.
-import { ProductsColumn } from './products'
+import { ProductsColumn, liveInProgress } from './products'
 import { Column } from './column'
 
 // The project's tokens already answer to `.dark` on the document root, so the toggle owns
@@ -42,15 +42,27 @@ function useThemeToggle() {
   return { dark, toggle }
 }
 
+// S1/S4: the reason a destination carries while a live is being read. It is the whole sentence the
+// operator reads, in the item's `title` and in its `aria-label`, because the rail is retracted during
+// a live and the icon is the only thing left to name it.
+const LIVE_LOCKED = 'No disponible durante el live'
+
 // Sidebar structure, not a control: semantic HTML over the project's own tokens. The
 // unreachable destinations stay visible and honestly disabled (no screen exists yet),
 // and never link anywhere. Collapsed, the label leaves the DOM so the rail is icon-only
 // and the accessible name comes from `aria-label`, which keeps every item reachable.
-function NavItem({ label, icon: Icon, current = false, soon = false, collapsed = false, onClick }: {
+//
+// `soon` and `locked` are two different reasons for an item not to open, and they are told apart on
+// purpose: a destination that has no screen is a `disabled` button that says «pronto», while one that
+// has a screen and cannot be reached during a live stays focusable — nothing takes its tab stop away —
+// so the reason in its name is reachable from the keyboard, and no click reaches the host. Only the
+// glyph is attenuated for the locked case: a dimmed button would dim its focus ring with it.
+function NavItem({ label, icon: Icon, current = false, soon = false, locked = false, collapsed = false, onClick }: {
   label: string
   icon: LucideIcon
   current?: boolean
   soon?: boolean
+  locked?: boolean
   collapsed?: boolean
   onClick?: () => void
 }) {
@@ -58,19 +70,19 @@ function NavItem({ label, icon: Icon, current = false, soon = false, collapsed =
     <button
       type="button"
       aria-current={current ? 'page' : undefined}
-      aria-disabled={soon ? true : undefined}
-      aria-label={collapsed ? label : undefined}
-      title={collapsed ? label : undefined}
+      aria-disabled={soon || locked ? true : undefined}
+      aria-label={locked ? `${label}, ${LIVE_LOCKED}` : collapsed ? label : undefined}
+      title={locked ? LIVE_LOCKED : collapsed ? label : undefined}
       disabled={soon}
-      onClick={onClick}
+      onClick={locked ? undefined : onClick}
       className={cn(
         'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
         collapsed && 'justify-center px-0 py-2',
         current ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground',
-        soon ? 'cursor-not-allowed opacity-55' : 'hover:bg-muted hover:text-foreground',
+        soon ? 'cursor-not-allowed opacity-55' : locked ? 'cursor-not-allowed' : 'hover:bg-muted hover:text-foreground',
       )}
     >
-      <Icon aria-hidden="true" className="size-3.5 shrink-0" />
+      <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', locked && 'opacity-55')} />
       {!collapsed && <span>{label}</span>}
       {soon && !collapsed && <span className="ml-auto text-[0.6rem] tracking-[0.04em] uppercase">pronto</span>}
     </button>
@@ -87,10 +99,13 @@ type Destination = 'panel' | 'products'
 // semantics. `current` says which destination the shell is showing, and the item that is not current
 // asks its host to navigate — the panel does not know any route (`onEditStore` already worked that
 // way), so the router stays at the edge where it is mounted.
-export function Sidebar({ collapsed, onToggleCollapsed, current, onOpenPanel, onOpenStore, onOpenProducts }: {
+export function Sidebar({ collapsed, onToggleCollapsed, current, locked = false, onOpenPanel, onOpenStore, onOpenProducts }: {
   collapsed: boolean
   onToggleCollapsed: () => void
   current: Destination
+  // S1: a live is being read, so the destinations this rail owns are inert and say why. The catalogue
+  // screen draws the same rail without a live of its own, and there it is `false`.
+  locked?: boolean
   onOpenPanel?: () => void
   onOpenStore: () => void
   onOpenProducts?: () => void
@@ -123,6 +138,7 @@ export function Sidebar({ collapsed, onToggleCollapsed, current, onOpenPanel, on
           label="Panel"
           icon={LayoutDashboardIcon}
           current={current === 'panel'}
+          locked={locked}
           collapsed={collapsed}
           onClick={current === 'panel' ? undefined : onOpenPanel}
         />
@@ -139,10 +155,11 @@ export function Sidebar({ collapsed, onToggleCollapsed, current, onOpenPanel, on
           label="Productos"
           icon={PackageIcon}
           current={current === 'products'}
+          locked={locked}
           collapsed={collapsed}
           onClick={current === 'products' ? undefined : onOpenProducts}
         />
-        <NavItem label="Tienda" icon={StoreIcon} collapsed={collapsed} onClick={onOpenStore} />
+        <NavItem label="Tienda" icon={StoreIcon} locked={locked} collapsed={collapsed} onClick={onOpenStore} />
       </ul>
     </nav>
     <div className="flex-1" />
@@ -556,11 +573,19 @@ export function Panel({ onEditStore, onOpenProducts }: { onEditStore: () => void
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
   const live = useLiveControl(shop?.tiktokBotHandle ?? null, shop?.tiktokVerifiedAt ?? null, gate?.allowUnverifiedChannel === true, shop?.tiktokReconnectRequired === true, checkStatus)
+  // S1: what «a live in progress» means, read from the reading's own state as the main process reports
+  // it. It is the same fact the column's offer and the catalogue's doors read, so the rail cannot end up
+  // locked on a different reading than the one the rest of the panel obeys.
+  const reading = liveInProgress(live.ingest.status.state)
+  // S1: the width the screen draws is derived — a live retracts the rail — while the operator's own
+  // choice stays in `collapsed`, untouched. Stopping the live therefore restores exactly the rail they
+  // had chosen, and the toggle below keeps writing that same one value.
+  const railCollapsed = collapsed || reading
   // The guest is positioned from the rectangle the live column reports, and `ResizeObserver`
   // only sees size changes: collapsing or expanding the sidebar moves the column by the
   // sidebar's width without changing the column's own width, so the toggle has to re-report
-  // or the guest keeps painting at the origin it had.
-  useEffect(() => { live.report() }, [live.report, collapsed])
+  // or the guest keeps painting at the origin it had. A live retracting the rail moves it too.
+  useEffect(() => { live.report() }, [live.report, railCollapsed])
   // The shop and the dashboard arrive from two queries, and the live channel comes from the
   // first: painting the panel before the shop resolves would show a shop with no channel for a
   // moment, which is a state the operator would read as a fact.
@@ -584,15 +609,16 @@ export function Panel({ onEditStore, onOpenProducts }: { onEditStore: () => void
     : liveState === 'Desconectado' || liveState === 'Error' ? 'bg-destructive' : 'bg-muted-foreground'
   return <div className={cn(
     'grid bg-background text-foreground',
-    collapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
+    railCollapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
     // The workspace is exactly the viewport when it is side by side: that is what gives
     // the live column a bounded height for its viewer. Stacked, the page scrolls instead.
     narrow ? 'min-h-svh' : 'h-svh overflow-hidden',
   )}>
     <Sidebar
-      collapsed={collapsed}
+      collapsed={railCollapsed}
       onToggleCollapsed={() => setCollapsed(current => !current)}
       current="panel"
+      locked={reading}
       onOpenStore={onEditStore}
       onOpenProducts={onOpenProducts}
     />

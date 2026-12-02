@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type MouseEvent, type ReactNode } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { ArchiveIcon, PencilIcon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
@@ -6,26 +6,22 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
-import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet'
 import { Spinner } from '@/components/ui/spinner'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Sidebar, useNarrowWorkspace } from './panel'
+// S6 (T2.5): the product form and its reading of price, units and currency are the live column's, so the
+// two screens share one validation instead of keeping a copy each.
+import { ProductForm } from './products'
 import { shopFunctions } from './lib/shop-api'
 import {
   catalogueFailure,
   catalogueFunctions,
   formatQuantity,
   lineupFunctions,
-  pesosText,
-  priceMinorFromPesos,
   priceText,
   productFunctions,
-  productMessage,
-  quantityFromText,
-  quantityText,
   type CatalogueProductView,
   type ProductInput,
 } from './lib/product-api'
@@ -147,11 +143,6 @@ const STATE_BADGE: Record<RowState, 'default' | 'outline' | 'secondary'> = {
   catalogued: 'outline',
   archived: 'secondary',
 }
-
-const NAME_ID = 'producto-nombre'
-const DESCRIPTION_ID = 'producto-descripcion'
-const PRICE_ID = 'producto-precio'
-const QUANTITY_ID = 'producto-cantidad'
 
 /**
  * Which state one row is drawn in, from the row and from the list. The archive mark wins — an archived
@@ -867,15 +858,13 @@ function LineupRail({ title, live, waiting, count, products, pending, onRemoveEn
 }
 
 /**
- * The editable detail of the chosen product, and the empty form of one that does not exist yet. It
- * sends the backend's own shape — name, description, the price as integer minor units and the whole
- * count of units on hand — and the backend stays the authority on every rule. The price and the
- * count are read for the wire here, so text that is not an amount of pesos or a whole count is
- * refused before it travels as `NaN`; the sentence is the backend's code, not a second wording of
- * the rule.
+ * The editable detail of the chosen product, and the empty form of one that does not exist yet. It draws
+ * the product form the live column also draws (`ProductForm` in `products.tsx`, S6), so price, units and
+ * currency are validated once and the two screens cannot drift apart, and it adds the actions the sheet
+ * owns: saving, discarding the typed changes and the archive transition that exists for a product.
  *
- * An archived product is drawn read-only: the backend refuses to edit it (`product-archived`), so
- * the screen does not offer a save it knows will be refused — it offers the transition that exists.
+ * An archived product is drawn read-only: the backend refuses to edit it (`product-archived`), so the
+ * screen does not offer a save it knows will be refused — it offers the transition that does exist.
  */
 function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmit, onArchive, onRestore }: {
   initial: CatalogueProductView | null
@@ -888,111 +877,17 @@ function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmi
   onArchive: () => void
   onRestore: () => void
 }) {
-  const [name, setName] = useState(initial?.name ?? '')
-  const [description, setDescription] = useState(initial?.description ?? '')
-  const [price, setPrice] = useState(initial === null ? '' : pesosText(initial.priceMinor))
-  const [priceProblem, setPriceProblem] = useState<string | null>(null)
-  // A new product starts with no count typed, so the operator declares one instead of inheriting a
-  // zero nobody chose; an edit starts from the stored count.
-  const [quantity, setQuantity] = useState(initial === null ? '' : quantityText(initial.quantity))
-  const [quantityProblem, setQuantityProblem] = useState<string | null>(null)
-
   const saving = pending === 'save'
 
-  function discard() {
-    setName(initial?.name ?? '')
-    setDescription(initial?.description ?? '')
-    setPrice(initial === null ? '' : pesosText(initial.priceMinor))
-    setQuantity(initial === null ? '' : quantityText(initial.quantity))
-    setPriceProblem(null)
-    setQuantityProblem(null)
-  }
-
-  function submit(event: FormEvent) {
-    event.preventDefault()
-    if (saving || archived) return
-    const priceMinor = priceMinorFromPesos(price)
-    const units = quantityFromText(quantity)
-    // Both fields are checked before either sentence is painted, so a form with two problems tells
-    // the operator about both instead of fixing one to discover the other.
-    setPriceProblem(priceMinor === null ? productMessage('product-price-invalid') : null)
-    setQuantityProblem(units === null ? productMessage('product-quantity-invalid') : null)
-    if (priceMinor === null || units === null) return
-    onSubmit({ name, description, priceMinor, quantity: units })
-  }
-
-  return <form
-    onSubmit={submit}
-    aria-label={initial === null ? 'Nuevo producto' : `Editar ${initial.name}`}
-    className="flex min-w-0 flex-col gap-3"
-  >
-    <FieldGroup className="gap-3">
-      <Field>
-        <FieldLabel htmlFor={NAME_ID}>Nombre</FieldLabel>
-        <Input
-          id={NAME_ID}
-          value={name}
-          autoComplete="off"
-          disabled={archived}
-          onChange={event => setName(event.target.value)}
-        />
-      </Field>
-      <Field>
-        <FieldLabel htmlFor={DESCRIPTION_ID}>Descripción</FieldLabel>
-        <Input
-          id={DESCRIPTION_ID}
-          value={description}
-          autoComplete="off"
-          disabled={archived}
-          onChange={event => setDescription(event.target.value)}
-        />
-      </Field>
-      <Field data-invalid={priceProblem !== null ? true : undefined}>
-        <FieldLabel htmlFor={PRICE_ID}>Precio</FieldLabel>
-        {/* S5: the money is stated where the amount is read, as a suffix inside the field, instead of
-            a section of its own. It is text, not a control and not a disabled one pretending to be. */}
-        <InputGroup>
-          <InputGroupInput
-            id={PRICE_ID}
-            value={price}
-            inputMode="decimal"
-            autoComplete="off"
-            placeholder="89.900"
-            disabled={archived}
-            aria-invalid={priceProblem !== null || undefined}
-            onChange={event => {
-              setPrice(event.target.value)
-              setPriceProblem(null)
-            }}
-          />
-          {currency !== null && <InputGroupAddon align="inline-end">
-            <InputGroupText className="tabular-nums">{currency}</InputGroupText>
-          </InputGroupAddon>}
-        </InputGroup>
-        <FieldDescription>En pesos, sin decimales. La moneda la define tu tienda.</FieldDescription>
-        <FieldError>{priceProblem}</FieldError>
-      </Field>
-      <Field data-invalid={quantityProblem !== null ? true : undefined}>
-        <FieldLabel htmlFor={QUANTITY_ID}>Cantidad</FieldLabel>
-        <Input
-          id={QUANTITY_ID}
-          value={quantity}
-          inputMode="numeric"
-          autoComplete="off"
-          placeholder="0"
-          disabled={archived}
-          aria-invalid={quantityProblem !== null || undefined}
-          onChange={event => {
-            setQuantity(event.target.value)
-            setQuantityProblem(null)
-          }}
-        />
-        <FieldDescription>Unidades en mano: un número entero, cero o más.</FieldDescription>
-        <FieldError>{quantityProblem}</FieldError>
-      </Field>
-    </FieldGroup>
-
-    <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
+  return <ProductForm
+    label={initial === null ? 'Nuevo producto' : `Editar ${initial.name}`}
+    idPrefix="producto"
+    initial={initial}
+    currency={currency}
+    readOnly={archived}
+    saving={saving}
+    onSubmit={onSubmit}
+    footer={({ reset }) => <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-3">
       {/* The project's pending idiom: Button + Spinner + disabled, and no `isPending` prop. */}
       {archived
         ? <Button type="button" size="sm" disabled={busy} onClick={onRestore} data-icon={pending === 'restore' ? 'inline-start' : undefined}>
@@ -1004,7 +899,7 @@ function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmi
             {saving && <Spinner data-icon="inline-start" />}
             {saving ? 'Guardando…' : 'Guardar'}
           </Button>
-          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={discard}>Descartar cambios</Button>
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={reset}>Descartar cambios</Button>
           {/* Archiving is a catalogue action, not a sale: it is offered only for a row that exists. */}
           {initial !== null && <Button
             type="button"
@@ -1019,6 +914,6 @@ function ProductDetailForm({ initial, currency, archived, pending, busy, onSubmi
             {pending === 'archive' ? 'Archivando…' : 'Archivar'}
           </Button>}
         </>}
-    </div>
-  </form>
+    </div>}
+  />
 }
