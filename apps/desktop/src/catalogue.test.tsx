@@ -413,19 +413,19 @@ describe('catálogo — la tabla', () => {
 })
 
 describe('catálogo — la barra de herramientas', () => {
-  // L17: with many products the search is what makes the catalogue usable, and the count says what is
-  // being listed out of the whole.
-  it('busca por nombre y cuenta lo que lista con el total', () => {
+  // L17: with many products the search is what makes the catalogue usable. The count of the catalogue
+  // is gone (L30): the rail already says N de M over the list, which is the number that matters.
+  it('busca por nombre', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
-    expect(plain(screen.getByText('3 de 3 productos').textContent)).toBe('3 de 3 productos')
+    expect(screen.queryByText(/de \d+ productos?$/)).toBeNull()
 
     fireEvent.change(screen.getByRole('searchbox', { name: 'Buscar productos' }), { target: { value: 'faja' } })
     expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(1)
     expect(row('Faja moldeadora alta')).toBeTruthy()
-    expect(plain(screen.getByText('1 de 3 productos').textContent)).toBe('1 de 3 productos')
+    expect(screen.queryByText(/de \d+ productos?$/)).toBeNull()
   })
 
   // The three chips are one reading each, and the one that is applied says so.
@@ -453,23 +453,18 @@ describe('catálogo — la barra de herramientas', () => {
 
   // The human's correction: «Nuevo» is not glued to the filters. It and the count travel together to the
   // right — with air off the chips and the count still last — instead of the button sitting after them.
-  it('cierra la columna de la tabla con «Nuevo» y pone el conteo sobre el riel', () => {
+  it('cierra la columna de la tabla con «Nuevo», sin conteo propio', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
     const filters = screen.getByRole('group', { name: 'Filtrar' })
     const nuevo = screen.getByRole('button', { name: 'Nuevo' })
-    const count = screen.getByText('3 de 3 productos')
-
-    // In this order: the filters, «Nuevo», and the count last.
+    // The filters come first and «Nuevo» ends the column, pushed away from them; the catalogue has no
+    // count of its own any more, so nothing else competes in that row.
     expect(filters.compareDocumentPosition(nuevo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(nuevo.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    // «Nuevo» ends the table's column on its own, pushed away from the chips, and the count lives in
-    // the rail's column — the row above the content shares the content's grid.
     expect(nuevo.className).toContain('ml-auto')
-    expect(nuevo.parentElement).not.toBe(count.parentElement)
-    expect(count.className).toContain('text-right')
+    expect(screen.queryByText(/de \d+ productos?$/)).toBeNull()
   })
 
   // A search that finds nothing is not an empty catalogue, and it says which of the two it is.

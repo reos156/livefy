@@ -167,10 +167,6 @@ function rowState(product: CatalogueProductView, live: boolean, inLineup: boolea
 }
 
 /** The count the toolbar states: what is listed, with the total it is listed out of. */
-function counted(visible: number, total: number): string {
-  return `${visible} de ${total} ${total === 1 ? 'producto' : 'productos'}`
-}
-
 function selectedCount(count: number): string {
   return count === 1 ? '1 seleccionado' : `${count} seleccionados`
 }
@@ -467,9 +463,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
             Nuevo
           </Button>
         </div>
-        {!catalogueWaiting && <span className="text-right text-xs text-muted-foreground tabular-nums">
-          {counted(visible.length, rows.length)}
-        </span>}
       </div>
 
       {/* The artboard's tradeoff, stated instead of hidden: the table and the rail need width, so below
