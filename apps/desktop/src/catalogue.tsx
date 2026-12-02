@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery } from 'convex/react'
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon } from 'lucide-react'
+import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -35,9 +35,11 @@ import {
 // card board was rejected for not scaling to a large catalogue (L17), and the per-product «Sumar Live»
 // buttons for being one button too many (L18). What replaces it is one table: a checkbox, the product
 // with its description, the price with its currency, the units, the state and, at the far right, the
-// pencil that opens the product. That pencil is the only per-row action left — the human's own words
-// were that an edit icon per product *does* make sense — and every move of the list belongs to the
-// selection and the bar at the foot of the table.
+// pencil that opens the product and the archive icon that retires it — an edit icon per product *does*
+// make sense, the human said, and archiving from where the product is saves coming back to the table to
+// mark it (their correction). Every move of the list belongs to the selection and the bar at the foot of
+// the table, and the rail's own entries carry their way out so taking something out of the list never
+// starts in the table either.
 //
 // The live's list is a rail on the right, because the catalogue administers and the list chooses. Its
 // header names its reading (S8): «En este live» while a transmission is being read, «Lista preparada»
@@ -98,6 +100,12 @@ const REORDER_HINT_ID = 'lineup-reorder-hint'
 const REORDER_REASON_ID = 'lineup-reorder-reason'
 const REORDER_UP_REASON_ID = 'lineup-reorder-up-reason'
 const REORDER_DOWN_REASON_ID = 'lineup-reorder-down-reason'
+// The rail's own way out of the list — emptying it whole — and the sentence it points at when it has
+// nothing to empty. It is not «Limpiar»: that one clears the table's selection, and the two never share
+// a word, visually or read aloud.
+const CLEAR_LIST = 'Vaciar la lista'
+const CLEAR_LIST_EMPTY = 'La lista está vacía: no hay nada que vaciar.'
+const CLEAR_LIST_REASON_ID = 'lineup-clear-reason'
 
 // The toolbar's three readings of one catalogue.
 type Filter = 'todos' | 'lista' | 'archivados'
@@ -125,8 +133,7 @@ type PendingKey =
   | 'addAll'
   | 'bulkAdd'
   | 'bulkRemove'
-  | 'bulkArchive'
-  | 'bulkRestore'
+  | 'clearList'
   | 'reorder'
 type Pending = { key: PendingKey; productId: string | null; direction?: 'up' | 'down' } | null
 
@@ -299,8 +306,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   // archived and living products never promises a write the backend would refuse.
   const addable = chosenRows.filter(product => product.archivedAt === null && !listedIds.has(product.productId))
   const removable = chosenRows.filter(product => listedIds.has(product.productId))
-  const archivable = chosenRows.filter(product => product.archivedAt === null)
-  const restorable = chosenRows.filter(product => product.archivedAt !== null)
   // What the rail's arrows can act on: the marked products that are in the list. A marked product of
   // the catalogue alone has no place in the list to move.
   const markedRail = chosenRows.filter(product => listedIds.has(product.productId))
@@ -383,6 +388,19 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
    */
   async function moveRail(productId: string, direction: 'up' | 'down') {
     await attempt('reorder', productId, REORDER_FAILURE, () => reorderLineup({ productId, direction }), direction)
+  }
+
+  /**
+   * Taking one entry out of the list from the rail, and emptying the list whole. Both are the same write
+   * the bar's «Quitar» makes, one product per mutation and in the list's own order, and neither asks for
+   * confirmation: what leaves the list is still in the catalogue.
+   */
+  async function removeEntry(productId: string) {
+    await attempt('remove', productId, REMOVE_FAILURE, () => removeFromLineup({ productId }))
+  }
+
+  async function clearList() {
+    await actOn(listed, 'clearList', REMOVE_FAILURE, product => removeFromLineup({ productId: product.productId }))
   }
 
   async function save(input: ProductInput) {
@@ -547,8 +565,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           chosen={chosenRows.length}
           addable={addable.length}
           removable={removable.length}
-          archivable={archivable.length}
-          restorable={restorable.length}
           noResults={needle !== '' ? NO_MATCH : filter === 'lista' ? NO_LISTED : filter === 'archivados' ? NO_ARCHIVED : NO_MATCH}
           waitingBox={waiting}
           onMark={mark}
@@ -558,8 +574,8 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           onClear={() => setChosen([])}
           onBulkAdd={() => { void actOn(addable, 'bulkAdd', ADD_FAILURE, product => addToLineup({ productId: product.productId })) }}
           onBulkRemove={() => { void actOn(removable, 'bulkRemove', REMOVE_FAILURE, product => removeFromLineup({ productId: product.productId })) }}
-          onBulkArchive={() => { void actOn(archivable, 'bulkArchive', ARCHIVE_FAILURE, product => archiveProduct({ productId: product.productId })) }}
-          onBulkRestore={() => { void actOn(restorable, 'bulkRestore', RESTORE_FAILURE, product => restoreProduct({ productId: product.productId })) }}
+          onArchive={productId => { void attempt('archive', productId, ARCHIVE_FAILURE, () => archiveProduct({ productId })) }}
+          onRestore={productId => { void attempt('restore', productId, RESTORE_FAILURE, () => restoreProduct({ productId })) }}
         />
 
         <LineupRail
@@ -573,6 +589,8 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           pending={pending}
           onFocusEntry={setFocusedEntry}
           onMove={(productId, direction) => { void moveRail(productId, direction) }}
+          onRemoveEntry={productId => { void removeEntry(productId) }}
+          onClearList={() => { void clearList() }}
           waitingBox={waiting}
         />
       </div>
@@ -625,13 +643,15 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
 
 /**
  * The catalogue as one table: a checkbox, the product with its description, the price with its
- * currency code, the units, the state, and the pencil that opens the product. It scrolls under a
- * header that stays put.
+ * currency code, the units, the state, and the two controls a product owns — the pencil that opens it
+ * and the archive icon that retires it, which reads as restore once the product is archived. It scrolls
+ * under a header that stays put.
  *
- * The pencil is the only per-row action (L18): every move of the list — sumar, quitar, archivar,
- * restaurar — lives in the selection bar at the foot, which exists only while something is marked.
+ * Moving the list — sumar, quitar — stays in the selection bar at the foot, which exists only while
+ * something is marked (L18). Archiving left that bar for the row: it is about the product, not about a
+ * mark, and it is reversible without asking.
  */
-function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, allVisible, someVisible, busy, pending, chosen, addable, removable, archivable, restorable, noResults, waitingBox, onMark, onMarkVisible, onCreate, onEdit, onClear, onBulkAdd, onBulkRemove, onBulkArchive, onBulkRestore }: {
+function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, allVisible, someVisible, busy, pending, chosen, addable, removable, noResults, waitingBox, onMark, onMarkVisible, onCreate, onEdit, onClear, onBulkAdd, onBulkRemove, onArchive, onRestore }: {
   rows: CatalogueProductView[]
   visible: CatalogueProductView[]
   live: boolean
@@ -645,8 +665,6 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
   chosen: number
   addable: number
   removable: number
-  archivable: number
-  restorable: number
   noResults: string
   waitingBox: (label: string, line: string) => ReactNode
   onMark: (productId: string, marked: boolean) => void
@@ -656,8 +674,8 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
   onClear: () => void
   onBulkAdd: () => void
   onBulkRemove: () => void
-  onBulkArchive: () => void
-  onBulkRestore: () => void
+  onArchive: (productId: string) => void
+  onRestore: (productId: string) => void
 }) {
   const bulk = (key: PendingKey) => pending?.key === key
 
@@ -699,7 +717,7 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                   <TableHead className={cn(HEAD_CELL, 'text-right')}>Precio</TableHead>
                   <TableHead className={cn(HEAD_CELL, 'text-right')}>Unidades</TableHead>
                   <TableHead className={HEAD_CELL}>Estado</TableHead>
-                  <TableHead className={cn(HEAD_CELL, 'w-10')}>
+                  <TableHead className={cn(HEAD_CELL, 'w-20')}>
                     <span className="sr-only">Acciones</span>
                   </TableHead>
                 </TableRow>
@@ -718,8 +736,11 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                     live={live}
                     chosen={chosenIds.has(product.productId)}
                     busy={busy}
+                    pending={pending}
                     onMark={onMark}
                     onEdit={onEdit}
+                    onArchive={onArchive}
+                    onRestore={onRestore}
                   />)}
               </TableBody>
             </Table>
@@ -752,26 +773,6 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
                 {bulk('bulkRemove') && <Spinner data-icon="inline-start" />}
                 {`Quitar ${removable} de la lista`}
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || archivable === 0}
-                onClick={onBulkArchive}
-                data-icon={bulk('bulkArchive') ? 'inline-start' : undefined}
-              >
-                {bulk('bulkArchive') && <Spinner data-icon="inline-start" />}
-                Archivar
-              </Button>
-              {restorable > 0 && <Button
-                size="sm"
-                variant="outline"
-                disabled={busy}
-                onClick={onBulkRestore}
-                data-icon={bulk('bulkRestore') ? 'inline-start' : undefined}
-              >
-                {bulk('bulkRestore') && <Spinner data-icon="inline-start" />}
-                Restaurar
-              </Button>}
               <Button size="sm" variant="ghost" disabled={busy} onClick={onClear}>Limpiar</Button>
             </div>
           </div>}
@@ -780,18 +781,27 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
 }
 
 /**
- * One row of the table. The pencil is the row's only action, and it names the product it opens: a
- * column of identical pencils is still unambiguous read aloud, which is what `aria-label` is for.
+ * One row of the table. It keeps the two controls a product owns — the pencil that opens it and the
+ * archive icon, which restores an archived product instead of archiving it again — and both name the
+ * product they are about: a column of identical icons is still unambiguous read aloud, which is what
+ * `aria-label` is for. Archiving asks nothing: it is undone by the restore the same row then offers.
  */
-function ProductRow({ product, state, live, chosen, busy, onMark, onEdit }: {
+function ProductRow({ product, state, live, chosen, busy, pending, onMark, onEdit, onArchive, onRestore }: {
   product: CatalogueProductView
   state: RowState
   live: boolean
   chosen: boolean
   busy: boolean
+  pending: Pending
   onMark: (productId: string, marked: boolean) => void
   onEdit: (productId: string) => void
+  onArchive: (productId: string) => void
+  onRestore: (productId: string) => void
 }) {
+  const archived = product.archivedAt !== null
+  const archiving = pending?.key === 'archive' && pending.productId === product.productId
+  const restoring = pending?.key === 'restore' && pending.productId === product.productId
+
   return <TableRow data-slot="catalogue-row" data-state={chosen ? 'selected' : undefined}>
     <TableCell>
       <Checkbox
@@ -809,33 +819,46 @@ function ProductRow({ product, state, live, chosen, busy, onMark, onEdit }: {
     <TableCell className="text-right tabular-nums">{formatQuantity(product.quantity)}</TableCell>
     <TableCell><Badge variant={STATE_BADGE[state]}>{stateLabel(state, live)}</Badge></TableCell>
     <TableCell>
-      <Button
-        variant="ghost"
-        size="icon"
-        disabled={busy}
-        aria-label={`Editar ${product.name}`}
-        aria-controls={OPEN_DETAIL_ID}
-        onClick={() => onEdit(product.productId)}
-      >
-        <PencilIcon aria-hidden="true" />
-      </Button>
+      <div className="flex items-center justify-end gap-1">
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={busy}
+          aria-label={`Editar ${product.name}`}
+          aria-controls={OPEN_DETAIL_ID}
+          onClick={() => onEdit(product.productId)}
+        >
+          <PencilIcon aria-hidden="true" />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          disabled={busy}
+          aria-label={`${archived ? 'Restaurar' : 'Archivar'} ${product.name}`}
+          onClick={() => archived ? onRestore(product.productId) : onArchive(product.productId)}
+        >
+          {archiving || restoring
+            ? <Spinner className="size-3.5" aria-label={archived ? 'Restaurando el producto' : 'Archivando el producto'} />
+            : archived ? <Undo2Icon aria-hidden="true" /> : <ArchiveIcon aria-hidden="true" />}
+        </Button>
+      </div>
     </TableCell>
   </TableRow>
 }
 
 /**
- * The live's list as a rail: its reading in the header, its count, its products in their order, the
- * two arrows that move one of them a place, and what that reading means. S8: the same rail is the
- * live's list while a transmission is being read and the shop's prepared one otherwise, so only its
- * words change.
+ * The live's list as a rail: its reading in the header, its count, its products in their order with each
+ * entry carrying its own way out of the list, the two arrows that move one of them a place, «Vaciar la
+ * lista» to empty it whole, and what that reading means. S8: the same rail is the live's list while a
+ * transmission is being read and the shop's prepared one otherwise, so only its words change.
  *
  * The arrows act on the marked product, or on the entry the keyboard is on when nothing is marked
  * (L19). A disabled control cannot be focused, so each one points with `aria-describedby` at the
- * sentence that says why: nothing chosen, a group marked instead of one product, or an edge. The
- * entries themselves are tab stops — «la fila es alcanzable» — and the arrow keys are deliberately
- * left to the browser, so reaching the rail never costs the page its scroll.
+ * sentence that says why: nothing chosen, a group marked instead of one product, an edge, or a list with
+ * nothing left to empty. The entries themselves are tab stops — «la fila es alcanzable» — and the arrow
+ * keys are deliberately left to the browser, so reaching the rail never costs the page its scroll.
  */
-function LineupRail({ title, live, waiting, count, products, marked, focused, pending, onFocusEntry, onMove, waitingBox }: {
+function LineupRail({ title, live, waiting, count, products, marked, focused, pending, onFocusEntry, onMove, onRemoveEntry, onClearList, waitingBox }: {
   title: string
   live: boolean
   waiting: boolean
@@ -847,6 +870,8 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
   pending: Pending
   onFocusEntry: (productId: string | null) => void
   onMove: (productId: string, direction: 'up' | 'down') => void
+  onRemoveEntry: (productId: string) => void
+  onClearList: () => void
   waitingBox: (label: string, line: string) => ReactNode
 }) {
   // One marked product wins; with none, the entry that has the focus is the one the arrows move.
@@ -875,6 +900,10 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
 
   const busy = pending !== null
   const moving = pending?.key === 'reorder' ? pending.direction ?? null : null
+  // Emptying the list is the same write per product the bar's «Quitar» makes, and it says which one it
+  // is writing instead of spinning the two arrows.
+  const clearing = pending?.key === 'clearList'
+  const empty = products.length === 0
   // A disabled arrow points at the sentence that explains it; an enabled one points at the hint that
   // says what it will move (a disabled control cannot be focused, so the hint is of no use there).
   const upDescription = sharedReason !== null
@@ -918,6 +947,19 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
             >
               <span className="w-4 text-xs text-muted-foreground tabular-nums">{index + 1}</span>
               <span className="min-w-0 flex-1 truncate text-sm">{product.name}</span>
+              {/* The entry's own way out of the list: taking a product out is about this entry, so it
+                  does not start by marking its row in the table and reaching for the bar. */}
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={`Quitar ${product.name} de la lista`}
+                disabled={busy}
+                onClick={() => onRemoveEntry(product.productId)}
+              >
+                {pending?.key === 'remove' && pending.productId === product.productId
+                  ? <Spinner className="size-3.5" aria-label="Quitando el producto de la lista" />
+                  : <XIcon aria-hidden="true" />}
+              </Button>
             </li>)}
           </ul>}
         <div className="mt-auto flex flex-col gap-1.5 px-3 pt-3 pb-3">
@@ -951,6 +993,23 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
           {sharedReason !== null && <p id={REORDER_REASON_ID} className="text-xs text-pretty text-muted-foreground">{sharedReason}</p>}
           {sharedReason === null && upReason !== null && <p id={REORDER_UP_REASON_ID} className="text-xs text-pretty text-muted-foreground">{upReason}</p>}
           {sharedReason === null && downReason !== null && <p id={REORDER_DOWN_REASON_ID} className="text-xs text-pretty text-muted-foreground">{downReason}</p>}
+          {/* «Vaciar la lista» is the rail's, and «Limpiar» is the table's selection: different words for
+              different things, both on the screen at once. Emptying needs no confirmation — the
+              catalogue keeps every product, and the list is put back with «Sumar» or «Enviar todos». */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-describedby={empty ? CLEAR_LIST_REASON_ID : undefined}
+              disabled={busy || empty}
+              onClick={onClearList}
+              data-icon={clearing ? 'inline-start' : undefined}
+            >
+              {clearing && <Spinner data-icon="inline-start" />}
+              {CLEAR_LIST}
+            </Button>
+          </div>
+          {empty && <p id={CLEAR_LIST_REASON_ID} className="text-xs text-pretty text-muted-foreground">{CLEAR_LIST_EMPTY}</p>}
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_NOTE : PREPARED_NOTE}</p>
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_OFFER_NOTE : NO_LIVE_OFFER}</p>
         </div>

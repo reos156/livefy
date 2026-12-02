@@ -5,9 +5,11 @@ import { lineupMessage, productMessage } from './lib/product-api'
 
 // P3 (issue #76), L19: the catalogue screen as the direction the human chose out of
 // `design/catalogo-transferencia/` — `02-tabla-con-seleccion.html`. One table with a checkbox, the
-// product, its price, its units, its state and the pencil that opens it; a toolbar that searches and
-// filters; a bulk bar that appears with the selection and is the only thing that moves products; and
-// the live's list as a rail. What is proven here is the screen's own promise: the waiting state before
+// product, its price, its units, its state and the two controls the product owns — the pencil that opens
+// it and the archive icon that retires it (restore, once archived); a toolbar that searches and filters;
+// a bulk bar that appears with the selection and is the only thing that moves products in and out of the
+// list; and the live's list as a rail, where each entry carries its own way out and «Vaciar la lista»
+// empties it whole. What is proven here is the screen's own promise: the waiting state before
 // the queries answer, the rows and their readings, the selection and its four actions, «Enviar todos»,
 // the editable detail, the refusals that keep the operator's place, the two empty readings and the
 // narrow window. The visual result and the acceptance are the human's (S7).
@@ -384,18 +386,27 @@ describe('catálogo — la tabla', () => {
     expect(order[2]).toContain('Blazer largo oversize')
   })
 
-  // L18: no per-row actions — the human rejected «Sumar Live» on every product. The pencil is the one
-  // control a row keeps, because editing a product is a product's own thing.
-  it('no deja más acción por fila que el lápiz de editar', () => {
+  // L18 keeps the list's moves out of the row — the human rejected «Sumar Live» on every product — but
+  // editing and archiving are a product's own thing, and the human asked for the archive on the row so
+  // taking something out of the catalogue does not start by marking it in the table.
+  it('da a cada fila el lápiz y el ícono de archivar, y ningún control más', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
-    const one = row('Faja moldeadora alta')
-    const buttons = within(one).getAllByRole('button')
-    expect(buttons).toHaveLength(1)
-    expect(buttons[0].getAttribute('aria-label')).toBe('Editar Faja moldeadora alta')
-    expect(plain(one.textContent)).not.toMatch(/Sumar|Quitar|Archivar|Ofrecer/)
+    const living = within(row('Faja moldeadora alta')).getAllByRole('button')
+    expect(living.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Editar Faja moldeadora alta',
+      'Archivar Faja moldeadora alta',
+    ])
+    expect(plain(row('Faja moldeadora alta').textContent)).not.toMatch(/Sumar|Quitar|Ofrecer/)
+
+    // In an archived row the archive becomes the way back: it is the state the product is already in.
+    const archived = within(row('Blazer largo oversize')).getAllByRole('button')
+    expect(archived.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Editar Blazer largo oversize',
+      'Restaurar Blazer largo oversize',
+    ])
   })
 
   // The table scrolls and its header stays: the heading cells are the sticky ones, inside the one
@@ -491,7 +502,7 @@ describe('catálogo — la selección', () => {
     expect(within(bar).getByText('2 seleccionados')).toBeTruthy()
     expect((within(bar).getByRole('button', { name: 'Sumar 1 a la lista' }) as HTMLButtonElement).disabled).toBe(false)
     expect((within(bar).getByRole('button', { name: 'Quitar 1 de la lista' }) as HTMLButtonElement).disabled).toBe(false)
-    expect((within(bar).getByRole('button', { name: 'Archivar' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(within(bar).getByRole('button', { name: 'Limpiar' })).toBeTruthy()
 
     // One product marked: the singular is written as one.
     fireEvent.click(check('Vestido midi satinado'))
@@ -526,35 +537,22 @@ describe('catálogo — la selección', () => {
     expect(within(rail()).queryByText('Vestido midi satinado')).toBeNull()
   })
 
-  it('archiva los seleccionados y los deja entre los archivados', async () => {
+  // The bar is the list's, not the catalogue's: it moves marked products in and out of the list and
+  // clears the mark. Archiving moved to the row, where the product is.
+  it('la barra no ofrece «Archivar» ni «Restaurar»', () => {
     state.catalogue = catalogue()
     state.lineup = lineup([])
     renderScreen()
 
     fireEvent.click(check('Faja moldeadora alta'))
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Archivar' }))
-    await act(async () => {})
-
-    expect(state.archives).toEqual(['p1'])
-    expect(within(row('Faja moldeadora alta')).getByText('Archivado')).toBeTruthy()
-  })
-
-  // «Restaurar» exists only while an archived product is marked: the way back is offered where the
-  // history is, and not as a permanent button for a state nobody selected.
-  it('ofrece «Restaurar» sólo cuando hay un archivado marcado', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup([])
-    renderScreen()
-
-    fireEvent.click(check('Faja moldeadora alta'))
-    expect(within(bulkBar()).queryByRole('button', { name: 'Restaurar' })).toBeNull()
-
     fireEvent.click(check('Blazer largo oversize'))
-    fireEvent.click(within(bulkBar()).getByRole('button', { name: 'Restaurar' }))
-    await act(async () => {})
 
-    expect(state.restores).toEqual(['p3'])
-    expect(within(row('Blazer largo oversize')).getByText('En catálogo')).toBeTruthy()
+    const bar = bulkBar()
+    expect(within(bar).queryByRole('button', { name: 'Archivar' })).toBeNull()
+    expect(within(bar).queryByRole('button', { name: 'Restaurar' })).toBeNull()
+    expect(within(bar).getByRole('button', { name: /^Sumar \d+ a la lista$/ })).toBeTruthy()
+    expect(within(bar).getByRole('button', { name: /^Quitar \d+ de la lista$/ })).toBeTruthy()
+    expect(within(bar).getByRole('button', { name: 'Limpiar' })).toBeTruthy()
   })
 
   it('limpia la selección y con ella la barra', () => {
@@ -608,6 +606,52 @@ describe('catálogo — la selección', () => {
     release()
     await act(async () => {})
     expect(plain(rail().textContent)).toContain('1 de 2')
+  })
+})
+
+describe('catálogo — archivar y restaurar desde la fila', () => {
+  // Archiving is reversible and the human asked for it without a confirmation step: the row writes and
+  // the table reads the new state, with the archived row among the history below the living ones.
+  it('archiva desde la fila sin pedir confirmación y la fila pasa a archivada', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(within(row('Faja moldeadora alta')).getByRole('button', { name: 'Archivar Faja moldeadora alta' }))
+    await act(async () => {})
+
+    expect(state.archives).toEqual(['p1'])
+    expect(within(row('Faja moldeadora alta')).getByText('Archivado')).toBeTruthy()
+    // The rest of the catalogue is untouched by one product's archive.
+    expect(within(row('Vestido midi satinado')).getByText('En catálogo')).toBeTruthy()
+    // The row that is now history offers the way back.
+    expect(within(row('Faja moldeadora alta')).getByRole('button', { name: 'Restaurar Faja moldeadora alta' })).toBeTruthy()
+  })
+
+  it('restaura un archivado desde su propia fila', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    fireEvent.click(within(row('Blazer largo oversize')).getByRole('button', { name: 'Restaurar Blazer largo oversize' }))
+    await act(async () => {})
+
+    expect(state.restores).toEqual(['p3'])
+    expect(within(row('Blazer largo oversize')).getByText('En catálogo')).toBeTruthy()
+    expect(within(row('Blazer largo oversize')).getByRole('button', { name: 'Archivar Blazer largo oversize' })).toBeTruthy()
+  })
+
+  // Every icon is one of a column of equal icons, so the product is part of the name read aloud.
+  it('nombra cada ícono con el producto que toca', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2'])
+    renderScreen()
+
+    for (const name of ['Editar', 'Archivar']) {
+      expect(within(row('Faja moldeadora alta')).getByRole('button', { name: `${name} Faja moldeadora alta` })).toBeTruthy()
+    }
+    expect(within(row('Blazer largo oversize')).getByRole('button', { name: 'Restaurar Blazer largo oversize' })).toBeTruthy()
+    expect(within(railEntry('Vestido midi satinado')).getByRole('button', { name: 'Quitar Vestido midi satinado de la lista' })).toBeTruthy()
   })
 })
 
@@ -678,6 +722,55 @@ describe('catálogo — el riel', () => {
 
     expect(within(row('Faja moldeadora alta')).getByText('En vivo')).toBeTruthy()
     expect(plain(rail().textContent)).toContain('1 de 2')
+  })
+})
+
+describe('catálogo — sacar productos desde el riel', () => {
+  // The human's correction: taking something out of the list used to mean going back to the table,
+  // marking the row and using the bar. The entry now carries its own way out, and the selection is
+  // none of its business.
+  it('quita una entrada desde el riel sin tocar la selección', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p1', 'p2'])
+    renderScreen()
+
+    fireEvent.click(check('Faja moldeadora alta'))
+    fireEvent.click(within(railEntry('Vestido midi satinado')).getByRole('button', { name: 'Quitar Vestido midi satinado de la lista' }))
+    await act(async () => {})
+
+    expect(state.removes).toEqual(['p2'])
+    expect(railOrder()).toEqual(['Faja moldeadora alta'])
+    // The mark is the table's, and leaving the list does not rewrite it.
+    expect(check('Faja moldeadora alta').getAttribute('aria-checked')).toBe('true')
+    // Out of the list, still in the catalogue.
+    expect(row('Vestido midi satinado')).toBeTruthy()
+  })
+
+  // «Vaciar la lista» empties the list the rail is reading — every entry it names, in their order — and
+  // never the catalogue. It is not «Limpiar»: that one clears the table's selection.
+  it('vacía la lista sin tocar el catálogo', async () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup(['p2', 'p1'])
+    renderScreen()
+
+    fireEvent.click(within(rail()).getByRole('button', { name: 'Vaciar la lista' }))
+    await act(async () => {})
+
+    expect(state.removes).toEqual(['p2', 'p1'])
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(3)
+    expect(screen.getByText(/La lista de este live está vacía/)).toBeTruthy()
+  })
+
+  it('deja vaciar sólo lo que la lista tiene, y dice por qué cuando no tiene nada', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([], null)
+    renderScreen()
+
+    const clear = within(rail()).getByRole('button', { name: 'Vaciar la lista' }) as HTMLButtonElement
+    expect(clear.disabled).toBe(true)
+    expect(reasonOf(clear)).toBe('La lista está vacía: no hay nada que vaciar.')
+    // The rail is empty, so there is also no entry to take out.
+    expect(within(rail()).queryByRole('button', { name: /^Quitar / })).toBeNull()
   })
 })
 
@@ -924,8 +1017,8 @@ describe('catálogo — vacíos y archivados', () => {
     fireEvent.click(check('Blazer largo oversize'))
 
     expect((within(bulkBar()).getByRole('button', { name: 'Sumar 0 a la lista' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(bulkBar()).getByRole('button', { name: 'Archivar' }) as HTMLButtonElement).disabled).toBe(true)
-    expect((within(bulkBar()).getByRole('button', { name: 'Restaurar' }) as HTMLButtonElement).disabled).toBe(false)
+    expect(within(bulkBar()).queryByRole('button', { name: 'Archivar' })).toBeNull()
+    expect(within(bulkBar()).queryByRole('button', { name: 'Restaurar' })).toBeNull()
   })
 })
 
@@ -1173,7 +1266,7 @@ describe('catálogo — teclado y ventana angosta', () => {
     expect(box.className).toContain('focus-visible:ring-3')
 
     fireEvent.click(box)
-    for (const name of ['Sumar 1 a la lista', 'Quitar 0 de la lista', 'Archivar', 'Limpiar']) {
+    for (const name of ['Sumar 1 a la lista', 'Quitar 0 de la lista', 'Limpiar']) {
       const button = within(bulkBar()).getByRole('button', { name })
       button.focus()
       expect(document.activeElement).toBe(button)
@@ -1184,6 +1277,11 @@ describe('catálogo — teclado y ventana angosta', () => {
     pencil.focus()
     expect(document.activeElement).toBe(pencil)
     expect(pencil.className).toContain('focus-visible:ring-3')
+
+    const archive = within(row('Vestido midi satinado')).getByRole('button', { name: 'Archivar Vestido midi satinado' })
+    archive.focus()
+    expect(document.activeElement).toBe(archive)
+    expect(archive.className).toContain('focus-visible:ring-3')
   })
 
   // The artboard's tradeoff: this direction costs width. Below the panel's stacking breakpoint the
