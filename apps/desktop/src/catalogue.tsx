@@ -118,7 +118,6 @@ type PendingKey =
   | 'add'
   | 'remove'
   | 'bulkAdd'
-  | 'bulkRemove'
   | 'clearList'
 type Pending = { key: PendingKey; productId: string | null } | null
 
@@ -260,7 +259,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   // What each bulk action can act on. A label states its own count, so a selection that mixes
   // archived and living products never promises a write the backend would refuse.
   const addable = chosenRows.filter(product => product.archivedAt === null && !listedIds.has(product.productId))
-  const removable = chosenRows.filter(product => listedIds.has(product.productId))
 
   // The detail belongs to the catalogue: it is the row being edited, read from the query.
   const editingProduct = editing?.kind === 'product'
@@ -487,7 +485,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           pending={pending}
           chosen={chosenRows.length}
           addable={addable.length}
-          removable={removable.length}
           noResults={needle !== '' ? NO_MATCH : filter === 'lista' ? NO_LISTED : filter === 'archivados' ? NO_ARCHIVED : NO_MATCH}
           waitingBox={waiting}
           onMark={mark}
@@ -496,7 +493,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           onEdit={openDetail}
           onClear={() => setChosen([])}
           onBulkAdd={() => { void actOn(addable, 'bulkAdd', ADD_FAILURE, product => addToLineup({ productId: product.productId })) }}
-          onBulkRemove={() => { void actOn(removable, 'bulkRemove', REMOVE_FAILURE, product => removeFromLineup({ productId: product.productId })) }}
           onArchive={productId => { void attempt('archive', productId, ARCHIVE_FAILURE, () => archiveProduct({ productId })) }}
           onRestore={productId => { void attempt('restore', productId, RESTORE_FAILURE, () => restoreProduct({ productId })) }}
           onSend={product => { void sendEntry(product) }}
@@ -573,7 +569,7 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
  * product: a shortcut, never the only way, because the checkbox and the bar remain the path a keyboard
  * and a screen reader take.
  */
-function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, allVisible, someVisible, busy, pending, chosen, addable, removable, noResults, waitingBox, onMark, onMarkVisible, onCreate, onEdit, onClear, onBulkAdd, onBulkRemove, onArchive, onRestore, onSend }: {
+function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, allVisible, someVisible, busy, pending, chosen, addable, noResults, waitingBox, onMark, onMarkVisible, onCreate, onEdit, onClear, onBulkAdd, onArchive, onRestore, onSend }: {
   rows: CatalogueProductView[]
   visible: CatalogueProductView[]
   live: boolean
@@ -586,7 +582,6 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
   pending: Pending
   chosen: number
   addable: number
-  removable: number
   noResults: string
   waitingBox: (label: string, line: string) => ReactNode
   onMark: (productId: string, marked: boolean) => void
@@ -595,7 +590,6 @@ function CatalogueTable({ rows, visible, live, waiting, lineupIds, chosenIds, al
   onEdit: (productId: string) => void
   onClear: () => void
   onBulkAdd: () => void
-  onBulkRemove: () => void
   onArchive: (productId: string) => void
   onRestore: (productId: string) => void
   onSend: (product: CatalogueProductView) => void
