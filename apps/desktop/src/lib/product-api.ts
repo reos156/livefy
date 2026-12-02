@@ -1,0 +1,186 @@
+import { makeFunctionReference } from 'convex/server'
+
+// P1 (issue #74), T4: the catalogue's contract with the renderer, beside the shop's for the same
+// reason — the screen renders what the backend publishes, so the shape lives in one place and the
+// column never invents a field. `convex/lib/products.ts` is the authority for every rule below; this
+// file only reads it.
+
+// One product as `products:list` answers it. `order` and `archivedAt` stay inside the backend: the
+// list already arrives in presentation order and an archived row never reaches the column.
+export type ProductView = {
+  productId: string
+  name: string
+  description: string
+  priceMinor: number
+  currency: string
+  // Units on hand (S12). The backend reads a product stored before the field existed as zero, so the
+  // screen always has a count and never invents stock for a row that never declared any.
+  quantity: number
+  active: boolean
+}
+
+// What the operator states about a product. `priceMinor` is an integer in minor units — 89.900 COP
+// travels as `8990000` — because S7 forbids storing a price as a decimal, and `quantity` is the whole
+// number of units on hand (S12). The currency is deliberately absent (S11): it belongs to the shop,
+// so there is nothing about it a client could state that the backend would read.
+export type ProductInput = {
+  name: string
+  description: string
+  priceMinor: number
+  quantity: number
+}
+
+// The closed set `convex/lib/products.ts` refuses with. Typing the copy against it turns a renamed
+// or new code into a typecheck failure instead of a silent generic sentence.
+export type ProductCode =
+  | 'product-name-required'
+  | 'product-field-too-long'
+  | 'product-price-invalid'
+  | 'product-quantity-invalid'
+  | 'product-not-found'
+  | 'product-archived'
+
+// `code` stays a plain string because the value arrives from the network; the lookup narrows it back
+// to the closed set at runtime.
+export type ProductValidationPayload = { code?: string; field?: string }
+
+// Every sentence says what happened, what it means for the catalogue, and whether asking again is
+// safe: a refusal whose sentence leaves the operator pressing the button is not a refusal they can
+// act on. The currency has no sentence of its own any more (S11): the shop owns it, so no write from
+// this column can be refused for it.
+const copy: Record<ProductCode, string> = {
+  'product-name-required': 'Poné un nombre al producto y volvé a intentar. Lo que cargaste sigue acá.',
+  'product-field-too-long': 'Acortá ese dato: supera el largo que admite el catálogo. Lo demás que cargaste sigue acá.',
+  'product-price-invalid': 'Ingresá el precio en pesos, mayor que cero (por ejemplo 89.900). Lo demás que cargaste sigue acá.',
+  'product-quantity-invalid': 'Ingresá la cantidad como un número entero de cero a 100000. Lo demás que cargaste sigue acá.',
+  'product-not-found': 'Ese producto ya no está en tu catálogo, así que no se guardó nada. Volvé a abrir la ficha: reintentar el mismo guardado no lo va a recuperar.',
+  'product-archived': 'Ese producto está archivado, así que no se puede editar ni ofrecer. Creá uno nuevo: reintentar no lo recupera.',
+}
+
+/** The sentence one refusal is told with. */
+export function productMessage(code: ProductCode): string {
+  return copy[code]
+}
+
+/** Turns a rejected mutation into the sentence the operator reads. */
+export function productFailure(cause: unknown): string {
+  const payload = (cause as { data?: ProductValidationPayload })?.data
+  const code = payload?.code
+  const known = code && Object.hasOwn(copy, code) ? copy[code as ProductCode] : undefined
+  // Anything the backend did not name — a server error, a code this build does not know, a failure
+  // with no payload at all — still answers with a sentence, and with one that says the typed input
+  // survived: a rejected save that says nothing leaves the operator pressing the button and guessing.
+  return known ?? 'No pudimos guardar el producto. No se perdió nada de lo que cargaste: probá de nuevo.'
+}
+
+/**
+ * The price the operator reads: minor units back into the pesos of the currency, grouped the
+ * Colombian way (`8990000` is `$ 89.900`). Cents appear only when the amount has them, so a
+ * catalogue priced in whole pesos never shows a `,00` nobody typed. The currency is the backend's
+ * closed list, so `Intl` is never asked for a code it cannot format.
+ */
+export function formatPrice(priceMinor: number, currency: string): string {
+  const hasCents = Math.abs(priceMinor) % 100 !== 0
+  const digits = hasCents ? 2 : 0
+  return new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency,
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(priceMinor / 100)
+}
+
+/**
+ * A price as the screens show it: the formatted amount plus the currency code at the end. The symbol
+ * alone is not the amount — `$` is COP, MXN and USD at once — and a price whose money cannot be read
+ * from it is a number pretending to be money. The code travels with the product, never with the shop,
+ * because a product keeps the currency it was created in.
+ */
+export function priceText(priceMinor: number, currency: string): string {
+  return `${formatPrice(priceMinor, currency)} ${currency}`
+}
+
+// Pesos as the operator types them in Colombian notation: `.` groups thousands and `,` separates
+// cents. Both are strict on purpose — a misread price is worse than a refusal, so `8990.50` (a dot
+// doing a comma's job) is refused instead of being taken as a different amount.
+const PESOS_TYPED = /^(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{2}))?$/
+
+/**
+ * Reads what the operator typed as the integer minor units the mutation stores (S7). It answers
+ * `null` when the text is not an amount of pesos — empty, zero, letters, or separators in the wrong
+ * place — so the form can refuse without a round trip and without inventing a number.
+ */
+export function priceMinorFromPesos(typed: string): number | null {
+  const text = typed.trim().replace(/^\$\s*/, '').replace(/\s/g, '')
+  const match = PESOS_TYPED.exec(text)
+  if (match === null) return null
+  const pesos = Number(match[1].replace(/\./g, ''))
+  if (!Number.isSafeInteger(pesos)) return null
+  const cents = match[2] === undefined ? 0 : Number(match[2])
+  const minor = pesos * 100 + cents
+  return minor > 0 ? minor : null
+}
+
+/**
+ * The stored price written the way `priceMinorFromPesos` reads it, so opening «Editar» and saving
+ * without touching the field stores the same integer instead of a rounded one.
+ */
+export function pesosText(priceMinor: number): string {
+  const pesos = Math.trunc(priceMinor / 100)
+  const cents = priceMinor % 100
+  const whole = new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(pesos)
+  return cents === 0 ? whole : `${whole},${String(cents).padStart(2, '0')}`
+}
+
+// The bound `convex/lib/products.ts` refuses with `product-quantity-invalid`, mirrored here so the
+// form can refuse a count that could never be stored before making the round trip. The backend stays
+// the authority: this is a shorter path to the same refusal, never a second rule.
+const MAX_QUANTITY = 100_000
+
+// A count typed as whole units, grouped the Colombian way when the operator groups it (`1.200`). A
+// comma is refused on purpose: it is a decimal separator, and stock is not fractional.
+const QUANTITY_TYPED = /^(\d{1,3}(?:\.\d{3})*|\d+)$/
+
+/**
+ * Reads what the operator typed as the whole number of units on hand (S12). It answers `null` for
+ * anything that is not a count — empty, a fraction, a negative, letters, or a value above the bound —
+ * and `0` is a real answer: it says the shop has none of it (S12), which is a different fact from a
+ * field the operator never filled.
+ */
+export function quantityFromText(typed: string): number | null {
+  const text = typed.trim().replace(/\s/g, '')
+  const match = QUANTITY_TYPED.exec(text)
+  if (match === null) return null
+  const units = Number(text.replace(/\./g, ''))
+  if (!Number.isSafeInteger(units) || units < 0 || units > MAX_QUANTITY) return null
+  return units
+}
+
+/**
+ * The stored count written the way `quantityFromText` reads it, so opening «Editar» and saving an
+ * untouched quantity stores the same integer.
+ */
+export function quantityText(quantity: number): string {
+  return new Intl.NumberFormat('es-CO', { maximumFractionDigits: 0 }).format(quantity)
+}
+
+/**
+ * The units on hand as the operator reads them (S12): grouped the Colombian way and with the singular
+ * written as one unit. The count is a count, so no currency and no cents appear in it.
+ */
+export function formatQuantity(quantity: number): string {
+  const units = quantityText(quantity)
+  return quantity === 1 ? `${units} unidad` : `${units} unidades`
+}
+
+// Typed references keep the renderer honest about the backend contract while `_generated/api` still
+// lacks the module, which only its codegen run can add. `archive` is deliberately absent: the ficha
+// offers «Dejar de ofrecer» and «Editar» (S3), and a reference nothing calls is a function the column
+// pretends to have.
+export const productFunctions = {
+  list: makeFunctionReference<'query', Record<string, never>, ProductView[]>('products:list'),
+  create: makeFunctionReference<'mutation', ProductInput, ProductView>('products:create'),
+  update: makeFunctionReference<'mutation', ProductInput & { productId: string }, ProductView>('products:update'),
+  activate: makeFunctionReference<'mutation', { productId: string }, ProductView>('products:activate'),
+  deactivate: makeFunctionReference<'mutation', { productId: string }, ProductView>('products:deactivate'),
+}

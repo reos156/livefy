@@ -11,6 +11,13 @@ export default defineSchema({
     ownerId: v.string(),
     name: v.string(),
     description: v.string(),
+    // S11: the currency this shop prices its own catalogue in, from the closed list of
+    // `lib/products.ts`. The money is the shop's, so the code is too: the operator declares it while
+    // configuring the shop and the products column only reads it, which is why a product can never
+    // be priced in a currency its shop does not trade in. Optional because every shop stored before
+    // this change declared none, and absence is a fact with a meaning — nobody declared one, and
+    // the code reads `COP` — not a row that has to be migrated before the field can exist.
+    currency: v.optional(v.string()),
     // Catalogue references, never free text: the screen offers the rows the app reads
     // from `categories` and `paymentMethods`, and the backend checks them on save.
     categorySlugs: v.array(v.string()),
@@ -266,6 +273,50 @@ export default defineSchema({
   })
     .index('by_live_type', ['liveId', 'type'])
     .index('by_live_sequence', ['liveId', 'sequence']),
+
+  // P1 (issue #74): the shop's own catalogue, which fills the panel's Productos column. It is ours
+  // because Colombia has no TikTok Shop and the vendor's reconciliation endpoint is PRO+ (L5), so no
+  // part of this table depends on that vendor. A row hangs from the shop the same way `lives` and
+  // `channelAccounts` do — the shop is resolved from the authenticated identity and never from an
+  // argument, which is what keeps one shop's catalogue out of another's reach (S8).
+  products: defineTable({
+    shopId: v.id('shops'),
+    name: v.string(),
+    // The detail the ficha shows (S3). Empty is a legal value: S7 requires a name, and a product
+    // whose operator wrote no detail is a product, not a rejected one.
+    description: v.string(),
+    // The price as an integer in minor units, never a decimal: 89.900 COP is `8990000`. A floating
+    // point price is a number that cannot be added up, and `lib/products.ts` is the boundary that
+    // bounds it (S7).
+    priceMinor: v.number(),
+    // The currency this product is priced in, inherited from its shop on every write and never
+    // stated by a client (S11). Stored per row rather than read through the shop so an archived
+    // product keeps the money it was priced in and a read of the catalogue is one document; the code
+    // is the closed list of `lib/products.ts`.
+    currency: v.string(),
+    // S12: the units on hand. Optional for one reason only — a product stored before this field
+    // existed has to stay readable. Absence means "stored before this field existed, no stock
+    // recorded", which the view maps to zero; every write path sets it, so a new or edited row
+    // always carries a number, and zero there is a different fact from no field at all.
+    quantity: v.optional(v.number()),
+    // The offer (S6): at most one row per shop is `true`, and activating one steps the previous one
+    // down in the same mutation. `false` is the ordinary state of a product that is in the catalogue
+    // without being offered, so every flag being false is a legal catalogue — the one whose ficha
+    // says nothing is being offered.
+    active: v.boolean(),
+    // Presentation order in the column. The server assigns it on insert — appended after the last
+    // row stored — so the operator never sends a position, exactly as `order` on the configuration
+    // catalogues is not the client's to choose.
+    order: v.number(),
+    createdAt: v.number(),
+    updatedAt: v.number(),
+    // S9: taking a product out of the catalogue is this mark and never a deletion, so the row and
+    // what it said survive it. Absent means the product is current; a timestamp is what distinguishes
+    // a retired row from a vigente one.
+    archivedAt: v.optional(v.number()),
+  })
+    .index('by_shop_order', ['shopId', 'order'])
+    .index('by_shop_active', ['shopId', 'active']),
 
   // S11: the identities a shop broadcasts as. One is used today, but the model already holds
   // several so a second account is a row and not a migration, and so a comment can name which one

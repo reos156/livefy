@@ -1,0 +1,9 @@
+{
+  "title": "Panel del operador — la columna Productos",
+  "brief": "Llenar la columna Productos del panel con un catálogo propio de la tienda, persistido en Convex: listar productos, crear y ofrecer uno activo, con arrastrar y soltar. Trabajo P1, issue #74.",
+  "artboards": [
+    { "file": "01-filas-con-activo-fijado.html", "title": "Filas con el activo fijado arriba", "tradeoff": "Máxima densidad: nombres y precios se comparan de un vistazo y entran diez productos sin scrollear. El activo no tiene espacio para detalle ni imagen, y compite con las filas por la misma atención.", "width": 800, "height": 900 },
+    { "file": "02-ficha-del-activo.html", "title": "Ficha del activo y lista de respaldo", "tradeoff": "El operador siempre ve qué se está ofreciendo, con jerarquía y acciones propias, y cambia de oferta por radio o arrastre. Cuesta alto de columna y duplica el dato del activo, así que la lista de respaldo muestra menos productos.", "width": 800, "height": 1330 },
+    { "file": "03-dos-zonas-tablero.html", "title": "Dos zonas con tablero de tarjetas", "tradeoff": "Prepara imagen y estados futuros, y leer arrastrar-y-soltar es obvio porque son dos lugares. Con más de seis productos se vuelve ruidoso a 320 px de ancho y come alto que el riel de leads necesita.", "width": 800, "height": 900 }
+  ]
+}

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Productos — filas con el activo fijado arriba</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --card-foreground: oklch(0.2850 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --secondary-foreground: oklch(0.2850 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-md: calc(var(--radius) * 0.8);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--muted);
+    color: var(--foreground);
+    font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size: 14px;
+    line-height: 1.45;
+    padding: 24px;
+  }
+  .board-head { max-width: 748px; margin: 0 0 20px; }
+  .board-head h1 { font-size: 1rem; font-weight: 500; margin: 0 0 4px; }
+  .board-head p { margin: 0; color: var(--muted-foreground); font-size: 0.8125rem; }
+  .frames { display: flex; gap: 28px; align-items: flex-start; }
+  figure { margin: 0; }
+  figcaption { font-size: 0.75rem; color: var(--muted-foreground); margin-top: 8px; max-width: 320px; }
+
+  /* The column is a pane: no surface, no border, no radius. Only the hairline under its
+     label row belongs to it, exactly as the panel draws the other two columns. */
+  .column { width: 320px; background: var(--background); padding: 0 12px 12px; height: 720px; display: flex; flex-direction: column; }
+  .column-head {
+    display: flex; align-items: center; gap: 8px; min-height: 40px;
+    border-bottom: 1px solid var(--border);
+  }
+  .column-title {
+    font-size: 0.7rem; font-weight: 500; letter-spacing: 0.05em;
+    text-transform: uppercase; color: var(--muted-foreground); margin: 0;
+  }
+  .column-count { font-size: 0.75rem; color: var(--muted-foreground); }
+  .head-actions { margin-left: auto; display: flex; gap: 6px; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    border-radius: var(--radius-lg); border: 1px solid transparent;
+    font: inherit; font-size: 0.8125rem; font-weight: 500;
+    height: 28px; padding: 0 10px; cursor: pointer; background: none; color: inherit;
+  }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-outline:hover { background: var(--muted); }
+  .btn-ghost { color: var(--muted-foreground); padding: 0 6px; }
+  .btn-ghost:hover { background: var(--muted); color: var(--foreground); }
+
+  .body { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; min-height: 0; flex: 1; }
+
+  /* The offered slot: one region, always the same place, so the eye returns to it. */
+  .slot {
+    border: 1px dashed var(--border); border-radius: var(--radius-lg);
+    padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .slot-label {
+    font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase;
+    color: var(--muted-foreground); margin: 0;
+  }
+  .slot.is-target { border-color: var(--foreground); background: var(--muted); }
+  .slot-row { display: flex; align-items: center; gap: 8px; }
+  .marker { width: 3px; align-self: stretch; background: var(--foreground); border-radius: 2px; }
+  .slot .name { font-weight: 500; margin: 0; }
+  .slot .meta { font-size: 0.75rem; color: var(--muted-foreground); margin: 0; }
+  .price { font-variant-numeric: tabular-nums; }
+  .badge {
+    display: inline-flex; align-items: center; height: 20px; padding: 0 8px;
+    border-radius: 999px; font-size: 0.6875rem; font-weight: 500;
+    background: var(--primary); color: var(--primary-foreground);
+  }
+
+  /* The list: rows, not cards. Comparison of names and prices is the job here. */
+  .list-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    font-size: 0.75rem; color: var(--muted-foreground); margin: 2px 0 0;
+  }
+  .rows { display: flex; flex-direction: column; overflow: hidden; border-top: 1px solid var(--border); }
+  .row { display: flex; align-items: center; gap: 8px; padding: 7px 2px; border-bottom: 1px solid var(--border); }
+  .row:last-child { border-bottom: 0; }
+  .handle { color: var(--muted-foreground); cursor: grab; display: inline-flex; padding: 2px; }
+  .row .name { margin: 0; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .price { margin-left: auto; color: var(--foreground); font-size: 0.8125rem; white-space: nowrap; }
+  .row.is-dragging { opacity: 0.55; }
+
+  .footer-note { margin-top: auto; font-size: 0.75rem; color: var(--muted-foreground); }
+  .footer-note kbd { font: inherit; color: var(--foreground); }
+
+  .empty-zone {
+    border: 1px dashed var(--border); border-radius: var(--radius-lg);
+    padding: 20px 16px; text-align: center; display: flex; flex-direction: column; gap: 6px; align-items: center;
+  }
+  .empty-zone p { margin: 0; }
+  .empty-zone .lead { font-weight: 500; }
+  .empty-zone .hint { font-size: 0.75rem; color: var(--muted-foreground); }
+  .create-row { display: flex; gap: 6px; align-items: center; padding-top: 2px; }
+  .input {
+    height: 28px; flex: 1; min-width: 0; border: 1px solid var(--input); border-radius: var(--radius-lg);
+    padding: 0 8px; font: inherit; font-size: 0.8125rem; background: transparent; color: inherit;
+  }
+  .input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .spinner { width: 14px; height: 14px; border: 2px solid var(--muted-foreground); border-top-color: var(--foreground); border-radius: 50%; animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
+</style>
+</head>
+<body>
+  <div class="board-head">
+    <h1>Dirección 1 — El activo es un recuadro fijo, el resto es una lista de filas</h1>
+    <p>El producto que se ofrece ocupa siempre el mismo lugar, arriba. Los demás se comparan como filas: nombre y precio alineados. Se ofrece arrastrando una fila al recuadro, o con su botón.</p>
+  </div>
+
+  <div class="frames">
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title" id="c1">Productos</h2>
+          <span class="column-count">5</span>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section aria-labelledby="slot1" class="slot">
+            <p class="slot-label" id="slot1">Se está ofreciendo</p>
+            <div class="slot-row">
+              <span class="marker" aria-hidden="true"></span>
+              <div style="min-width:0">
+                <p class="name">Vestido midi satinado</p>
+                <p class="meta"><span class="price">$159.900</span> · 6 tallas</p>
+              </div>
+              <span class="badge" style="margin-left:auto">En vivo</span>
+            </div>
+          </section>
+
+          <div class="list-head"><span>Otros productos</span><span>4</span></div>
+          <div class="rows" role="list">
+            <div class="row" role="listitem">
+              <span class="handle" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span>
+              <p class="name">Blusa oversize en lino</p>
+              <span class="price">$89.900</span>
+              <button class="btn btn-ghost" type="button">Ofrecer</button>
+            </div>
+            <div class="row" role="listitem">
+              <span class="handle" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span>
+              <p class="name">Jean mom fit tiro alto</p>
+              <span class="price">$139.900</span>
+              <button class="btn btn-ghost" type="button">Ofrecer</button>
+            </div>
+            <div class="row is-dragging" role="listitem">
+              <span class="handle" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span>
+              <p class="name">Conjunto deportivo top + legging</p>
+              <span class="price">$119.900</span>
+              <button class="btn btn-ghost" type="button">Ofrecer</button>
+            </div>
+            <div class="row" role="listitem">
+              <span class="handle" aria-hidden="true"><svg width="10" height="14" viewBox="0 0 10 14" fill="currentColor"><circle cx="3" cy="3" r="1"/><circle cx="7" cy="3" r="1"/><circle cx="3" cy="7" r="1"/><circle cx="7" cy="7" r="1"/><circle cx="3" cy="11" r="1"/><circle cx="7" cy="11" r="1"/></svg></span>
+              <p class="name">Blazer largo oversize</p>
+              <span class="price">$189.900</span>
+              <button class="btn btn-ghost" type="button">Ofrecer</button>
+            </div>
+          </div>
+
+          <p class="footer-note">Arrastrá un producto al recuadro para ofrecerlo. <kbd>Alt</kbd> + flechas reordena.</p>
+        </div>
+      </div>
+      <figcaption>Con productos: el recuadro muestra a quién se está ofreciendo; la fila atenuada está siendo arrastrada hacia arriba.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <span class="column-count">0</span>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section aria-labelledby="slot2" class="slot">
+            <p class="slot-label" id="slot2">Se está ofreciendo</p>
+            <p class="meta" style="margin:0">Ninguno. Sin producto activo no se notifica nada a los leads.</p>
+          </section>
+
+          <div class="empty-zone">
+            <p class="lead">Todavía no cargaste productos</p>
+            <p class="hint">Cargá el primero con nombre y precio. Vive en tu tienda, no en TikTok.</p>
+          </div>
+
+          <div class="create-row">
+            <input class="input" value="Blusa oversize en lino" aria-label="Nombre del producto">
+            <button class="btn btn-outline" type="button" disabled style="opacity:.5; pointer-events:none">
+              <span class="spinner" aria-hidden="true"></span>
+              <span>Guardar</span>
+            </button>
+          </div>
+          <p class="footer-note">Mientras guarda, el botón queda ocupado; el nombre se conserva si falla.</p>
+        </div>
+      </div>
+      <figcaption>Vacío y guardando: el recuadro declara la consecuencia de no tener activo, el alta ocurre en la misma columna sin abrir otra pantalla.</figcaption>
+    </figure>
+  </div>
+</body>
+</html>

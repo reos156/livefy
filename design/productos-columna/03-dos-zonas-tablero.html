@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Productos — dos zonas con tablero de tarjetas</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --secondary-foreground: oklch(0.2850 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--muted); color: var(--foreground);
+    font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size: 14px; line-height: 1.45; padding: 24px;
+  }
+  .board-head { max-width: 748px; margin: 0 0 20px; }
+  .board-head h1 { font-size: 1rem; font-weight: 500; margin: 0 0 4px; }
+  .board-head p { margin: 0; color: var(--muted-foreground); font-size: 0.8125rem; }
+  .frames { display: flex; gap: 28px; align-items: flex-start; }
+  figure { margin: 0; }
+  figcaption { font-size: 0.75rem; color: var(--muted-foreground); margin-top: 8px; max-width: 320px; }
+
+  .column { width: 320px; background: var(--background); padding: 0 12px 12px; height: 720px; display: flex; flex-direction: column; }
+  .column-head { display: flex; align-items: center; gap: 8px; min-height: 40px; border-bottom: 1px solid var(--border); }
+  .column-title { font-size: 0.7rem; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); margin: 0; }
+  .head-actions { margin-left: auto; display: flex; gap: 6px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; height: 28px; padding: 0 10px; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-outline:hover { background: var(--muted); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+
+  .body { display: flex; flex-direction: column; gap: 12px; padding-top: 10px; min-height: 0; flex: 1; }
+
+  /* Two zones that read as places, not as a list: the live slot is where a product goes
+     when it is being offered; the grid is the shelf it comes from. */
+  .zone-label { display: flex; align-items: center; gap: 6px; font-size: 0.7rem; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); margin: 0 0 6px; }
+  .zone-label .n { letter-spacing: 0; text-transform: none; }
+
+  .live-zone { border: 1px dashed var(--border); border-radius: var(--radius-xl); padding: 10px; }
+  .live-zone.is-target { border-color: var(--foreground); background: var(--muted); }
+  .live-card { display: flex; gap: 10px; align-items: flex-start; }
+  .thumb {
+    width: 44px; height: 56px; flex: none; border-radius: calc(var(--radius) * 0.6);
+    background: var(--secondary); border: 1px solid var(--border);
+    display: grid; place-items: center; font-size: 0.6875rem; color: var(--muted-foreground);
+  }
+  .live-card h3 { margin: 0 0 2px; font-size: 0.9375rem; font-weight: 500; line-height: 1.3; }
+  .live-card .price { margin: 0; font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+  .live-card .actions { margin-left: auto; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; background: var(--primary); color: var(--primary-foreground); white-space: nowrap; }
+
+  .shelf { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .card {
+    border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 8px;
+    background: var(--card); display: flex; flex-direction: column; gap: 4px; cursor: grab;
+  }
+  .card:hover { background: var(--muted); }
+  .card .name { margin: 0; font-size: 0.75rem; line-height: 1.35; min-height: 2.7em; }
+  .card .price { margin: 0; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+  .chip { align-self: flex-start; font-size: 0.625rem; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 0 6px; height: 18px; display: inline-flex; align-items: center; }
+  .card .thumb { width: 100%; height: 52px; margin-bottom: 2px; }
+  .card .offer { align-self: flex-start; height: 22px; padding: 0 6px; font-size: 0.6875rem; color: var(--muted-foreground); border-radius: var(--radius-lg); }
+  .card .offer:hover { background: var(--muted); color: var(--foreground); }
+  .card .offer:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+
+  .footer-note { margin-top: auto; font-size: 0.75rem; color: var(--muted-foreground); }
+
+  .empty-slot { font-size: 0.75rem; color: var(--muted-foreground); margin: 0; }
+  .shelf-empty { border: 1px dashed var(--border); border-radius: var(--radius-lg); padding: 18px 12px; text-align: center; }
+  .shelf-empty p { margin: 0 0 8px; font-size: 0.75rem; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+  <div class="board-head">
+    <h1>Dirección 3 — Dos zonas: el lugar de lo que se ofrece y el estante de tarjetas</h1>
+    <p>Arriba, la zona de oferta como un espacio que se puede ocupar. Abajo, el catálogo como tablero de tarjetas con lugar para imagen y estado. Arrastrar del estante a la zona.</p>
+  </div>
+
+  <div class="frames">
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section aria-labelledby="z1">
+            <p class="zone-label" id="z1">Se está ofreciendo</p>
+            <div class="live-zone">
+              <div class="live-card">
+                <span class="thumb" aria-hidden="true">foto</span>
+                <div style="min-width:0">
+                  <h3>Vestido midi satinado</h3>
+                  <p class="price">$159.900</p>
+                  <span class="chip" style="margin-top:4px">6 tallas</span>
+                </div>
+                <div class="actions">
+                  <span class="badge">En vivo</span>
+                  <button class="btn btn-outline" type="button" style="height:24px;font-size:0.75rem">Bajar</button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section aria-labelledby="z2">
+            <p class="zone-label" id="z2">Catálogo <span class="n">· 4</span></p>
+            <div class="shelf">
+              <article class="card"><span class="thumb" aria-hidden="true">foto</span><p class="name">Blusa oversize en lino</p><p class="price">$89.900</p><span class="chip">En pausa</span><button class="btn offer" type="button">Ofrecer</button></article>
+              <article class="card"><span class="thumb" aria-hidden="true">foto</span><p class="name">Jean mom fit tiro alto</p><p class="price">$139.900</p><span class="chip">En pausa</span><button class="btn offer" type="button">Ofrecer</button></article>
+              <article class="card"><span class="thumb" aria-hidden="true">foto</span><p class="name">Conjunto deportivo top + legging</p><p class="price">$119.900</p><span class="chip">En pausa</span><button class="btn offer" type="button">Ofrecer</button></article>
+              <article class="card"><span class="thumb" aria-hidden="true">foto</span><p class="name">Blazer largo oversize</p><p class="price">$189.900</p><span class="chip">En pausa</span><button class="btn offer" type="button">Ofrecer</button></article>
+            </div>
+          </section>
+
+          <p class="footer-note">Arrastrá una tarjeta a la zona de arriba, o usá su botón <strong>Ofrecer</strong> si vas con teclado.</p>
+        </div>
+      </div>
+      <figcaption>Con productos: el estante de dos columnas entra a 320 px de ancho; el nombre se corta a dos líneas. Preparado para imagen y estados futuros.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section aria-labelledby="z3">
+            <p class="zone-label" id="z3">Se está ofreciendo</p>
+            <div class="live-zone" style="min-height:96px; display:grid; place-items:center">
+              <p class="empty-slot">Nada se está ofreciendo. Arrastrá una tarjeta acá.</p>
+            </div>
+          </section>
+
+          <section aria-labelledby="z4">
+            <p class="zone-label" id="z4">Catálogo <span class="n">· 0</span></p>
+            <div class="shelf-empty">
+              <p>Todavía no hay productos en tu catálogo.</p>
+              <button class="btn btn-primary" type="button">Crear el primero</button>
+            </div>
+          </section>
+
+          <p class="footer-note">Sin productos la zona de oferta explica el gesto que la llena, y el estante ofrece la única acción posible.</p>
+        </div>
+      </div>
+      <figcaption>Vacío: dos zonas vacías dicen cosas distintas —qué falta ofrecer y qué falta cargar— sin inventar filas.</figcaption>
+    </figure>
+  </div>
+</body>
+</html>

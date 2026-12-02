@@ -25,6 +25,10 @@ import { configFunctions, dashboardFunctions, liveFunctions, recheckFunctions, r
 import { liveFeedFunctions } from './lib/live-feed'
 import { WaitingScreen } from './components/waiting-screen'
 import { connectionCopy, LiveChannelBar, LiveColumn, useLiveControl, type LiveControl } from './live'
+// P1 (issue #74), T4: the Productos column lives in its own module now that it renders a catalogue
+// instead of a placeholder. It draws itself with the panel's `Column`, so the pane stays the panel's.
+import { ProductsColumn } from './products'
+import { Column } from './column'
 
 // The project's tokens already answer to `.dark` on the document root, so the toggle owns
 // that single class and reports its state through `aria-pressed`.
@@ -157,49 +161,8 @@ function UserMenu({ onToggleTheme }: { onToggleTheme: () => void }) {
   </DropdownMenu>
 }
 
-// One column of the workspace. Each is a labelled region whose card stretches to the row
-// height, so the three columns stay aligned whatever content arrives. The body is a flex
-// column that is allowed to shrink (`min-h-0`), which is what lets the live column hand
-// its remaining height to the viewer instead of scrolling it.
-// A column is a pane, not a card: no surface, no border, no radius, no shadow. The only boundary
-// is the rail between columns, plus the hairline under its own label row, which never leaves the
-// column. That is what keeps the three sections apart without drawing three boxes.
-function Column({ id, title, aside, header, children }: {
-  id: string
-  title: string
-  aside?: ReactNode
-  header?: ReactNode
-  children: ReactNode
-}) {
-  return <section aria-labelledby={id} className="flex min-h-0 min-w-0">
-    <div className="flex min-h-0 w-full flex-col">
-      <div className="flex min-h-10 flex-row flex-wrap items-center gap-2 border-b border-border">
-        <h2 id={id} className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">{title}</h2>
-        {aside && <div className={cn('flex items-center gap-2', !header && 'ml-auto')}>{aside}</div>}
-        {header && <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">{header}</div>}
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-2.5 pt-2.5">{children}</div>
-    </div>
-  </section>
-}
-
-function ProductsColumn() {
-  return <Column
-    id="column-products"
-    title="Productos"
-    aside={<Button variant="outline" size="sm" disabled>Crear</Button>}
-  >
-    <div className="flex items-baseline justify-between gap-2 text-xs text-muted-foreground">
-      <span>Producto activo</span>
-      <strong className="font-semibold text-foreground">ninguno</strong>
-    </div>
-    <div className="flex min-h-40 flex-1 flex-col justify-center border border-dashed border-border p-4 text-center">
-      <p className="text-xs font-medium text-foreground">Arrastrá un producto acá</p>
-      <p className="text-xs text-muted-foreground">El activo es el que se ofrece y se notifica según el estado de cada lead.</p>
-    </div>
-    <p className="text-xs text-muted-foreground">Sin productos cargados. Se persisten en Convex.</p>
-  </Column>
-}
+// One column of the workspace. It lives in `column.tsx` so a column module can draw itself through
+// the same shell without importing the panel that mounts it.
 
 // S8 names the six columns the lead table will carry. With no leads there is no row,
 // so the header is the whole honest content: no placeholder rows.

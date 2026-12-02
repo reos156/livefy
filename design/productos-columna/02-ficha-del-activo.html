@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Productos — ficha del activo y lista de respaldo</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --card-foreground: oklch(0.2850 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--muted); color: var(--foreground);
+    font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size: 14px; line-height: 1.45; padding: 24px;
+  }
+  .board-head { max-width: 748px; margin: 0 0 20px; }
+  .board-head h1 { font-size: 1rem; font-weight: 500; margin: 0 0 4px; }
+  .board-head p { margin: 0; color: var(--muted-foreground); font-size: 0.8125rem; }
+  .frames { display: flex; gap: 28px; align-items: flex-start; flex-wrap: wrap; }
+  figure { margin: 0; }
+  figcaption { font-size: 0.75rem; color: var(--muted-foreground); margin-top: 8px; max-width: 320px; }
+
+  .column { width: 320px; background: var(--background); padding: 0 12px 12px; height: 720px; display: flex; flex-direction: column; }
+  .column-head { display: flex; align-items: center; gap: 8px; min-height: 40px; border-bottom: 1px solid var(--border); }
+  .column-title { font-size: 0.7rem; font-weight: 500; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted-foreground); margin: 0; }
+  .head-actions { margin-left: auto; display: flex; gap: 6px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; height: 28px; padding: 0 10px; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-outline:hover { background: var(--muted); }
+  .btn-ghost { color: var(--muted-foreground); padding: 0 6px; }
+  .btn-ghost:hover { background: var(--muted); color: var(--foreground); }
+
+  .body { display: flex; flex-direction: column; gap: 10px; padding-top: 10px; min-height: 0; flex: 1; }
+
+  /* The active product is a card because it is the one thing the column is about:
+     a standalone item with its own actions, not a row in a comparison. */
+  .ficha {
+    border-radius: var(--radius-xl); background: var(--card); padding: 12px;
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .ficha.is-target { box-shadow: 0 0 0 2px var(--foreground); }
+  .ficha-top { display: flex; align-items: center; gap: 8px; }
+  .badge { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; background: var(--primary); color: var(--primary-foreground); }
+  /* The radio is the primary control: it is reachable by keyboard, announces the group
+     and survives a catalogue too long to drag through. Dragging stays as an accelerator. */
+  .radio-target { display: inline-flex; align-items: center; gap: 6px; font-size: 0.6875rem; font-weight: 500; cursor: pointer; }
+  input[type="radio"] {
+    appearance: none; margin: 0; flex: none; width: 16px; height: 16px; border-radius: 50%;
+    border: 1px solid var(--muted-foreground); background: var(--card);
+    display: grid; place-items: center; cursor: pointer;
+  }
+  input[type="radio"]:checked { border-color: var(--foreground); }
+  input[type="radio"]:checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--foreground); }
+  input[type="radio"]:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .ficha h3 { margin: 0; font-size: 1rem; font-weight: 500; line-height: 1.3; }
+  .ficha .price { margin: 0; font-size: 1.25rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+  .ficha .detail { margin: 0; font-size: 0.75rem; color: var(--muted-foreground); }
+  .ficha-actions { display: flex; gap: 6px; padding-top: 2px; }
+
+  .section-head { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.75rem; color: var(--muted-foreground); margin: 4px 0 0; }
+  .picker-note { margin: 0; font-size: 0.75rem; color: var(--muted-foreground); }
+  .rows { display: flex; flex-direction: column; border-top: 1px solid var(--border); overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 8px; padding: 8px 2px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .row:hover { background: var(--muted); }
+  .row:focus-within { background: var(--muted); }
+  .row:last-child { border-bottom: 0; }
+  .row .name { margin: 0; font-size: 0.8125rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .price { margin-left: auto; font-size: 0.8125rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+  .footer-note { margin-top: auto; font-size: 0.75rem; color: var(--muted-foreground); }
+
+  .empty-ficha {
+    border-radius: var(--radius-xl); border: 1px dashed var(--border);
+    padding: 20px 14px; text-align: center; display: flex; flex-direction: column; gap: 8px; align-items: center;
+  }
+  .empty-ficha p { margin: 0; }
+  .empty-ficha .lead { font-weight: 500; }
+  .empty-ficha .hint { font-size: 0.75rem; color: var(--muted-foreground); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .empty-list { border-top: 1px solid var(--border); padding-top: 10px; font-size: 0.75rem; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+  <div class="board-head">
+    <h1>Dirección 2 — El producto que se ofrece es una ficha; el resto es una lista de respaldo</h1>
+    <p>La ficha da jerarquía al activo con nombre, precio grande y sus acciones propias. Arrastrar una fila sobre la ficha la convierte en la oferta.</p>
+  </div>
+
+  <div class="frames">
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <article class="ficha" aria-label="Producto que se está ofreciendo">
+            <div class="ficha-top">
+              <span class="badge">En vivo</span>
+              <label class="radio-target" style="margin-left:auto">
+                <input type="radio" name="producto-activo" value="vestido-midi" checked>
+                <span>Activo</span>
+              </label>
+            </div>
+            <h3>Vestido midi satinado</h3>
+            <p class="price">$159.900 COP</p>
+            <p class="detail">Negro y vino · tallas S a XL · 12 unidades</p>
+            <div class="ficha-actions">
+              <button class="btn btn-outline" type="button">Dejar de ofrecer</button>
+              <button class="btn btn-ghost" type="button">Editar</button>
+            </div>
+          </article>
+
+          <div class="section-head"><span>Otros productos</span><span>4</span></div>
+          <div class="rows">
+            <label class="row"><input type="radio" name="producto-activo" value="blusa"><p class="name">Blusa oversize en lino</p><span class="price">$89.900 COP</span></label>
+            <label class="row"><input type="radio" name="producto-activo" value="jean-mom"><p class="name">Jean mom fit tiro alto</p><span class="price">$139.900 COP</span></label>
+            <label class="row"><input type="radio" name="producto-activo" value="conjunto"><p class="name">Conjunto deportivo top + legging</p><span class="price">$119.900 COP</span></label>
+            <label class="row"><input type="radio" name="producto-activo" value="blazer"><p class="name">Blazer largo oversize</p><span class="price">$189.900 COP</span></label>
+          </div>
+
+          <p class="picker-note">El radio cambia la oferta. Arrastrar la fila sobre la ficha es el atajo, no el único camino.</p>
+          <p class="footer-note">Con teclado: <strong>Tab</strong> recorre el grupo y las flechas mueven la selección.</p>
+        </div>
+      </div>
+      <figcaption>Con productos: la ficha es el objeto de la columna, no un adorno. La oferta se cambia con el radio de cada fila —un catálogo largo no obliga a arrastrar— y arrastrar sigue siendo el atajo.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section class="empty-ficha" aria-label="Sin producto activo">
+            <p class="lead">Nada se está ofreciendo</p>
+            <p class="hint">Un live sin producto activo no avisa a los leads de ningún cambio.</p>
+            <button class="btn btn-primary" type="button">Crear el primer producto</button>
+          </section>
+
+          <div class="section-head"><span>Otros productos</span><span>0</span></div>
+          <p class="empty-list">Tu catálogo está vacío. Los productos viven en tu tienda y no dependen de TikTok Shop.</p>
+
+          <p class="footer-note">El estado vacío dice la consecuencia, no solo que no hay filas.</p>
+        </div>
+      </div>
+      <figcaption>Vacío: la ficha desaparece y deja su lugar a la explicación y a la acción de alta. Nada se dibuja como si existiera.</figcaption>
+    </figure>
+
+    <figure>
+      <div class="column">
+        <div class="column-head">
+          <h2 class="column-title">Productos</h2>
+          <div class="head-actions"><button class="btn btn-outline" type="button">Crear</button></div>
+        </div>
+
+        <div class="body">
+          <section class="empty-ficha" aria-label="Sin producto activo">
+            <p class="lead">Nada se está ofreciendo</p>
+            <p class="hint">Un live sin producto activo no avisa a los leads de ningún cambio. Elegí abajo el que querés ofrecer.</p>
+          </section>
+
+          <div class="section-head"><span>Otros productos</span><span>1</span></div>
+          <div class="rows">
+            <label class="row"><input type="radio" name="producto-activo" value="squishy"><p class="name">Squishy Queso</p><span class="price">$25.000 COP</span></label>
+          </div>
+
+          <p class="footer-note">Con catálogo cargado, la ficha no invita a crear: lo que falta es elegir.</p>
+        </div>
+      </div>
+      <figcaption>Con productos pero sin oferta: el aviso explica la consecuencia y remite a la lista. «Crear el primer producto» quedaría mintiendo, porque ya hay uno.</figcaption>
+    </figure>
+  </div>
+</body>
+</html>

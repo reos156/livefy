@@ -3,6 +3,11 @@ import { mutation, query } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Doc } from './_generated/dataModel'
 import { requireUser } from './lib/requireUser'
+// S11: the shop declares the currency its catalogue is priced in, so the shop writes the code and
+// the product reads it. The closed list lives in `lib/products.ts` — where it was born as the rule
+// of the price (S7) — and both modules read it from there instead of keeping two copies that can
+// drift, which is the only way a shop can end up trading in a currency no price can be formatted in.
+import { currencyCode, shopCurrency, type Currency } from './lib/products'
 
 // Bounds keep one shop document predictable and small. Categories and payment methods
 // are catalogue references now, so the backend checks each slug exists instead of
@@ -47,6 +52,7 @@ type ValidationCode =
   | 'shop-dial-code-unknown'
   | 'shop-whatsapp-invalid'
   | 'shop-tiktok-handle-invalid'
+  | 'shop-currency-invalid'
 
 // A stable code per failure instead of prose: the screen owns the operator-facing copy.
 function invalid(code: ValidationCode, field: string): never {
@@ -152,6 +158,17 @@ function declaredChannel(value: string | undefined): string | null | undefined {
   return handle
 }
 
+// The currency the shop prices its catalogue in (S11). `undefined` means the caller did not carry the
+// field, so the stored code is left alone — the same first two outcomes `declaredChannel`
+// distinguishes, and deliberately no third: there is no empty value that can mean "no currency", so
+// the only ways to fail are a code outside the closed list and an empty string.
+function declaredCurrency(value: string | undefined): Currency | undefined {
+  if (value === undefined) return undefined
+  const code = currencyCode(value)
+  if (code === null) invalid('shop-currency-invalid', 'currency')
+  return code
+}
+
 const whatsappView = v.object({ dialCode: v.string(), number: v.string() })
 const paymentDataView = v.array(v.object({ slug: v.string(), value: v.string() }))
 
@@ -159,6 +176,9 @@ const shopView = v.object({
   shopId: v.id('shops'),
   name: v.string(),
   description: v.string(),
+  // S11: the code the shop's catalogue is priced in. Never `null`, because the screen formats every
+  // price with it and a shop that declared none is read as the default instead of as unformattable.
+  currency: v.string(),
   categorySlugs: v.array(v.string()),
   paymentMethodSlugs: v.array(v.string()),
   paymentData: paymentDataView,
@@ -194,6 +214,7 @@ function toView(shop: Doc<'shops'>) {
     shopId: shop._id,
     name: shop.name,
     description: shop.description,
+    currency: shopCurrency(shop),
     categorySlugs: shop.categorySlugs,
     paymentMethodSlugs: shop.paymentMethodSlugs,
     paymentData: shop.paymentData,
@@ -234,6 +255,11 @@ export const completeWizard = mutation({
     // Optional so a caller that predates the field still completes. Omitting it says nothing
     // about the channel and leaves the stored one alone; an empty value is what clears it.
     tiktokBotHandle: v.optional(v.string()),
+    // Optional for the same reason (S11): omitting it says nothing about the currency and leaves the
+    // stored one alone, which is how a later completion of the wizard cannot reset the shop's money.
+    // Unlike the channel there is no way to clear it — a shop always trades in some currency, so an
+    // empty value is refused instead of being read as "none".
+    currency: v.optional(v.string()),
   },
   returns: shopView,
   handler: async (ctx, args) => {
@@ -248,6 +274,7 @@ export const completeWizard = mutation({
     // Everything is validated before the write, so a refused channel leaves the stored shop
     // exactly as it was, name included.
     const declared = declaredChannel(args.tiktokBotHandle)
+    const currency = declaredCurrency(args.currency)
 
     const existing = await ctx.db
       .query('shops')
@@ -290,6 +317,7 @@ export const completeWizard = mutation({
       paymentData,
       whatsapp,
       ...(declared === undefined ? {} : { tiktokBotHandle: declared ?? undefined }),
+      ...(currency === undefined ? {} : { currency }),
       ...clearedAudit,
       updatedAt: now,
     }
