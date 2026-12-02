@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Catálogo — lista maestra y detalle</title>
+<style>
+  :root {
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --sidebar: oklch(0.9845 0.0026 106.4477);
+    --sidebar-border: oklch(0.9269 0.0160 110.5685);
+    --radius: 1rem;
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { background: var(--background); color: var(--foreground); font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui; font-size: 14px; line-height: 1.45; }
+  .shell { display: grid; grid-template-columns: 13.75rem 1fr; height: 940px; }
+
+  .sidebar { background: var(--sidebar); border-right: 1px solid var(--sidebar-border); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 8px; padding: 4px 6px 14px; }
+  .mark { width: 34px; height: 30px; border-radius: calc(var(--radius) * 0.6); background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; }
+  .brand span { font-weight: 500; }
+  .group { font-size: 0.65rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); padding: 12px 8px 4px; }
+  .nav { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 8px; border-radius: var(--radius-lg); font-size: 0.8125rem; }
+  .nav.current { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .nav.soon { opacity: 0.55; }
+  .nav .tag { margin-left: auto; font-size: 0.6rem; letter-spacing: 0.04em; text-transform: uppercase; }
+  .nav svg { flex: none; }
+
+  .workspace { display: grid; grid-template-columns: 22rem 1fr; min-width: 0; height: 940px; }
+  .pane-list { border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+  .pane-head { display: flex; align-items: baseline; gap: 8px; padding: 16px 16px 10px; }
+  .pane-head h1 { margin: 0; font-size: 1rem; font-weight: 500; }
+  .pane-head .count { margin-left: auto; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .pane-tools { display: flex; align-items: center; gap: 8px; padding: 0 16px 12px; border-bottom: 1px solid var(--border); }
+  .segmented { display: inline-flex; padding: 2px; border: 1px solid var(--border); border-radius: var(--radius-lg); gap: 2px; }
+  .segmented button { height: 24px; padding: 0 8px; border: 0; border-radius: calc(var(--radius) * 0.6); background: none; font: inherit; font-size: 0.6875rem; color: var(--muted-foreground); cursor: pointer; white-space: nowrap; }
+  .segmented button:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; }
+  .segmented .on { background: var(--foreground); color: var(--background); font-weight: 500; }
+  .pane-tools .btn-create { margin-left: auto; height: 26px; font-size: 0.75rem; padding: 0 10px; }
+  .rows { overflow: hidden; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; padding: 10px 16px; border-bottom: 1px solid var(--border); cursor: pointer; }
+  .row:hover { background: var(--muted); }
+  .row[aria-selected="true"] { background: var(--accent); color: var(--accent-foreground); }
+  .row .name { font-weight: 500; font-size: 0.8125rem; margin: 0; }
+  .row .price { font-size: 0.8125rem; font-variant-numeric: tabular-nums; margin: 0; }
+  .row meta, .row .sub { grid-column: 1 / -1; font-size: 0.75rem; color: var(--muted-foreground); margin: 0; }
+  .row[aria-selected="true"] .sub { color: var(--accent-foreground); }
+
+  .pane-detail { padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .detail-head { display: flex; align-items: flex-start; gap: 12px; }
+  .detail-head h2 { margin: 0; font-size: 1.125rem; font-weight: 500; }
+  .detail-head p { margin: 2px 0 0; font-size: 0.8125rem; color: var(--muted-foreground); }
+  .chip { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font-size: 0.6875rem; font-weight: 500; border: 1px solid var(--border); white-space: nowrap; }
+  .chip.live { background: var(--primary); color: var(--primary-foreground); border-color: transparent; }
+  .head-actions { margin-left: auto; display: flex; gap: 6px; }
+
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: var(--radius-lg); border: 1px solid transparent; font: inherit; font-size: 0.8125rem; font-weight: 500; cursor: pointer; background: none; color: inherit; }
+  .btn:focus-visible { outline: 2px solid var(--foreground); outline-offset: 2px; box-shadow: 0 0 0 3px var(--ring); }
+  .btn-primary { background: var(--primary); color: var(--primary-foreground); }
+  .btn-outline { border-color: var(--border); background: var(--card); }
+  .btn-ghost { color: var(--muted-foreground); padding: 0 8px; }
+
+  form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; max-width: 46rem; }
+  .field { display: flex; flex-direction: column; gap: 6px; }
+  .field.wide { grid-column: 1 / -1; }
+  label { font-size: 0.8125rem; font-weight: 500; }
+  .input { height: 34px; border: 1px solid var(--input); border-radius: var(--radius-lg); padding: 0 10px; font: inherit; font-size: 0.875rem; background: transparent; color: inherit; width: 100%; }
+  .input:focus-visible { outline: none; border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 50%, transparent); }
+  .suffix { position: relative; display: flex; align-items: center; }
+  .suffix .input { padding-right: 56px; }
+  .suffix .code { position: absolute; right: 10px; font-size: 0.75rem; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.75rem; color: var(--muted-foreground); margin: 0; }
+  .danger { color: var(--destructive); }
+  .form-foot { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; border-top: 1px solid var(--border); padding-top: 14px; }
+  .form-foot .note { margin-left: auto; font-size: 0.75rem; color: var(--muted-foreground); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <nav class="sidebar" aria-label="Navegación principal">
+    <div class="brand"><span class="mark" aria-hidden="true">L</span><span>Livefy</span></div>
+    <div class="group">Operación</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Panel</div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/></svg>Leads<span class="tag">pronto</span></div>
+    <div class="nav soon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2z"/></svg>Ventas<span class="tag">pronto</span></div>
+    <div class="group">Catálogo</div>
+    <div class="nav current" aria-current="page"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 8V5a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v3"/><path d="M3 8h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z"/><path d="M9 12h6"/></svg>Productos</div>
+    <div class="nav"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v11H3z"/></svg>Tienda</div>
+  </nav>
+
+  <div class="workspace">
+    <section class="pane-list" aria-label="Productos de la tienda">
+      <div class="pane-head"><h1>Productos</h1><span class="count">5 en catálogo</span></div>
+      <div class="pane-tools">
+        <div class="segmented" role="group" aria-label="Qué productos ver">
+          <button class="on" type="button">En catálogo</button>
+          <button type="button">Archivados</button>
+        </div>
+        <button class="btn btn-primary btn-create" type="button">Nuevo</button>
+      </div>
+      <div class="rows">
+        <div class="row" aria-selected="true">
+          <p class="name">Faja moldeadora alta</p><p class="price">$ 89.900 COP</p>
+          <p class="sub">Ofreciéndose · 24 unidades</p>
+        </div>
+        <div class="row">
+          <p class="name">Vestido midi satinado</p><p class="price">$ 159.900 COP</p>
+          <p class="sub">En catálogo · 6 unidades</p>
+        </div>
+        <div class="row">
+          <p class="name">Blusa oversize en lino</p><p class="price">$ 89.900 COP</p>
+          <p class="sub">En catálogo · 18 unidades</p>
+        </div>
+        <div class="row">
+          <p class="name">Jean mom fit tiro alto</p><p class="price">$ 139.900 COP</p>
+          <p class="sub">En catálogo · 0 unidades</p>
+        </div>
+        <div class="row">
+          <p class="name">Peluche Sencillo</p><p class="price">$ 35.000 COP</p>
+          <p class="sub">En catálogo · 40 unidades</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="pane-detail" aria-label="Detalle del producto elegido">
+      <header class="detail-head">
+        <div>
+          <h2>Faja moldeadora alta</h2>
+        </div>
+        <div class="head-actions">
+          <span class="chip live">Ofreciéndose</span>
+        </div>
+      </header>
+
+      <form>
+        <div class="field wide">
+          <label for="n">Nombre</label>
+          <input class="input" id="n" value="Faja moldeadora alta">
+        </div>
+        <div class="field wide">
+          <label for="d">Descripción</label>
+          <input class="input" id="d" value="Control suave, tallas S a XL">
+        </div>
+        <div class="field">
+          <label for="p">Precio</label>
+          <span class="suffix"><input class="input" id="p" value="89.900" inputmode="decimal"><span class="code">COP</span></span>
+          <p class="hint">En pesos, sin decimales. La moneda la define tu tienda.</p>
+        </div>
+        <div class="field">
+          <label for="q">Cantidad</label>
+          <input class="input" id="q" value="24" inputmode="numeric">
+          <p class="hint">Unidades en mano: un número entero, cero o más.</p>
+        </div>
+        <div class="form-foot">
+          <button class="btn btn-primary" type="button">Guardar</button>
+          <button class="btn btn-ghost" type="button">Descartar cambios</button>
+          <button class="btn btn-ghost danger" type="button">Archivar</button>
+          <span class="note">Los cambios se guardan en tu tienda, no en TikTok.</span>
+        </div>
+      </form>
+    </section>
+  </div>
+</div>
+</body>
+</html>

@@ -311,6 +311,61 @@ describe('liveIngest.finish — the transmission says the live is over', () => {
     await expect(t.withIdentity(first).mutation(finish, { liveId, ...extra })).rejects.toThrow()
     expect((await liveOf(t, liveId))?.status).toBe('reconnecting')
   })
+
+  // S9 (L13): «mientras no haya un live no puede haber un producto ofreciéndose». The vendor
+  // announcing the end is the ordinary ending, so this write is where the shop stops offering: the
+  // offer is taken away in the same transaction that ends the transmission, never by a later job.
+  it('leaves the shop offering nothing when the live is over, and touches nothing else', async () => {
+    const { t, firstShop, liveId } = await seeded()
+    await t.run(async ctx => ctx.db.patch(liveId, { status: 'connected' as const }))
+    const offered = await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId: firstShop,
+        name: 'Camisa de lino',
+        description: 'Talla M, color arena',
+        priceMinor: 8_990_000,
+        currency: 'COP',
+        quantity: 12,
+        active: true,
+        order: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    await t.run(async ctx =>
+      ctx.db.insert('products', {
+        shopId: firstShop,
+        name: 'Pantalón sastre',
+        description: 'Talla 32, color negro',
+        priceMinor: 12_500_000,
+        currency: 'COP',
+        quantity: 4,
+        active: false,
+        order: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      }),
+    )
+    const before = await t.run(async ctx => ctx.db.query('products').collect())
+
+    expect(await t.withIdentity(first).mutation(finish, { liveId })).toBeNull()
+
+    const after = await t.run(async ctx => ctx.db.query('products').collect())
+    // Zero offered products, and the offered row keeps everything it said: ending a live is not an
+    // edit of the catalogue.
+    expect(after.filter(row => row.active)).toEqual([])
+    expect(after.find(row => row._id === offered)).toMatchObject({
+      name: 'Camisa de lino',
+      description: 'Talla M, color arena',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 12,
+      active: false,
+    })
+    // S9.2: only the shop's offered product is this transition's business.
+    expect(after.find(row => row.name === 'Pantalón sastre'))
+      .toEqual(before.find(row => row.name === 'Pantalón sastre'))
+  })
 })
 
 describe('liveIngest.append — the batch is written under the caller’s shop', () => {

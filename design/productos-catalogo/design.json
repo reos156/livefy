@@ -1,0 +1,9 @@
+{
+  "title": "Catálogo de productos — la pantalla principal",
+  "brief": "Pantalla de catálogo detrás del ítem «Productos» de la navegación lateral: administrar el catálogo de la tienda (ver, crear, editar, ofrecer, dejar de ofrecer y archivar) fuera del live. La columna del panel queda para el alta rápida durante una transmisión. Issue #75.",
+  "artboards": [
+    { "file": "01-tabla-con-acciones.html", "title": "Tabla con acciones por fila", "tradeoff": "Compara precios y unidades de un vistazo y entra un catálogo grande sin scroll horizontal. Cada acción vive en su fila, así que editar es una decisión por fila y no hay lugar para describir el producto.", "width": 1440, "height": 940 },
+    { "file": "02-tablero-de-tarjetas.html", "title": "Tablero de tarjetas", "tradeoff": "Cada producto se lee como un objeto con su estado y sus dos acciones, y deja lugar a la imagen cuando exista. Con más de nueve productos obliga a scrollear y comparar precios cuesta más que en una tabla.", "width": 1440, "height": 940 },
+    { "file": "03-lista-y-detalle.html", "title": "Lista maestra y detalle", "tradeoff": "Editar es el acto principal: elegís a la izquierda y corregís a la derecha sin abrir nada. Cuesta ancho, y con la ventana angosta el detalle pierde su lugar antes que una tabla.", "width": 1440, "height": 940 }
+  ]
+}

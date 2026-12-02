@@ -80,6 +80,12 @@ const stopReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at:
   'liveIngestWrites:stopReading',
 )
 const isReading = makeFunctionReference<'query', { liveId: Id<'lives'> }, boolean>('liveIngestWrites:isReading')
+// A transmission closed because the shop is not watching it any more (another channel, a new live
+// on the same one). An orphan of the retired producer, like `recordFailure`, and it still ends a
+// transmission — so it is one of the writes S9's offer has to end with.
+const supersedeReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
+  'liveIngestWrites:supersedeReading',
+)
 
 const shopRow = {
   ownerId: 'https://fixture.clerk.accounts.dev|user_first',
@@ -174,6 +180,45 @@ const eventsOf = (t: Test, liveId: Id<'lives'>) =>
 const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
 
 const livesOf = (t: Test) => t.run(async ctx => ctx.db.query('lives').collect())
+
+const productsOf = (t: Test) => t.run(async ctx => ctx.db.query('products').collect())
+
+/**
+ * A shop offering one product and holding another in the catalogue (S9). Every ending below must
+ * take the offer away and leave the second row exactly as it was; the offer can only be here
+ * because a live was running, so these rows are the state an ending has to correct.
+ */
+async function offeredCatalogue(t: Test, shopId: Id<'shops'>) {
+  const offered = await t.run(async ctx =>
+    ctx.db.insert('products', {
+      shopId,
+      name: 'Camisa de lino',
+      description: 'Talla M, color arena',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 12,
+      active: true,
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  )
+  const idle = await t.run(async ctx =>
+    ctx.db.insert('products', {
+      shopId,
+      name: 'Pantalón sastre',
+      description: 'Talla 32, color negro',
+      priceMinor: 12_500_000,
+      currency: 'COP',
+      quantity: 4,
+      active: false,
+      order: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  )
+  return { offered, idle }
+}
 
 const ROOM_ID = '7711752005601594113'
 
@@ -651,6 +696,29 @@ describe('an ended reading stays ended', () => {
 
     expect((await liveOf(t, liveId))?.status).toBe('ended')
   })
+
+  // The one terminal set (`lib/liveConnection`): `classifyClose` already called a risk suspension an
+  // ending — the socket is not coming back — and the writer used to disagree, reviving the row on a
+  // late frame. It no longer does, and this pins that decision.
+  it('also keeps a risk-suspended reading from being revived by a late batch', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await t.mutation(recordFailure, {
+      liveId,
+      status: 'suspended-risk',
+      code: 'suspended-risk',
+      meaning: 'TikTok refused the reading',
+      at: 1_796_000_002_000,
+    })
+
+    const result = await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { status: 'connected', comments: [commentOf('uuid-late', 'llego tarde')] }),
+    )
+
+    // The frame was said, so its comment is kept; the transmission is not revived by it.
+    expect(result.insertedComments).toBe(1)
+    expect((await liveOf(t, liveId))?.status).toBe('suspended-risk')
+  })
 })
 
 describe('a stopped reading stays stopped', () => {
@@ -669,5 +737,102 @@ describe('a stopped reading stays stopped', () => {
     const after = await liveOf(t, liveId)
     expect(after?.status).toBe('disconnected')
     expect(after?.endReason).toBe('STOPPED')
+  })
+})
+
+describe('the offer does not outlive the transmission (S9, L13)', () => {
+  it('ends the offer in the same batch that ends the live, and writes the reading anyway', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const { offered, idle } = await offeredCatalogue(t, shopId)
+    const before = await productsOf(t)
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        status: 'ended',
+        endedAt: 1_796_000_009_000,
+        endReason: 'STREAM_END',
+        comments: [commentOf('uuid-1', 'hola')],
+      }),
+    )
+
+    // One transition: the comment was stored and the offer was taken away by the same write.
+    expect(await commentsOf(t, liveId)).toHaveLength(1)
+    const after = await productsOf(t)
+    expect(after.filter(row => row.active)).toEqual([])
+    expect(after.find(row => row._id === offered)).toMatchObject({
+      name: 'Camisa de lino',
+      description: 'Talla M, color arena',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 12,
+      active: false,
+    })
+    // The shop's other product is not this transition's business.
+    expect(after.find(row => row._id === idle)).toEqual(before.find(row => row._id === idle))
+  })
+
+  it('leaves the offer standing while the transmission is only reconnecting', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await offeredCatalogue(t, shopId)
+    const before = await productsOf(t)
+
+    // An attempt to read is not an ending: the live is still happening, so the offer is not the
+    // writer's to take away yet.
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { status: 'reconnecting' }))
+
+    expect(await productsOf(t)).toEqual(before)
+  })
+
+  it('ends the offer when a read is suspended for risk', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await offeredCatalogue(t, shopId)
+
+    await t.mutation(recordFailure, {
+      liveId,
+      status: 'suspended-risk',
+      code: 'suspended-risk',
+      meaning: 'TikTok refused the reading',
+      at: 1_796_000_002_000,
+    })
+
+    // A risk suspension is an ending (`classifyClose` does not retry it), so it ends the offer.
+    expect((await productsOf(t)).filter(row => row.active)).toEqual([])
+  })
+
+  it('leaves the offer standing when a failure keeps the reading alive', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await offeredCatalogue(t, shopId)
+    const before = await productsOf(t)
+
+    await t.mutation(recordFailure, {
+      liveId,
+      status: 'reconnecting',
+      code: 'transport-down',
+      meaning: 'the socket dropped and is being retried',
+      at: 1_796_000_002_000,
+    })
+
+    // Nothing ended, so nothing was taken away.
+    expect(await productsOf(t)).toEqual(before)
+  })
+
+  it('ends the offer when the shop supersedes the transmission', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await offeredCatalogue(t, shopId)
+
+    await t.mutation(supersedeReading, { liveId, at: 1_796_000_003_000 })
+
+    expect((await liveOf(t, liveId))?.status).toBe('ended')
+    expect((await productsOf(t)).filter(row => row.active)).toEqual([])
+  })
+
+  it('ends the offer when the operator stops the reading', async () => {
+    const { t, shopId, liveId } = await seeded()
+    await offeredCatalogue(t, shopId)
+
+    await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+
+    expect((await productsOf(t)).filter(row => row.active)).toEqual([])
   })
 })

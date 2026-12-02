@@ -77,10 +77,23 @@ function NavItem({ label, icon: Icon, current = false, soon = false, collapsed =
   </li>
 }
 
-function Sidebar({ collapsed, onToggleCollapsed, onOpenStore }: {
+// The two destinations the sidebar knows about (P2, issue #75). Each shell states its own instead of
+// reading the router, so the same sidebar is drawn by the panel and by the catalogue screen and the
+// current item is a fact of the surface that mounts it.
+type Destination = 'panel' | 'products'
+
+// The sidebar is exported because the catalogue screen is a sibling of the panel, not a child of it:
+// both draw the same navigation through this one component instead of a second copy of the item's
+// semantics. `current` says which destination the shell is showing, and the item that is not current
+// asks its host to navigate — the panel does not know any route (`onEditStore` already worked that
+// way), so the router stays at the edge where it is mounted.
+export function Sidebar({ collapsed, onToggleCollapsed, current, onOpenPanel, onOpenStore, onOpenProducts }: {
   collapsed: boolean
   onToggleCollapsed: () => void
+  current: Destination
+  onOpenPanel?: () => void
   onOpenStore: () => void
+  onOpenProducts?: () => void
 }) {
   return <aside
     id="panel-sidebar"
@@ -106,7 +119,13 @@ function Sidebar({ collapsed, onToggleCollapsed, onOpenStore }: {
     <nav aria-label="Operación" className="flex flex-col gap-1">
       {!collapsed && <p className="px-2 text-[0.625rem] tracking-[0.06em] text-muted-foreground uppercase">Operación</p>}
       <ul className="flex flex-col gap-0.5">
-        <NavItem label="Panel" icon={LayoutDashboardIcon} current collapsed={collapsed} />
+        <NavItem
+          label="Panel"
+          icon={LayoutDashboardIcon}
+          current={current === 'panel'}
+          collapsed={collapsed}
+          onClick={current === 'panel' ? undefined : onOpenPanel}
+        />
         <NavItem label="Leads" icon={UsersIcon} soon collapsed={collapsed} />
         <NavItem label="Ventas" icon={ReceiptIcon} soon collapsed={collapsed} />
       </ul>
@@ -114,7 +133,15 @@ function Sidebar({ collapsed, onToggleCollapsed, onOpenStore }: {
     <nav aria-label="Catálogo" className="flex flex-col gap-1">
       {!collapsed && <p className="px-2 text-[0.625rem] tracking-[0.06em] text-muted-foreground uppercase">Catálogo</p>}
       <ul className="flex flex-col gap-0.5">
-        <NavItem label="Productos" icon={PackageIcon} soon collapsed={collapsed} />
+        {/* S1: «Productos» stopped being a promise: it opens the catalogue screen, and it reads as the
+            current item there. */}
+        <NavItem
+          label="Productos"
+          icon={PackageIcon}
+          current={current === 'products'}
+          collapsed={collapsed}
+          onClick={current === 'products' ? undefined : onOpenProducts}
+        />
         <NavItem label="Tienda" icon={StoreIcon} collapsed={collapsed} onClick={onOpenStore} />
       </ul>
     </nav>
@@ -280,7 +307,9 @@ function contentWidth(element: HTMLElement): number {
 // The artboard's breakpoint, read from `matchMedia` instead of a CSS media query because
 // the pixel widths are session state: below it the layout is one column and the rail and the
 // separator have nothing to separate, so they leave the DOM instead of being drawn and hidden.
-function useNarrowWorkspace(): boolean {
+// It is exported because the catalogue screen is the same window: below this width it stacks its two
+// panes, and one breakpoint read from two copies of the string is a breakpoint that drifts.
+export function useNarrowWorkspace(): boolean {
   const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
     ? window.matchMedia(NARROW_QUERY).matches
     : false
@@ -425,12 +454,15 @@ function ColumnSeparator({ index, label, width, min, max, onResize }: {
   </div>
 }
 
-function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
+function Workspace({ shopName, leadCount, narrow, live, liveConnection, onOpenProducts }: {
   shopName: string
   leadCount: number
   narrow: boolean
   live: LiveControl
   liveConnection: LiveConnection | null
+  // S6 (issue #75): the Productos column sends the operator to the catalogue while no live is reading,
+  // through the same host callback the sidebar already uses.
+  onOpenProducts?: () => void
 }) {
   const columns = useColumnWidths(narrow)
   // One column below the artboard breakpoint, and one column when the measured width cannot
@@ -462,7 +494,7 @@ function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
       {!stacked && <div aria-hidden="true" className="flex items-center justify-center py-1">
         <Separator orientation="vertical" />
       </div>}
-      <ProductsColumn />
+      <ProductsColumn live={live} onOpenProducts={onOpenProducts} />
       {!stacked && <ColumnSeparator
         index={1}
         label="Ancho de la columna Productos"
@@ -476,7 +508,7 @@ function Workspace({ shopName, leadCount, narrow, live, liveConnection }: {
   </main>
 }
 
-export function Panel({ onEditStore }: { onEditStore: () => void }) {
+export function Panel({ onEditStore, onOpenProducts }: { onEditStore: () => void; onOpenProducts?: () => void }) {
   const stats = useQuery(dashboardFunctions.getDashboardStats)
   // S1: the live's channel is a datum of the shop, not of this screen. The panel reads the
   // same shop record the entry screen already subscribes to, so the channel comes from one
@@ -560,7 +592,9 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
     <Sidebar
       collapsed={collapsed}
       onToggleCollapsed={() => setCollapsed(current => !current)}
+      current="panel"
       onOpenStore={onEditStore}
+      onOpenProducts={onOpenProducts}
     />
     <div className="flex min-h-0 min-w-0 flex-col">
       {/* One type size for the whole bar: the shop name, the handle, the state and the actions
@@ -608,6 +642,7 @@ export function Panel({ onEditStore }: { onEditStore: () => void }) {
         narrow={narrow}
         live={live}
         liveConnection={liveConnection}
+        onOpenProducts={onOpenProducts}
       />
     </div>
   </div>

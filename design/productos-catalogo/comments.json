@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "comments": [
+    {
+      "id": "4wuiw4vg",
+      "file": "03-lista-y-detalle.html",
+      "selector": "body > div > div > section:nth-of-type(2) > header > div:nth-of-type(2)",
+      "excerpt": "Ofreciéndose Dejar de ofrecer",
+      "comment": "Esto sobra, estas opciones son del panel del live.",
+      "createdAt": "2026-12-01T19:34:05.606Z",
+      "status": "resolved",
+      "sentAt": "2026-12-01T19:34:05.611Z",
+      "resolvedAt": "2026-12-01T19:35:13.316Z",
+      "resolution": "Quité «Dejar de ofrecer» del detalle: la pantalla administra el catálogo y la oferta se decide en la columna del live. El chip de estado queda como lectura."
+    },
+    {
+      "id": "dupqu29a",
+      "file": "03-lista-y-detalle.html",
+      "selector": "body > div > div > section:nth-of-type(1) > div:nth-of-type(1)",
+      "excerpt": "Productos Nuevo",
+      "comment": "Puedes agregar esto aqui",
+      "createdAt": "2026-12-01T19:53:24.989Z",
+      "status": "resolved",
+      "sentAt": "2026-12-01T19:53:25.022Z",
+      "resolvedAt": "2026-12-01T19:53:57.592Z",
+      "screenshot": ".screenshots/dupqu29a.png",
+      "resolution": "Agregué el conmutador «En catálogo / Archivados» y «Nuevo producto» como acción primaria en la cabecera de la lista; el archivado pasa a su propia vista."
+    }
+  ]
+}

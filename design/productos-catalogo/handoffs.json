@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "03-lista-y-detalle.html",
+  "handoffs": {
+    "03-lista-y-detalle.html": {
+      "status": "implemented",
+      "queued": false,
+      "sentAt": "2026-12-01T19:34:04.250Z",
+      "startedAt": "2026-12-01T19:34:22.474Z",
+      "implementedAt": "2026-12-01T20:01:00.799Z",
+      "note": "Implementado: /app/products con lista maestra y detalle, conmutador En catálogo/Archivados, crear/editar/archivar/restaurar, y el alta rápida del panel limitada a un live conectado y leyendo. 1133 tests verdes, deploy a dev y espejo hechos; falta tu aceptación."
+    }
+  }
+}

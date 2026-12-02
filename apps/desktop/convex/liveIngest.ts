@@ -3,6 +3,7 @@ import { ConvexError, v } from 'convex/values'
 import { mutation } from './_generated/server'
 import type { MutationCtx } from './_generated/server'
 import type { Doc, Id } from './_generated/dataModel'
+import { clearOffer } from './lib/products'
 import { requireUser } from './lib/requireUser'
 import { batchResultShape, ingestComment, ingestEvent, writeBatch } from './liveIngestWrites'
 
@@ -126,6 +127,9 @@ export const append = mutation({
  * refused as `live-not-found` instead of being closed by somebody who cannot read it. What it
  * writes is the three fields the end of a live is, and nothing besides — not a statistic, not a
  * status of its own, not a failure, because nothing failed: the vendor finished broadcasting.
+ *
+ * Since S9 (L13) it also takes the shop's offer away, in the same transaction: «mientras no haya un
+ * live no puede haber un producto ofreciéndose», and this is the ordinary ending of a live.
  */
 export const finish = mutation({
   args: { liveId: v.id('lives') },
@@ -138,7 +142,11 @@ export const finish = mutation({
     // close, and closing it would end a reading somebody else is watching.
     if (live === null || live.shopId !== shop._id) throw new ConvexError({ code: 'live-not-found' })
 
-    await ctx.db.patch(over.liveId, { status: 'ended', endedAt: Date.now(), endReason: 'STREAM_END' })
+    const now = Date.now()
+    await ctx.db.patch(over.liveId, { status: 'ended', endedAt: now, endReason: 'STREAM_END' })
+    // The offer goes in the same write, never in a follow-up: an ending that could fail alone would
+    // leave a product offered with nobody broadcasting.
+    await clearOffer(ctx, shop._id, now)
     return null
   },
 })
