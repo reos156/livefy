@@ -70,8 +70,6 @@ const LIVE_OFFER_NOTE = 'Ofrecer se decide en el panel del live: acá se arma la
 // The two readings of the rail's empty state, and what happens when a transmission ends (S1, S8.3).
 const LIVE_LANE_EMPTY = 'La lista de este live está vacía: marcá productos en la tabla y sumalos con la barra de acciones.'
 const PREPARED_LANE_EMPTY = 'Tu lista live está vacía: enviá productos del catálogo y el próximo live arranca con ellos.'
-const REORDER_HINT = 'Sobre la fila marcada, o la que tiene el foco.'
-const NOTHING_TO_MOVE = 'Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.'
 const LIVE_NOTE = 'La lista de este live, en su orden: marcá filas de la tabla y usá la barra de acciones para sumarlas o quitarlas.'
 const PREPARED_NOTE = 'Esta es la lista live de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Marcá filas de la tabla y usá la barra de acciones para enviarlas o quitarlas.'
 
@@ -93,7 +91,6 @@ const LIVE_LIST = 'Productos de este live'
 const OPEN_DETAIL_ID = 'catalogue-detail'
 const BULK_BAR = 'Acciones sobre la selección'
 // The arrows' copy: one hint while they work, one reason per disabled control when they do not.
-const REORDER_HINT_ID = 'lineup-reorder-hint'
 const REORDER_REASON_ID = 'lineup-reorder-reason'
 const REORDER_UP_REASON_ID = 'lineup-reorder-up-reason'
 const REORDER_DOWN_REASON_ID = 'lineup-reorder-down-reason'
@@ -101,8 +98,6 @@ const REORDER_DOWN_REASON_ID = 'lineup-reorder-down-reason'
 // nothing to empty. It is not «Limpiar»: that one clears the table's selection, and the two never share
 // a word, visually or read aloud.
 const CLEAR_LIST = 'Vaciar la lista'
-const CLEAR_LIST_EMPTY = 'La lista está vacía: no hay nada que vaciar.'
-const CLEAR_LIST_REASON_ID = 'lineup-clear-reason'
 
 // The toolbar's three readings of one catalogue.
 type Filter = 'todos' | 'lista' | 'archivados'
@@ -490,15 +485,14 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
             {entry.label}
           </Button>)}
         </div>
-        {!catalogueWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {counted(visible.length, rows.length)}
-        </span>}
-        {/* «Nuevo» closes the search row: creating a product belongs to the tooling of the catalogue,
-            not to the page's title. */}
+        {/* «Nuevo» closes the filters: creating a product is part of browsing the catalogue. */}
         <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
           <PlusIcon aria-hidden="true" />
           Nuevo
         </Button>
+        {!catalogueWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">
+          {counted(visible.length, rows.length)}
+        </span>}
       </div>
 
       {/* The artboard's tradeoff, stated instead of hidden: the table and the rail need width, so below
@@ -835,11 +829,15 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
   let sharedReason: string | null = null
   let upReason: string | null = null
   let downReason: string | null = null
+  // «Off» and «off for a reason» are two different facts; only the second needs words.
+  let noTarget = false
   if (marked.length > 1) {
     // Moving a group is not a move, and choosing one of them for the operator would be a guess.
     sharedReason = oneAtATime(marked.length)
   } else if (target === null || at === -1) {
-    sharedReason = NOTHING_TO_MOVE
+    // Nothing chosen: the arrows are off, and nothing is said about it — the rail already says what it
+    // is for. The flag is separate from the sentence precisely so the control can be off in silence.
+    noTarget = true
   } else if (products.length === 1) {
     sharedReason = onlyEntry(target.name)
   } else if (at === 0) {
@@ -854,14 +852,14 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
   // is writing instead of spinning the two arrows.
   const clearing = pending?.key === 'clearList'
   const empty = products.length === 0
-  // A disabled arrow points at the sentence that explains it; an enabled one points at the hint that
-  // says what it will move (a disabled control cannot be focused, so the hint is of no use there).
+  // A disabled arrow points at the sentence that explains it, when there is one: a control that cannot
+  // be focused cannot be asked why it is off either.
   const upDescription = sharedReason !== null
     ? REORDER_REASON_ID
-    : upReason === null ? REORDER_HINT_ID : REORDER_UP_REASON_ID
+    : upReason !== null ? REORDER_UP_REASON_ID : undefined
   const downDescription = sharedReason !== null
     ? REORDER_REASON_ID
-    : downReason === null ? REORDER_HINT_ID : REORDER_DOWN_REASON_ID
+    : downReason !== null ? REORDER_DOWN_REASON_ID : undefined
 
   return <section
     aria-label={title}
@@ -919,7 +917,7 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
               size="icon-sm"
               aria-label="Subir en la lista"
               aria-describedby={upDescription}
-              disabled={busy || sharedReason !== null || upReason !== null}
+              disabled={busy || noTarget || sharedReason !== null || upReason !== null}
               onClick={() => { if (target !== null) onMove(target.productId, 'up') }}
             >
               {moving === 'up'
@@ -931,7 +929,7 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
               size="icon-sm"
               aria-label="Bajar en la lista"
               aria-describedby={downDescription}
-              disabled={busy || sharedReason !== null || downReason !== null}
+              disabled={busy || noTarget || sharedReason !== null || downReason !== null}
               onClick={() => { if (target !== null) onMove(target.productId, 'down') }}
             >
               {moving === 'down'
@@ -946,7 +944,6 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
               variant="default"
               size="sm"
               className="ml-auto"
-              aria-describedby={empty ? CLEAR_LIST_REASON_ID : undefined}
               disabled={busy || empty}
               onClick={onClearList}
               data-icon={clearing ? 'inline-start' : undefined}
@@ -955,11 +952,9 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
               {CLEAR_LIST}
             </Button>
           </div>
-          <p id={REORDER_HINT_ID} className="text-xs text-pretty text-muted-foreground">{REORDER_HINT}</p>
           {sharedReason !== null && <p id={REORDER_REASON_ID} className="text-xs text-pretty text-muted-foreground">{sharedReason}</p>}
           {sharedReason === null && upReason !== null && <p id={REORDER_UP_REASON_ID} className="text-xs text-pretty text-muted-foreground">{upReason}</p>}
           {sharedReason === null && downReason !== null && <p id={REORDER_DOWN_REASON_ID} className="text-xs text-pretty text-muted-foreground">{downReason}</p>}
-          {empty && <p id={CLEAR_LIST_REASON_ID} className="text-xs text-pretty text-muted-foreground">{CLEAR_LIST_EMPTY}</p>}
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_NOTE : PREPARED_NOTE}</p>
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_OFFER_NOTE : NO_LIVE_OFFER}</p>
         </div>

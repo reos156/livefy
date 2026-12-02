@@ -771,7 +771,8 @@ describe('catálogo — sacar productos desde el riel', () => {
 
     const clear = within(rail()).getByRole('button', { name: 'Vaciar la lista' }) as HTMLButtonElement
     expect(clear.disabled).toBe(true)
-    expect(reasonOf(clear)).toBe('La lista está vacía: no hay nada que vaciar.')
+    // L29: the empty-list sentence is gone; the control is simply off, with its name still saying what it does.
+    expect(reasonOf(clear)).toBe('')
     // The rail is empty, so there is also no entry to take out.
     expect(within(rail()).queryByRole('button', { name: /^Quitar / })).toBeNull()
   })
@@ -1114,8 +1115,9 @@ describe('catálogo — mover la lista desde el riel', () => {
     const down = railArrow('Bajar')
     expect(up.disabled).toBe(true)
     expect(down.disabled).toBe(true)
-    expect(reasonOf(up)).toBe('Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.')
-    expect(reasonOf(down)).toBe('Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.')
+    // L29: nothing chosen is not explained with a sentence; the arrows are off and that is the whole fact.
+    expect(reasonOf(up)).toBe('')
+    expect(reasonOf(down)).toBe('')
   })
 
   it('no deja subir al primero y dice por qué', () => {
@@ -1185,7 +1187,7 @@ describe('catálogo — mover la lista desde el riel', () => {
     fireEvent.click(check('Faja moldeadora alta'))
 
     expect(railArrow('Subir').disabled).toBe(true)
-    expect(reasonOf(railArrow('Subir'))).toBe('Elegí un producto de la lista: marcá su fila en la tabla o enfocá su entrada en el riel.')
+    expect(reasonOf(railArrow('Subir'))).toBe('')
   })
 
   // "la fila es alcanzable y las flechas del riel no deben robar el scroll de la página": the entry is
