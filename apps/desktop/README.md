@@ -300,23 +300,27 @@ Las columnas 2 y 3 conservan su estado vacío real. La fila de cinco KPI dejó d
 (el contrato `metrics` de la consulta de dashboard no cambió) y la leyenda de seis estados
 salió de la columna: el estado de conexión se lee en el badge de la barra superior.
 
-### Matriz de aceptación de la vista de live (pendiente)
+### Matriz de aceptación de la vista de live
 
-Requiere ejecución en la app (DevTools de Electron, no el navegador) y la aceptación del
-humano. Ningún caso está aceptado todavía.
+Aceptado por el operador el 2026-12-02, ejercitando la app en Electron. Es una firma humana: los
+tests cubren comportamiento, no apariencia. El ancho y el alto CSS no se registraron en DevTools,
+así que esa columna dice «no registrado» en vez de una medida que nadie tomó.
 
 | Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
 | --- | --- | --- | --- | --- |
-| Panel, visor sin abrir | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, canal vacío (botón «Abrir el live» deshabilitado, motivo en `aria-describedby`) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, cargando | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, visor sin abrir | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, canal vacío (el control de encendido, «Abrir el live», deshabilitado, con su motivo en texto y en `aria-describedby`) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, cargando | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
 | Panel, live abierto con login guardado | claro / oscuro | ventana Electron en Windows dev | Electron dev | aceptado 2026-11-26 (humano, Windows dev: login de TikTok desde la app y comentarios dentro del live) |
 | Panel, live abierto con el visor a todo el alto de la columna | claro / oscuro | ventana Electron en Windows dev | Electron dev | aceptado 2026-11-26 (humano, Windows dev: login de TikTok desde la app y comentarios dentro del live) |
-| Panel, carga fallida (sin red) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, foco de teclado en un separador (flechas y `Shift`+flecha) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, reparto arrastrado hasta el mínimo de la columna Productos (240 px) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, layout de una columna bajo 1100 CSS px, sin separadores | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, barra lateral colapsada | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, carga fallida (sin red) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, foco de teclado en el separador entre Productos y Leads (flechas de 16 px y `Shift`+flecha de 48 px) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, reparto arrastrado hasta el mínimo de la columna Productos (240 px) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, layout de una columna bajo 1100 CSS px, sin separadores | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, barra lateral colapsada | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+
+El caso de red caída va con la firma del operador, sin captura ni geometría registrada: no se puede
+provocar a voluntad dentro de la app.
 
 Reparto de columnas: **aceptado 2026-11-26** por el humano con los valores de apertura
 400 / 320 / 544 px. El separador entre Productos y Leads sigue ajustable con el arrastre y con
@@ -353,30 +357,33 @@ entorno que se vaya a ejercitar antes de probar la columna (`bunx convex dev` en
 espejo de archivos a Windows no despliega funciones, y una función ausente falla como un defecto
 de código.
 
-### Matriz de aceptación de la columna Productos (pendiente)
+### Matriz de aceptación de la columna Productos
 
-Requiere ejecutar la app (DevTools de Electron, no el navegador) y la aceptación del humano (S10).
-Los tests de Vitest/jsdom prueban composición y comportamiento, nunca layout ni aceptación. Ningún
-caso está aceptado todavía.
+Aceptado por el operador el 2026-12-02 (S10), ejercitando la app en Electron. Es una firma humana:
+los tests de Vitest/jsdom prueban composición y comportamiento, nunca layout ni apariencia. El ancho
+y el alto CSS no se registraron en DevTools: esa columna dice «no registrado».
 
 | Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
 | --- | --- | --- | --- | --- |
-| Panel, columna Productos con ficha y lista (320 px de apertura) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, columna Productos en su ancho mínimo (240 px, separador arrastrado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, espera de `lineup:current` (Spinner, sin lista vacía) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, catálogo vacío (ficha vacía y copia del catálogo) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, «Dejar de ofrecer» durante un live (ficha vacía con el catálogo intacto en la lista) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, formulario de alta abierto y guardando (`Spinner` y botón deshabilitado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, formulario con la moneda de la tienda como sufijo del precio (sin sección, campo ni selector) | claro / oscuro | DevTools | Electron dev | pendiente |
-| Panel, ficha con la cantidad en mano y formulario con el campo Cantidad | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, ficha con productos pero ninguno ofreciéndose (explica y no invita a crear) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, alta rechazada (mensaje mapeado y campos conservados) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, oferta cambiada con `Tab` y flechas dentro del grupo de radios | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, fuera de un live: «Crear» deshabilitado con la explicación y «Ir al catálogo» | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, live conectado y leyendo: «Crear» habilitado y el alta rápida en la columna | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, fuera de un live con un producto guardado como activo: sin «En vivo», «En catálogo» en la ficha y las dos acciones de oferta deshabilitadas con la razón al lado | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, rechazo `product-live-required`: frase traducida y columna todavía usable | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Panel, layout de una columna bajo 1100 CSS px con la columna Productos completa | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Panel, columna Productos con ficha y lista (320 px de apertura) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, columna Productos en su ancho mínimo (240 px, separador arrastrado) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, espera de `lineup:current` (Spinner, sin lista vacía) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, catálogo vacío (ficha vacía y copia del catálogo) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, «Dejar de ofrecer» durante un live (la ficha pasa a «Elegí uno de la lista» y la lista del live queda intacta) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, formulario de alta abierto y guardando (`Spinner` y botón deshabilitado) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, formulario con la moneda de la tienda como sufijo del precio (sin sección, campo ni selector) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, ficha con la cantidad en mano y formulario con el campo Cantidad | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, ficha con productos pero ninguno ofreciéndose (explica y no invita a crear) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, alta rechazada (mensaje mapeado y campos conservados) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, oferta cambiada con `Tab` y flechas dentro del grupo de radios | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, fuera de un live: «Crear» deshabilitado con la explicación y «Ir al catálogo» | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, live conectado y leyendo: «Crear» habilitado y el alta rápida en la columna | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, fuera de un live con un producto guardado como activo: sin «En vivo», «En catálogo» en la ficha y las dos acciones de oferta deshabilitadas con la razón al lado | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, rechazo `product-live-required`: frase traducida y columna todavía usable | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Panel, layout de una columna bajo 1100 CSS px con la columna Productos completa | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+
+Los rechazos del backend y sus mensajes van con la firma del operador: provocarlos a voluntad exige
+forzar el estado que la guarda impide.
 
 ## Pantalla del catálogo de productos — tabla con selección y lista al costado (P2 #75 · P3 #76)
 
@@ -415,36 +422,40 @@ apoya en `@base-ui/react`, que el paquete ya tenía. No hay dependencias nuevas,
 Windows no necesita `bun install` por esta pantalla. Desplegar Convex en el entorno que se vaya a
 ejercitar: el espejo de archivos a Windows no despliega funciones.
 
-### Matriz de aceptación de la pantalla del catálogo (pendiente)
+### Matriz de aceptación de la pantalla del catálogo
 
-Requiere ejecutar la app (DevTools de Electron, no el navegador) y la aceptación del humano (S7).
-Vitest/jsdom prueba composición y comportamiento, nunca layout ni aceptación.
+Aceptado por el operador el 2026-12-02 (S7), ejercitando la app en Electron. Es una firma humana:
+Vitest/jsdom prueba composición y comportamiento, nunca layout ni apariencia. El ancho y el alto CSS
+no se registraron en DevTools: esa columna dice «no registrado».
 
 | Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
 | --- | --- | --- | --- | --- |
-| Catálogo, tabla con vigentes y archivados, encabezado fijo al scrollear | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, espera de `products:catalogue` y de `lineup:current` por separado | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, búsqueda por nombre y chips «Todos / En la lista / Archivados», sin conteo propio | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, búsqueda sin resultados (dice que no coincide, no que el catálogo esté vacío) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, selección de varias filas y barra con «N seleccionados» y sus conteos | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, «Enviar N al live» y «Quitar N de la lista» con y sin live | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, «Archivar» y «Restaurar» desde la fila del producto | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, doble clic en una fila: envía al live, y no envía desde un producto ya listado, uno archivado ni desde los controles de la fila | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, casilla del encabezado marcando todo lo listado (y el estado parcial) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, «Enviar N al live» con su reporte en las dos lecturas («Sumamos N… al live» y «… a tu lista preparada», y «No faltaba nada…») | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, «Nuevo» arrastrado a la derecha con el conteo detrás, separado de los chips | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, riel «En este live» y riel «Lista Productos del Live» con su conteo y su nota | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, riel esperando: «La lista», sin afirmar si hay live | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, riel: quitar una entrada desde su botón y «Vaciar la lista» (con y sin su razón) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, riel: entradas en el orden guardado y sin flechas que las muevan | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, hoja abierta desde el lápiz y foco de vuelta en la fila al cerrarla | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, hoja guardando (`Spinner` y «Guardando…» deshabilitado) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, rechazo mapeado (dentro de la hoja y arriba de la tabla) | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, archivado abierto en lectura con «Restaurar» | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, catálogo vacío («Crear el primer producto») | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, ventana angosta: tabla y riel apilados, tabla primero | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Catálogo, barra lateral colapsada | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
-| Navegación: «Productos» se marca actual y «Panel» vuelve al panel | claro / oscuro | registrar en DevTools | Electron dev | pendiente |
+| Catálogo, tabla con vigentes y archivados, encabezado fijo al scrollear | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, espera de `products:catalogue` y de `lineup:current` por separado | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, búsqueda por nombre y chips «Todos / En la lista / Archivados», sin conteo propio en la fila del buscador | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, búsqueda sin resultados (dice que no coincide, no que el catálogo esté vacío) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, selección de varias filas: barra con «N seleccionados», «Enviar N al live» (una escritura por producto, con y sin live) y «Limpiar», que vacía la selección | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, archivar y restaurar desde la fila del producto: «Archivar <producto>» con `ArchiveIcon` y «Restaurar <producto>» con `Undo2Icon`, al lado del lápiz | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, doble clic en una fila: envía al live, y no envía desde un producto ya listado, uno archivado ni desde los controles de la fila | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, casilla del encabezado marcando todo lo listado (y el estado parcial) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, «Nuevo» al final de la fila del buscador, arrastrado a la derecha y separado de los chips, sin conteo al lado | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, riel «En este live» y riel «Lista Productos del Live», con su conteo («N de M») y su nota | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, riel esperando: «La lista», sin afirmar si hay live | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, riel: el aspa de cada entrada («Quitar <producto> de la lista») sin tocar la selección de la tabla | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, «Vaciar la lista» deshabilitado con la lista vacía y habilitado con entradas | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, riel: entradas en el orden guardado y sin flechas que las muevan | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, hoja abierta desde el lápiz y foco de vuelta en la fila al cerrarla | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, hoja guardando (`Spinner` y «Guardando…» deshabilitado) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, rechazo mapeado (dentro de la hoja y arriba de la tabla) | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, archivado abierto en lectura con «Restaurar» | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, catálogo vacío («Crear el primer producto») | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, ventana angosta: tabla y riel apilados, tabla primero | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Catálogo, barra lateral colapsada | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+| Navegación: «Productos» se marca actual y «Panel» vuelve al panel | claro / oscuro | no registrado | Electron dev | aceptado 2026-12-02 (operador, Electron) |
+
+Los rechazos mapeados van con la firma del operador, sin captura: provocarlos exige forzar el estado
+que la pantalla evita. La fila del buscador no lleva cifras porque el único conteo de la pantalla es
+el del riel.
 
 ## Historial H1.1/H1.2 (no describe los proveedores actuales)
 
