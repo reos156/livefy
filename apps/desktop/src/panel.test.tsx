@@ -2332,7 +2332,7 @@ describe('panel — the products column', () => {
     expect(screen.queryByRole('heading', { name: 'Otros productos' })).toBeNull()
 
     // S3: the way to build it is the catalogue, over the callback the panel already threads.
-    fireEvent.click(screen.getByRole('button', { name: 'Armar la lista en el catálogo' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ir al catálogo' }))
     expect(onOpenProducts).toHaveBeenCalledOnce()
   })
 
@@ -2949,7 +2949,7 @@ describe('panel — the products column', () => {
     // transmission is being read.
     await readingPanel([], { catalogue: catalogue(), onOpenProducts })
 
-    const door = screen.getByRole('button', { name: 'Armar la lista en el catálogo' }) as HTMLButtonElement
+    const door = screen.getByRole('button', { name: 'Ir al catálogo' }) as HTMLButtonElement
     expect(door.disabled).toBe(true)
     const reason = document.getElementById(door.getAttribute('aria-describedby') ?? '')
     expect(reason?.textContent).toContain('Durante el live no se sale del panel')
