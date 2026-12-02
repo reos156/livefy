@@ -22,8 +22,8 @@ Branch: no creada todavía. Commits: pendientes, por unidad de trabajo de ODD.
 
 ## Tasks
 
-- [ ] **T1** (S1, S4) Riel bloqueado: colapso derivado del estado de lectura, ítems deshabilitados y enfocables con su motivo, copia y accesibilidad. Ruta: worker (`panel.tsx`, `panel.test.tsx`). Commit: pendiente.
-- [ ] **T2** (S2, S4, S6) Edición en la fila: disparador por fila en «Otros productos», campos desplegados reusando el formulario del catálogo, guardar/cancelar retrae y devuelve el foco. Ruta: worker (`products.tsx`, form compartido en `catalogue.tsx`, tests). Commit: pendiente.
+- [x] **T1** (S1, S4) Riel bloqueado: colapso derivado del estado de lectura, ítems deshabilitados y enfocables con su motivo, copia y accesibilidad. Ruta: worker (`panel.tsx`, `panel.test.tsx`). Commit: `6e37a05`. Verificado por el parent: `bun run typecheck` exit 0 y 210 tests pasados (panel 140, catalogue 53, products 17).
+- [x] **T2** (S2, S4, S6) Edición en la fila: disparador por fila en «Otros productos», campos desplegados reusando el formulario del catálogo, guardar/cancelar retrae y devuelve el foco. Ruta: worker (`products.tsx`, form compartido en `catalogue.tsx`, tests). Commit: `6e37a05`. RED observado por el worker con la implementación estacionada: 11 fallos; GREEN 210. El suite propio del catálogo (53) quedó verde sin cambios.
 - [ ] **T3** (S5) Guarda en `products:update` para el producto en la oferta, con error legible y prueba diferencial sobre el catálogo. Ruta: worker (`convex/products.ts`, tests). Commit: pendiente. Requiere deploy a desarrollo para verificarse.
 - [ ] **T4** (S3, S7) Señal del heal por sesión de lectura viva en vez de por montaje del hook. Ruta: pendiente de decidir. Commit: pendiente.
 - [ ] **T5** (todas) Verificación integrada, deploy a desarrollo anunciado, espejo a Windows y aceptación humana. Ruta: parent. Commit: pendiente.
@@ -47,3 +47,5 @@ Branch: no creada todavía. Commits: pendientes, por unidad de trabajo de ODD.
 **L8.** «dame los diseños de ese estilo y elimina los otros». Se borran los tres artboards del lateral; en `design/` sólo quedan los paquetes de alcances ya entregados y este.
 
 **L9.** El canvas elige `design/riel-bloqueado-dialogo/02-campos-en-la-fila.html` para implementar. Dirección aprobada; el diseño es la especificación visual, no se copia su HTML.
+
+**L10.** Corte de entrega. T1 y T2 viven en dos commits: `6deb958` (registro de la feature y los dos artboards aprobados) y `6e37a05` (riel bloqueado, edición en la fila, form compartido y sus tests). El conteo automático da 1848 líneas authored, muy por encima de las ~400 de una unidad revisable, por dos razones medidas: los artboards son HTML autocontenido de ~500 líneas cada uno, y la extracción del `ProductForm` compartido arrastra `catalogue.tsx` y `products.tsx` en el mismo commit porque el commit intermedio no compilaría (products.tsx borra su formulario local y lo consume del compartido). El diseño y el comportamiento quedaron separados por commit; separar T1 de T2 a nivel de hunk no es posible sin dejar `panel.test.tsx` afirmando código que todavía no existe. Forma de publicación a decidir por el operador: dos commits en una rama, o dividir el PR cuando se abra.

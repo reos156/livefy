@@ -61,8 +61,11 @@ export type ProductInput = {
   quantity: number
 }
 
-// The closed set `convex/lib/products.ts` refuses with. Typing the copy against it turns a renamed
-// or new code into a typecheck failure instead of a silent generic sentence.
+// The closed set the backend refuses a catalogue write with. Typing the copy against it turns a
+// renamed or new code into a typecheck failure instead of a silent generic sentence. Every member but
+// the last lives in `convex/lib/products.ts`, which states each rule once; `product-on-offer` is
+// spelled by `products:update` itself (B1, issue #82, S5) because it is a rule of the moment a product
+// is being offered in, not of the product.
 export type ProductCode =
   | 'product-name-required'
   | 'product-field-too-long'
@@ -73,6 +76,9 @@ export type ProductCode =
   // S9.1 (L13): the offer requires a live whose transmission is reading, so a write that asks for
   // one outside it is refused before anything is stored.
   | 'product-live-required'
+  // B1 (issue #82), S5: the product on offer in the live being read cannot be edited; it has to be
+  // taken off offer first. The backend enforces it even when the screen never sends the request.
+  | 'product-on-offer'
 
 // `code` stays a plain string because the value arrives from the network; the lookup narrows it back
 // to the closed set at runtime.
@@ -93,6 +99,9 @@ const copy: Record<ProductCode, string> = {
   // and not the row: nothing is wrong with the product, and retrying before a live reads changes
   // nothing either.
   'product-live-required': 'No hay un live conectado y leyendo, así que el producto no se ofreció y tu catálogo quedó igual. Ofrecer se activa durante un live: reintentar ahora no lo cambia.',
+  // B1 (issue #82), S5: the refusal names the exit the operator has, «Dejar de ofrecer», and says the
+  // untouched row is still there — the same shape as the other sentences in this map.
+  'product-on-offer': 'No podés editar el producto que está en la oferta. Dejá de ofrecerlo y volvé a intentar.',
 }
 
 /** The sentence one refusal is told with. */

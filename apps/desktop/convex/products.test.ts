@@ -52,6 +52,11 @@ const clearOffersWithoutLive = makeFunctionReference<
   Record<string, never>,
   { cleared: number; shops: number }
 >('products:clearOffersWithoutLive')
+// B1 (issue #82), S5: the ending the operator performs, which is the write that takes the offer
+// away (`clearOffer`) — the case that proves the edit refusal is temporary and not a lock.
+const stopReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
+  'liveIngestWrites:stopReading',
+)
 
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
@@ -700,6 +705,125 @@ describe('the catalogue the screen reads, archived rows included (S3)', () => {
       },
     ])
     expect((await rows(t))[0].quantity).toBeUndefined()
+  })
+})
+
+describe('the product on offer cannot be edited (S5)', () => {
+  /** The offer, on air: a shop with a live being read, one product stepped up and one in the catalogue. */
+  async function offering() {
+    const { t, shopId } = await seeded()
+    const liveId = await liveOf(t, shopId)
+    const caller = t.withIdentity(first)
+    const offered = await caller.mutation(create, camisa)
+    const other = await caller.mutation(create, pantalon)
+    await caller.mutation(activate, { productId: offered.productId })
+    return { t, shopId, liveId, caller, offered, other }
+  }
+
+  it('refuses to edit the product on offer in the live being read, leaving the stored row exactly as it was', async () => {
+    const { t, caller, offered } = await offering()
+    const before = await rows(t)
+
+    expect(await rejection(() => caller.mutation(update, { ...pantalon, productId: offered.productId })))
+      .toEqual({ code: 'product-on-offer', field: 'productId' })
+
+    // Refused before the first write: the name, the price and the units on hand the operator read
+    // are the ones stored, `updatedAt` did not move, and the offer is still standing.
+    expect(await rows(t)).toEqual(before)
+    expect((await rows(t)).find(row => row._id === offered.productId)).toMatchObject({
+      name: 'Camisa de lino',
+      priceMinor: 8_990_000,
+      quantity: 12,
+      active: true,
+    })
+    expect((await caller.query(list, {})).find(row => row.productId === offered.productId)).toMatchObject({
+      name: 'Camisa de lino',
+      priceMinor: 8_990_000,
+      quantity: 12,
+      active: true,
+    })
+  })
+
+  it('edits a product that is not on offer while another one is offered', async () => {
+    const { t, caller, offered, other } = await offering()
+
+    const edited = await caller.mutation(update, { ...camisa, productId: other.productId })
+
+    expect(edited).toMatchObject({
+      productId: other.productId,
+      name: 'Camisa de lino',
+      priceMinor: 8_990_000,
+      quantity: 12,
+      active: false,
+    })
+    const stored = await rows(t)
+    expect(stored.find(row => row._id === other.productId)).toMatchObject({
+      name: 'Camisa de lino',
+      priceMinor: 8_990_000,
+      quantity: 12,
+    })
+    // The offer is where it was: an edit of another product never steps it down.
+    expect(stored.filter(row => row.active).map(row => row._id)).toEqual([offered.productId])
+  })
+
+  it('edits the product that was on offer once the live is no longer reading', async () => {
+    const { t, liveId, caller, offered } = await offering()
+    // The operator's own stop is one of the endings that take the offer away (`clearOffer`, in the
+    // same transaction), which is what makes this refusal temporary instead of a lock on the row.
+    await t.mutation(stopReading, { liveId, at: 1_796_000_009_000 })
+    expect((await rows(t)).filter(row => row.active)).toEqual([])
+
+    const edited = await caller.mutation(update, { ...pantalon, productId: offered.productId })
+
+    expect(edited).toMatchObject({ productId: offered.productId, ...pantalon, active: false })
+    expect((await rows(t)).find(row => row._id === offered.productId)).toMatchObject({
+      name: 'Pantalón sastre',
+      priceMinor: 12_500_000,
+      quantity: 4,
+    })
+  })
+
+  it('edits an offered row with no live behind it, because the rule is the live and not the flag', async () => {
+    const { t, shopId } = await seeded()
+    // A row stored before S9 (L13) can carry the flag with no live: correcting that data is
+    // `clearOffersWithoutLive`'s job, and refusing an edit is not a correction.
+    const stale = await stored(t, shopId, camisa, { active: true })
+    const caller = t.withIdentity(first)
+
+    const edited = await caller.mutation(update, { ...pantalon, productId: stale._id })
+
+    expect(edited).toMatchObject({ productId: stale._id, name: 'Pantalón sastre', active: true })
+  })
+
+  it('keeps the catalogue\'s own edit of a product that is not on offer exactly as it was', async () => {
+    const { t, shopId, caller, other } = await offering()
+    const before = (await rows(t)).find(row => row._id === other.productId)
+    if (before === undefined) throw new Error('the fixture row was not stored')
+
+    // The same mutation and the same arguments the catalogue screen's form sends: a live is being
+    // read, but this product is not the one on offer, so nothing about this edit changed.
+    const edited = await caller.mutation(update, { ...camisa, productId: other.productId })
+
+    expect(edited).toEqual({
+      productId: other.productId,
+      name: 'Camisa de lino',
+      description: 'Talla M, color arena',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 12,
+      active: false,
+    })
+    const after = (await rows(t)).find(row => row._id === other.productId)
+    expect(after).toMatchObject({
+      shopId,
+      name: 'Camisa de lino',
+      priceMinor: 8_990_000,
+      quantity: 12,
+      order: before.order,
+      active: false,
+    })
+    expect(after?.archivedAt).toBeUndefined()
+    expect(after?.updatedAt).toBeGreaterThanOrEqual(before.updatedAt)
   })
 })
 
