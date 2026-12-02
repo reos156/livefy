@@ -251,11 +251,13 @@ export const catalogueFunctions = {
  * The list of the live in progress, as `convex/lineup.ts` answers it (P3, L2): the transmission the
  * entries belong to — or `null` when none is happening — and the products listed for it, in the
  * list's own order. `add` and `remove` put a product in and take it out, `addAll` is «Enviar todos»,
- * `reorder` moves one entry a single place (L19) — the rail's ↑/↓ — and all five answer the same
- * view and are the backend's own shape, never a second one. `reorder` names the product and a
- * direction, never a position: an index the screen computed has already moved when a concurrent add
- * lands. Offering is not here on purpose: it is `productFunctions.activate`/`deactivate`, the same
- * two writes the panel uses, because there is one offer per shop and not one per screen.
+ * `reorder` moves one entry a single place (naming the product and a direction, never a position: an
+ * index the screen computed has already moved when a concurrent add lands), and all five answer the
+ * same view and are the backend's own shape, never a second one. The catalogue screen chooses what
+ * enters the list and empties it, and reads it in the order it was saved: `reorder` — like `addAll` —
+ * is a reference this screen keeps for the transition it names, not a control it draws. Offering is
+ * not here on purpose: it is `productFunctions.activate`/`deactivate`, the same two writes the panel
+ * uses, because there is one offer per shop and not one per screen.
  */
 export type LineupView = { liveId: string | null; items: ProductView[] }
 

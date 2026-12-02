@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { useMutation, useQuery } from 'convex/react'
-import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { ArchiveIcon, PencilIcon, PlusIcon, Undo2Icon, XIcon } from 'lucide-react'
 import { cn } from 'cn'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
@@ -44,9 +44,8 @@ import {
 // The live's list is a rail on the right, because the catalogue administers and the list chooses. Its
 // header names its reading (S8): «En este live» while a transmission is being read, «Lista live»
 // while none is, and «La lista» while the query has not answered — a title is a claim, and a wait is
-// not a fact about the shop. Its two arrows move one entry a place (L19) through `lineup:reorder`,
-// which is a write: an order that only lives on screen is not an order, and this screen has already
-// removed one control that pretended to save («Crear el primer producto» with products loaded).
+// not a fact about the shop. The list is read in the order it was saved: this screen chooses what
+// enters it and empties it, and it never promises to reorder it (the human's correction).
 //
 // Everything is read from `products:catalogue` (every row, archived included, with its archive mark)
 // and `lineup:current` (the shop's list in order); a product is in the rail when the lineup names it.
@@ -70,7 +69,9 @@ const LIVE_OFFER_NOTE = 'Ofrecer se decide en el panel del live: acá se arma la
 // The two readings of the rail's empty state, and what happens when a transmission ends (S1, S8.3).
 const LIVE_LANE_EMPTY = 'La lista de este live está vacía: marcá productos en la tabla y sumalos con la barra de acciones.'
 const PREPARED_LANE_EMPTY = 'Tu lista live está vacía: enviá productos del catálogo y el próximo live arranca con ellos.'
-const LIVE_NOTE = 'La lista de este live, en su orden: marcá filas de la tabla y usá la barra de acciones para sumarlas o quitarlas.'
+// The rail's copy in its two readings: the list of a transmission, and the shop's prepared one, which
+// is where products are chosen and taken out. Neither promises a manual order.
+const LIVE_NOTE = 'La lista de este live: marcá filas de la tabla y usá la barra de acciones para sumarlas o quitarlas.'
 const PREPARED_NOTE = 'Esta es la lista live de tu tienda: el próximo live arranca con ella y la vacía cuando termina. Marcá filas de la tabla y usá la barra de acciones para enviarlas o quitarlas.'
 
 // The failure titles, one per transition, so a refusal says which write it was about.
@@ -79,7 +80,6 @@ const ARCHIVE_FAILURE = 'No pudimos archivar el producto'
 const RESTORE_FAILURE = 'No pudimos restaurar el producto'
 const ADD_FAILURE = 'No pudimos sumar el producto a la lista'
 const REMOVE_FAILURE = 'No pudimos quitar el producto de la lista'
-const REORDER_FAILURE = 'No pudimos mover el producto en la lista'
 
 // The rail's three titles: the live's list, the shop's prepared one, and neither claim while the list
 // is still being read (S8).
@@ -90,10 +90,6 @@ const CATALOGUE_TABLE = 'Productos del catálogo'
 const LIVE_LIST = 'Productos de este live'
 const OPEN_DETAIL_ID = 'catalogue-detail'
 const BULK_BAR = 'Acciones sobre la selección'
-// The arrows' copy: one hint while they work, one reason per disabled control when they do not.
-const REORDER_REASON_ID = 'lineup-reorder-reason'
-const REORDER_UP_REASON_ID = 'lineup-reorder-up-reason'
-const REORDER_DOWN_REASON_ID = 'lineup-reorder-down-reason'
 // The rail's own way out of the list — emptying it whole — and the sentence it points at when it has
 // nothing to empty. It is not «Limpiar»: that one clears the table's selection, and the two never share
 // a word, visually or read aloud.
@@ -125,8 +121,7 @@ type PendingKey =
   | 'bulkAdd'
   | 'bulkRemove'
   | 'clearList'
-  | 'reorder'
-type Pending = { key: PendingKey; productId: string | null; direction?: 'up' | 'down' } | null
+type Pending = { key: PendingKey; productId: string | null } | null
 
 // The four states a row reads, plus the one only a product in the air has: on offer during a live.
 type RowState = 'on-air' | 'listed' | 'catalogued' | 'archived'
@@ -180,25 +175,6 @@ function selectedCount(count: number): string {
   return count === 1 ? '1 seleccionado' : `${count} seleccionados`
 }
 
-// The rail's reasons. A disabled control cannot be focused, so each one points at the sentence that
-// explains it: what to do when nothing is chosen, why a group is not a move, and where the two edges
-// are. The product is named because a rail of names is what the operator is reading.
-function oneAtATime(count: number): string {
-  return `Mové un producto por vez: hay ${count} marcados en la lista.`
-}
-
-function alreadyFirst(name: string): string {
-  return `«${name}» ya está primero en la lista.`
-}
-
-function alreadyLast(name: string): string {
-  return `«${name}» ya está último en la lista.`
-}
-
-function onlyEntry(name: string): string {
-  return `«${name}» es el único producto de la lista.`
-}
-
 /**
  * The catalogue screen. It mounts the panel's own sidebar (so both shells navigate the same way) and
  * owns the table, its selection, the rail of the live's list and the editable detail.
@@ -219,7 +195,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   const restoreProduct = useMutation(catalogueFunctions.restore)
   const addToLineup = useMutation(lineupFunctions.add)
   const removeFromLineup = useMutation(lineupFunctions.remove)
-  const reorderLineup = useMutation(lineupFunctions.reorder)
 
   // The shell's width belongs to the screen that draws it, the way the panel's does.
   const [collapsed, setCollapsed] = useState(false)
@@ -238,9 +213,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   // readings of the same rows, never a second query.
   const [search, setSearch] = useState('')
   const [filter, setFilter] = useState<Filter>('todos')
-  // The rail entry the keyboard is on: with nothing marked, it is what the arrows move. It is cleared
-  // when focus leaves the rail, so a stale row is never the target of a click.
-  const [focusedEntry, setFocusedEntry] = useState<string | null>(null)
   const busy = pending !== null
 
   const rows = products ?? []
@@ -294,9 +266,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
   // archived and living products never promises a write the backend would refuse.
   const addable = chosenRows.filter(product => product.archivedAt === null && !listedIds.has(product.productId))
   const removable = chosenRows.filter(product => listedIds.has(product.productId))
-  // What the rail's arrows can act on: the marked products that are in the list. A marked product of
-  // the catalogue alone has no place in the list to move.
-  const markedRail = chosenRows.filter(product => listedIds.has(product.productId))
 
   // The detail belongs to the catalogue: it is the row being edited, read from the query.
   const editingProduct = editing?.kind === 'product'
@@ -314,9 +283,8 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
     productId: string | null,
     title: string,
     run: () => Promise<T>,
-    direction?: 'up' | 'down',
   ): Promise<T | null> {
-    setPending({ key, productId, direction })
+    setPending({ key, productId })
     // A new attempt supersedes the last refusal and the last report: both are about a write the
     // operator already moved on from.
     setFailure(null)
@@ -367,14 +335,6 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
     setChosen(previous => marked
       ? [...previous, ...visibleIds.filter(productId => !previous.includes(productId))]
       : previous.filter(productId => !visibleIds.includes(productId)))
-  }
-
-  /**
-   * The rail's ↑/↓: one product, one place, one write. The product and the direction travel — never a
-   * position, because a position the screen computed has already moved by the time the mutation lands.
-   */
-  async function moveRail(productId: string, direction: 'up' | 'down') {
-    await attempt('reorder', productId, REORDER_FAILURE, () => reorderLineup({ productId, direction }), direction)
   }
 
   /**
@@ -485,14 +445,17 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
             {entry.label}
           </Button>)}
         </div>
-        {!catalogueWaiting && <span className="ml-auto text-xs text-muted-foreground tabular-nums">
-          {counted(visible.length, rows.length)}
-        </span>}
-        {/* «Nuevo» closes the row, at the far end: browsing is the left, creating is the right. */}
-        <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
-          <PlusIcon aria-hidden="true" />
-          Nuevo
-        </Button>
+        {/* «Nuevo» and the count travel together to the right, off the filters: creating does not belong
+            with browsing, and the count is still what closes the row. */}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Button size="sm" disabled={editing?.kind === 'new'} onClick={startCreate} data-icon="inline-start">
+            <PlusIcon aria-hidden="true" />
+            Nuevo
+          </Button>
+          {!catalogueWaiting && <span className="text-xs text-muted-foreground tabular-nums">
+            {counted(visible.length, rows.length)}
+          </span>}
+        </div>
       </div>
 
       {/* The artboard's tradeoff, stated instead of hidden: the table and the rail need width, so below
@@ -538,11 +501,7 @@ export function CatalogueScreen({ onOpenPanel, onOpenStore }: {
           waiting={lineupWaiting}
           count={liveCount}
           products={listed}
-          marked={markedRail}
-          focused={focusedEntry}
           pending={pending}
-          onFocusEntry={setFocusedEntry}
-          onMove={(productId, direction) => { void moveRail(productId, direction) }}
           onRemoveEntry={productId => { void removeEntry(productId) }}
           onClearList={() => { void clearList() }}
           waitingBox={waiting}
@@ -791,84 +750,34 @@ function ProductRow({ product, state, live, chosen, busy, pending, onMark, onEdi
 }
 
 /**
- * The live's list as a rail: its reading in the header, its count, its products in their order with each
- * entry carrying its own way out of the list, the two arrows that move one of them a place, «Vaciar la
- * lista» to empty it whole, and what that reading means. S8: the same rail is the live's list while a
- * transmission is being read and the shop's prepared one otherwise, so only its words change.
+ * The live's list as a rail: its reading in the header, its count, its products in the order they were
+ * saved with each entry carrying its own way out of the list, «Vaciar la lista» to empty it whole, and
+ * what that reading means. S8: the same rail is the live's list while a transmission is being read and
+ * the shop's prepared one otherwise, so only its words change.
  *
- * The arrows act on the marked product, or on the entry the keyboard is on when nothing is marked
- * (L19). A disabled control cannot be focused, so each one points with `aria-describedby` at the
- * sentence that says why: nothing chosen, a group marked instead of one product, an edge, or a list with
- * nothing left to empty. The entries themselves are tab stops — «la fila es alcanzable» — and the arrow
- * keys are deliberately left to the browser, so reaching the rail never costs the page its scroll.
+ * It chooses what enters the list and empties it; it never orders it. The order is the one the list was
+ * saved with, so there is no control here that pretends to move an entry, and no sentence promising it.
  */
-function LineupRail({ title, live, waiting, count, products, marked, focused, pending, onFocusEntry, onMove, onRemoveEntry, onClearList, waitingBox }: {
+function LineupRail({ title, live, waiting, count, products, pending, onRemoveEntry, onClearList, waitingBox }: {
   title: string
   live: boolean
   waiting: boolean
   count: string
   products: CatalogueProductView[]
-  // The marked products that are in this list: the arrows' candidates.
-  marked: CatalogueProductView[]
-  focused: string | null
   pending: Pending
-  onFocusEntry: (productId: string | null) => void
-  onMove: (productId: string, direction: 'up' | 'down') => void
   onRemoveEntry: (productId: string) => void
   onClearList: () => void
   waitingBox: (label: string, line: string) => ReactNode
 }) {
-  // One marked product wins; with none, the entry that has the focus is the one the arrows move.
-  const target = marked.length === 1
-    ? marked[0]
-    : marked.length === 0
-      ? products.find(product => product.productId === focused) ?? null
-      : null
-  const at = target === null ? -1 : products.findIndex(product => product.productId === target.productId)
-
-  let sharedReason: string | null = null
-  let upReason: string | null = null
-  let downReason: string | null = null
-  // «Off» and «off for a reason» are two different facts; only the second needs words.
-  let noTarget = false
-  if (marked.length > 1) {
-    // Moving a group is not a move, and choosing one of them for the operator would be a guess.
-    sharedReason = oneAtATime(marked.length)
-  } else if (target === null || at === -1) {
-    // Nothing chosen: the arrows are off, and nothing is said about it — the rail already says what it
-    // is for. The flag is separate from the sentence precisely so the control can be off in silence.
-    noTarget = true
-  } else if (products.length === 1) {
-    sharedReason = onlyEntry(target.name)
-  } else if (at === 0) {
-    upReason = alreadyFirst(target.name)
-  } else if (at === products.length - 1) {
-    downReason = alreadyLast(target.name)
-  }
-
   const busy = pending !== null
-  const moving = pending?.key === 'reorder' ? pending.direction ?? null : null
-  // Emptying the list is the same write per product the bar's «Quitar» makes, and it says which one it
-  // is writing instead of spinning the two arrows.
+  // Emptying the list is the same write per product the entries make, in the list's own order.
   const clearing = pending?.key === 'clearList'
   const empty = products.length === 0
-  // A disabled arrow points at the sentence that explains it, when there is one: a control that cannot
-  // be focused cannot be asked why it is off either.
-  const upDescription = sharedReason !== null
-    ? REORDER_REASON_ID
-    : upReason !== null ? REORDER_UP_REASON_ID : undefined
-  const downDescription = sharedReason !== null
-    ? REORDER_REASON_ID
-    : downReason !== null ? REORDER_DOWN_REASON_ID : undefined
 
   return <section
     aria-label={title}
     data-slot="lineup-rail"
     className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border"
-    onBlur={event => {
-      // Leaving the rail clears the target; moving between its own parts (a row, the arrows) does not.
-      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) onFocusEntry(null)
-    }}
   >
     <div className="flex items-baseline gap-2 px-3 pt-3">
       <h2 className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">{title}</h2>
@@ -887,11 +796,7 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
             {products.map((product, index) => <li
               key={product.productId}
               data-slot="lineup-entry"
-              tabIndex={0}
-              // The entry is a tab stop so the arrows can act on what the keyboard is on, and its ring
-              // is the primitives' own — semantic tokens, no second focus language.
-              className="flex items-center gap-2 rounded-lg px-2 py-1.5 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
-              onFocus={() => onFocusEntry(product.productId)}
+              className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-muted"
             >
               <span className="w-4 text-xs text-muted-foreground tabular-nums">{index + 1}</span>
               <span className="min-w-0 flex-1 truncate text-sm">{product.name}</span>
@@ -911,50 +816,20 @@ function LineupRail({ title, live, waiting, count, products, marked, focused, pe
             </li>)}
           </ul>}
         <div className="mt-auto flex flex-col gap-1.5 px-3 pt-3 pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Subir en la lista"
-              aria-describedby={upDescription}
-              disabled={busy || noTarget || sharedReason !== null || upReason !== null}
-              onClick={() => { if (target !== null) onMove(target.productId, 'up') }}
-            >
-              {moving === 'up'
-                ? <Spinner className="size-3.5" aria-label="Subiendo el producto" />
-                : <ArrowUpIcon aria-hidden="true" />}
-            </Button>
-            <Button
-              variant="outline"
-              size="icon-sm"
-              aria-label="Bajar en la lista"
-              aria-describedby={downDescription}
-              disabled={busy || noTarget || sharedReason !== null || downReason !== null}
-              onClick={() => { if (target !== null) onMove(target.productId, 'down') }}
-            >
-              {moving === 'down'
-                ? <Spinner className="size-3.5" aria-label="Bajando el producto" />
-                : <ArrowDownIcon aria-hidden="true" />}
-            </Button>
-            {/* «Vaciar la lista» is the rail's own way out, and it sits at the far end of the arrows so it
-                reads as an action of the rail instead of a line of text. «Limpiar» is the table's
-                selection: different words for different things, both on screen at once. Emptying needs no
-                confirmation — the catalogue keeps every product and the list comes back with «Sumar». */}
-            <Button
-              variant="default"
-              size="sm"
-              className="ml-auto"
-              disabled={busy || empty}
-              onClick={onClearList}
-              data-icon={clearing ? 'inline-start' : undefined}
-            >
-              {clearing && <Spinner data-icon="inline-start" />}
-              {CLEAR_LIST}
-            </Button>
-          </div>
-          {sharedReason !== null && <p id={REORDER_REASON_ID} className="text-xs text-pretty text-muted-foreground">{sharedReason}</p>}
-          {sharedReason === null && upReason !== null && <p id={REORDER_UP_REASON_ID} className="text-xs text-pretty text-muted-foreground">{upReason}</p>}
-          {sharedReason === null && downReason !== null && <p id={REORDER_DOWN_REASON_ID} className="text-xs text-pretty text-muted-foreground">{downReason}</p>}
+          {/* «Vaciar la lista» is the rail's own way out. It is not «Limpiar»: that one clears the
+              table's selection, and the two never share a word. Emptying needs no confirmation — the
+              catalogue keeps every product and the list comes back with «Enviar». */}
+          <Button
+            variant="default"
+            size="sm"
+            className="ml-auto"
+            disabled={busy || empty}
+            onClick={onClearList}
+            data-icon={clearing ? 'inline-start' : undefined}
+          >
+            {clearing && <Spinner data-icon="inline-start" />}
+            {CLEAR_LIST}
+          </Button>
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_NOTE : PREPARED_NOTE}</p>
           <p className="text-xs text-pretty text-muted-foreground">{live ? LIVE_OFFER_NOTE : NO_LIVE_OFFER}</p>
         </div>

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import type { CatalogueProductView, LineupView, ProductView } from './lib/product-api'
-import { lineupMessage, productMessage } from './lib/product-api'
+import { productMessage } from './lib/product-api'
 
 // P3 (issue #76), L19: the catalogue screen as the direction the human chose out of
 // `design/catalogo-transferencia/` — `02-tabla-con-seleccion.html`. One table with a checkbox, the
@@ -46,7 +46,7 @@ const state = vi.hoisted(() => ({
   // proves the screen asked, not that a deployment ran it.
   adds: [] as string[],
   removes: [] as string[],
-  // The rail's ↑/↓: one product and one direction, never a position.
+  // The reorder write the screen no longer makes: recorded so a test can prove it stays unsent.
   reorders: [] as { productId: string; direction: string }[],
   sends: [] as Record<string, never>[],
   creates: [] as Record<string, unknown>[],
@@ -303,11 +303,6 @@ function railEntry(name: string): HTMLElement {
   return found[0]
 }
 
-/** One of the rail's two arrows. */
-function railArrow(direction: 'Subir' | 'Bajar'): HTMLButtonElement {
-  return within(rail()).getByRole('button', { name: `${direction} en la lista` }) as HTMLButtonElement
-}
-
 /** The reason a disabled control points at, read the way a screen reader would. */
 function reasonOf(control: HTMLElement): string {
   const [id] = (control.getAttribute('aria-describedby') ?? '').split(' ')
@@ -462,6 +457,30 @@ describe('catálogo — la barra de herramientas', () => {
 
     fireEvent.click(within(chips).getByRole('button', { name: 'Todos' }))
     expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(3)
+  })
+
+  // The human's correction: «Nuevo» is not glued to the filters. It and the count travel together to the
+  // right — with air off the chips and the count still last — instead of the button sitting after them.
+  it('arrastra «Nuevo» y el conteo a la derecha, con el conteo al final', () => {
+    state.catalogue = catalogue()
+    state.lineup = lineup([])
+    renderScreen()
+
+    const filters = screen.getByRole('group', { name: 'Filtrar' })
+    const nuevo = screen.getByRole('button', { name: 'Nuevo' })
+    const count = screen.getByText('3 de 3 productos')
+
+    // In this order: the filters, «Nuevo», and the count last.
+    expect(filters.compareDocumentPosition(nuevo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(nuevo.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // «Nuevo» and the count are one group pushed to the right, so the button leaves the chips alone.
+    const trailing = nuevo.parentElement as HTMLElement
+    expect(trailing).toBe(count.parentElement)
+    expect(trailing.className.split(/\s+/)).toContain('ml-auto')
+    // The air between the two is the row's own spacing, not a value of its own.
+    expect(trailing.className.split(/\s+/)).toContain('gap-2')
+    expect(nuevo.className).not.toContain('ml-auto')
+    expect(count.className).not.toContain('ml-auto')
   })
 
   // A search that finds nothing is not an empty catalogue, and it says which of the two it is.
@@ -1058,191 +1077,46 @@ describe('catálogo — enviar todos', () => {
   })
 })
 
-describe('catálogo — mover la lista desde el riel', () => {
-  // L19: the list has an order and the rail is where it is chosen. The arrows move one product one
-  // place, and the write names the product and the direction — never a position the screen computed.
-  it('mueve la fila marcada un lugar y pinta el orden nuevo', async () => {
+describe('catálogo — el riel no reordena', () => {
+  // The human's correction: the list is read in the order it was saved and the rail promises nothing
+  // else. What it does is choose what enters the list, take one entry out and empty it whole.
+  it('no ofrece flechas y lee la lista en el orden en que se guardó', () => {
     state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
+    state.lineup = lineup(['p2', 'p1'])
     renderScreen()
 
-    fireEvent.click(check('Vestido midi satinado'))
-    fireEvent.click(railArrow('Subir'))
-    await act(async () => {})
-
-    expect(state.reorders).toEqual([{ productId: 'p2', direction: 'up' }])
+    // No control of the rail moves an entry, under any name.
+    expect(within(rail()).queryByRole('button', { name: /subir|bajar|mover/i })).toBeNull()
+    expect(within(rail()).getAllByRole('button')
+      .map(button => button.getAttribute('aria-label') ?? plain(button.textContent)))
+      .toEqual([
+        'Quitar Vestido midi satinado de la lista',
+        'Quitar Faja moldeadora alta de la lista',
+        'Vaciar la lista',
+      ])
+    // The order is the list's own, and no sentence promises to change it.
     expect(railOrder()).toEqual(['Vestido midi satinado', 'Faja moldeadora alta'])
+    expect(plain(rail().textContent)).not.toMatch(/flecha|↑|↓|mové|mover/i)
   })
 
-  it('baja la fila marcada un lugar', async () => {
+  // What the rail still writes: one `lineup:remove` per product, quitar and vaciar. Nothing reorders.
+  it('quita y vacía sin pedirle a la lista que cambie de orden', async () => {
     state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
+    state.lineup = lineup(['p2', 'p1'])
     renderScreen()
 
-    fireEvent.click(check('Faja moldeadora alta'))
-    fireEvent.click(railArrow('Bajar'))
+    fireEvent.click(within(railEntry('Faja moldeadora alta')).getByRole('button', { name: 'Quitar Faja moldeadora alta de la lista' }))
+    await act(async () => {})
+    expect(railOrder()).toEqual(['Vestido midi satinado'])
+
+    fireEvent.click(within(rail()).getByRole('button', { name: 'Vaciar la lista' }))
     await act(async () => {})
 
-    expect(state.reorders).toEqual([{ productId: 'p1', direction: 'down' }])
-    expect(railOrder()).toEqual(['Vestido midi satinado', 'Faja moldeadora alta'])
-  })
-
-  // Without a mark, the entry that has the keyboard's focus is the one the arrows move: the rail is
-  // reachable with Tab and the arrows act on what is focused.
-  it('sin marcas mueve la entrada que tiene el foco', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    fireEvent.focus(railEntry('Vestido midi satinado'))
-    const up = railArrow('Subir')
-    expect(up.disabled).toBe(false)
-
-    fireEvent.click(up)
-    await act(async () => {})
-
-    expect(state.reorders).toEqual([{ productId: 'p2', direction: 'up' }])
-  })
-
-  // The two controls are disabled when there is nothing to move, and a disabled control cannot be
-  // focused — so the reason is text in the rail that the control points at (the project's pattern).
-  it('deshabilita las flechas con la razón cuando no hay nada elegido', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    const up = railArrow('Subir')
-    const down = railArrow('Bajar')
-    expect(up.disabled).toBe(true)
-    expect(down.disabled).toBe(true)
-    // L29: nothing chosen is not explained with a sentence; the arrows are off and that is the whole fact.
-    expect(reasonOf(up)).toBe('')
-    expect(reasonOf(down)).toBe('')
-  })
-
-  it('no deja subir al primero y dice por qué', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    fireEvent.click(check('Faja moldeadora alta'))
-
-    const up = railArrow('Subir')
-    expect(up.disabled).toBe(true)
-    expect(reasonOf(up)).toBe('«Faja moldeadora alta» ya está primero en la lista.')
-    expect(railArrow('Bajar').disabled).toBe(false)
-  })
-
-  it('no deja bajar al último y dice por qué', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    fireEvent.click(check('Vestido midi satinado'))
-
-    const down = railArrow('Bajar')
-    expect(down.disabled).toBe(true)
-    expect(reasonOf(down)).toBe('«Vestido midi satinado» ya está último en la lista.')
-    expect(railArrow('Subir').disabled).toBe(false)
-  })
-
-  // Moving a group is not a move: with several marked, the arrows say so instead of choosing one for
-  // the operator.
-  it('no mueve con varios marcados y dice por qué', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    fireEvent.click(check('Faja moldeadora alta'))
-    fireEvent.click(check('Vestido midi satinado'))
-
-    for (const direction of ['Subir', 'Bajar'] as const) {
-      const arrow = railArrow(direction)
-      expect(arrow.disabled).toBe(true)
-      expect(reasonOf(arrow)).toBe('Mové un producto por vez: hay 2 marcados en la lista.')
-    }
-  })
-
-  it('dice que el único producto de la lista no tiene con quién intercambiar', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1'])
-    renderScreen()
-
-    fireEvent.click(check('Faja moldeadora alta'))
-
-    for (const direction of ['Subir', 'Bajar'] as const) {
-      const arrow = railArrow(direction)
-      expect(arrow.disabled).toBe(true)
-      expect(reasonOf(arrow)).toBe('«Faja moldeadora alta» es el único producto de la lista.')
-    }
-  })
-
-  // A marked product that is not in the list is not a target: the arrows say what is missing instead
-  // of moving a neighbour nobody asked about.
-  it('no toma como objetivo un marcado que no está en la lista', () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p2'])
-    renderScreen()
-
-    fireEvent.click(check('Faja moldeadora alta'))
-
-    expect(railArrow('Subir').disabled).toBe(true)
-    expect(reasonOf(railArrow('Subir'))).toBe('')
-  })
-
-  // "la fila es alcanzable y las flechas del riel no deben robar el scroll de la página": the entry is
-  // a tab stop, and the arrow keys are left to the browser so the page still scrolls.
-  it('hace alcanzable la fila del riel sin quedarse con las flechas del teclado', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    renderScreen()
-
-    const entry = railEntry('Vestido midi satinado')
-    expect(entry.getAttribute('tabindex')).toBe('0')
-    entry.focus()
-    expect(document.activeElement).toBe(entry)
-
-    // The key event comes back uncancelled, which is what keeps the page scrolling.
-    expect(fireEvent.keyDown(entry, { key: 'ArrowDown' })).toBe(true)
-    expect(fireEvent.keyDown(entry, { key: 'ArrowUp' })).toBe(true)
-    await act(async () => {})
+    expect(state.removes).toEqual(['p1', 'p2'])
     expect(state.reorders).toEqual([])
-  })
-
-  // The project's pending idiom, on the two arrows: disabled and a Spinner on the one that is writing.
-  it('deshabilita las flechas con su Spinner mientras escribe', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    let release = () => {}
-    state.hold = new Promise<void>(resolve => { release = resolve })
-    renderScreen()
-
-    fireEvent.click(check('Vestido midi satinado'))
-    fireEvent.click(railArrow('Subir'))
-    await act(async () => {})
-
-    const up = railArrow('Subir')
-    expect(up.disabled).toBe(true)
-    expect(up.querySelector('[data-slot="spinner"]')).toBeTruthy()
-    expect(railArrow('Bajar').disabled).toBe(true)
-
-    release()
-    await act(async () => {})
-    expect(railOrder()).toEqual(['Vestido midi satinado', 'Faja moldeadora alta'])
-  })
-
-  it('pinta el rechazo del movimiento sin tocar la lista', async () => {
-    state.catalogue = catalogue()
-    state.lineup = lineup(['p1', 'p2'])
-    state.rejection = { on: 'reorder', code: 'product-not-in-lineup' }
-    renderScreen()
-
-    fireEvent.click(check('Vestido midi satinado'))
-    fireEvent.click(railArrow('Subir'))
-    await act(async () => {})
-
-    expect(screen.getByRole('alert').textContent).toContain(lineupMessage('product-not-in-lineup'))
-    expect(railOrder()).toEqual(['Faja moldeadora alta', 'Vestido midi satinado'])
+    expect(screen.getByText(/La lista de este live está vacía/)).toBeTruthy()
+    // The catalogue is untouched by either write.
+    expect(within(table()).getAllByRole('row').slice(1)).toHaveLength(3)
   })
 })
 
