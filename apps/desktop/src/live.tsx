@@ -123,10 +123,17 @@ export function useLiveControl(
   // broadcasting or before anything was asked. Both the refusal and the "could not check" note
   // ride the same reason row the power control points at.
   const [notice, setNotice] = useState<string | null>(null)
-  // S1: the refusal of an open with an empty list. It is deliberately not `notice`: that one is the
-  // answer of the broadcast check and nothing ever clears it, so a refusal hanging off it would outlive
-  // its own reason and paint a stale motive. This one is born on the attempt and dies with the
-  // emptiness that produced it.
+  // The notice answers «¿se puede abrir ahora?», and that question belongs to the attempt: once the
+  // viewer is not mounted — the live was closed, or it ended on its own — there is nothing left to
+  // answer, and a sentence that stayed behind made the panel look like it never came back to the
+  // state it opens with. It is not cleared on the attempt itself: a check that answered `offline`
+  // never mounts, and its sentence is the whole explanation of why the live did not open.
+  useEffect(() => {
+    if (!status.mounted) setNotice(null)
+  }, [status.mounted])
+  // S1: the refusal of an open with an empty list. It is deliberately not `notice`: that one belongs
+  // to the broadcast check, and a refusal hanging off it would outlive its own reason. This one is
+  // born on the attempt and dies with the emptiness that produced it.
   const [refused, setRefused] = useState(false)
   const problem = channelProblem(handle, verifiedAt, allowUnverified, reconnectRequired)
   // The bar paints the account only while it is proven: an unverified handle is not this shop's

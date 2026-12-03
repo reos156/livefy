@@ -3,13 +3,13 @@
   "chosen": "02-aviso-en-el-visor.html",
   "handoffs": {
     "02-aviso-en-el-visor.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-12-03T04:24:37.665Z",
       "startedAt": "2026-12-03T04:24:45.250Z",
-      "implementedAt": null,
+      "implementedAt": "2026-12-03T04:44:04.523Z",
       "feature": "odd/tasks/live-sin-productos.md",
-      "note": "Empezando: mapeo del artboard a los primitivos y a la lista del live, y el rechazo en el servidor."
+      "note": "Implementado en el panel real: el aviso vive en el marco punteado del visor con role=\"alert\", la frase compartida con el código del servidor, y el control describiéndolo. PR #94."
     }
   }
 }

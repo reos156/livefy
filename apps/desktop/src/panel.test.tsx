@@ -835,6 +835,26 @@ describe('panel — the viewer only opens for a channel that is broadcasting', (
     })
   }
 
+  // Defecto reportado por el operador al terminar un live: el aviso del check quedaba pintado en el
+  // visor vacío, así que el panel no volvía al estado con el que abre la app. Ese aviso contesta «¿se
+  // puede abrir ahora?», y la pregunta caduca cuando el visor deja de estar montado.
+  it('returns to the initial viewer once the live is closed', async () => {
+    state.check = { state: 'unknown', reason: 'failed' }
+    renderWithSurface()
+
+    await open()
+    expect(screen.getByText(/No pudimos comprobar/)).toBeTruthy()
+
+    // El mismo control, ahora «Cerrar el live».
+    fireEvent.click(liveAction())
+    await act(async () => {})
+
+    expect(screen.queryByText(/No pudimos comprobar/)).toBeNull()
+    expect(screen.getByText('Ningún live conectado')).toBeTruthy()
+    // Y la tira no describe nada, porque no queda motivo que describir.
+    expect(reason()).toBeNull()
+  })
+
   it('mounts the viewer when the check itself throws', async () => {
     state.check = null
     const bridge = renderWithSurface()
