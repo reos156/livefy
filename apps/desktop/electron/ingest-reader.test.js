@@ -107,6 +107,17 @@ function tickets(count = 4, expiresIn = 60 * 60_000) {
   return { ticket, issued }
 }
 
+// A ticket the test settles by hand. It is the only way to hold a dial inside `await ticket()` and
+// decide, from outside, which of two requests resolves first — the window S4 and S5 are about.
+function deferredTickets() {
+  const asked = []
+  const ticket = () =>
+    new Promise((resolve, reject) => {
+      asked.push({ resolve, reject })
+    })
+  return { ticket, asked }
+}
+
 function build(options = {}) {
   const deliver = options.deliver ?? vi.fn(async () => undefined)
   const mint = options.ticket === undefined ? tickets(options.lifetime ?? 60 * 60_000) : null
@@ -357,5 +368,60 @@ describe('main-process ingest reader', () => {
     expect(typeof status.reason).toBe('string')
     expect(socket.closed).toBe(true)
     expect(outbox.count()).toBe(1)
+  })
+
+  // B3 (S4): the dial and the socket slot are not the same thing. A `stop` followed by a `start`
+  // that both land inside `await ticket()` leave two requests alive, and the second used to write
+  // over `socket`: the first one lost its reference and its listeners went deaf (`alive` compares
+  // `connection`), so nothing could ever close it.
+  it('builds one socket when a stop and a start land while the ticket is outstanding', async () => {
+    const { ticket, asked } = deferredTickets()
+    const { reader } = build({ ticket })
+
+    void reader.start()
+    await settle()
+    await reader.stop()
+    void reader.start()
+    await settle()
+    expect(asked).toHaveLength(2)
+
+    // The old request settles late. It is no longer the current one, so it builds nothing.
+    asked[0].resolve({ token: 'token-1', expiresAt: Date.now() + 60 * 60_000 })
+    await settle()
+    expect(sockets).toHaveLength(0)
+
+    asked[1].resolve({ token: 'token-2', expiresAt: Date.now() + 60 * 60_000 })
+    await settle()
+    expect(sockets).toHaveLength(1)
+    expect(sockets[0].url).toBe('wss://api.tik.tools?uniqueId=synthetic_user_1&jwtKey=token-2')
+
+    sockets[0].open()
+    await settle()
+    expect(reader.status().state).toBe('reading')
+  })
+
+  // B3 (S5): a superseded request cannot take the reading down either. Its failure used to reach
+  // `fail()`: the reading that replaced it went `failed` and its socket was closed without having
+  // failed at all.
+  it('keeps the current reading alive when a superseded ticket fails', async () => {
+    const { ticket, asked } = deferredTickets()
+    const { reader } = build({ ticket })
+
+    void reader.start()
+    await settle()
+    await reader.stop()
+    void reader.start()
+    await settle()
+
+    asked[1].resolve({ token: 'token-1', expiresAt: Date.now() + 60 * 60_000 })
+    await settle()
+    expect(sockets).toHaveLength(1)
+
+    asked[0].reject(new Error('this ticket was never used'))
+    await settle()
+
+    expect(reader.status().state).toBe('connecting')
+    expect(sockets[0].closed).toBe(false)
+    expect(sockets).toHaveLength(1)
   })
 })

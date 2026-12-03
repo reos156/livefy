@@ -119,6 +119,10 @@ function createReader(options = {}) {
   // Which connection the listeners belong to. Every deliberate close bumps it, which is how a
   // `close` we caused is told apart from one the vendor caused.
   let connection = 0
+  // Which dial request is current (S4, S5). `connection` numbers the socket slot; this numbers the
+  // request that is allowed to fill it. A dial that resolves or fails after a `stop` or a newer
+  // `start` is history: it builds nothing, and its failure is not this reading's failure.
+  let generation = 0
   // Frames counted into the batch that is not a row yet, and frames that arrived before the replay
   // finished — the replay is announced first, and those wait in order instead of jumping ahead.
   let batch = []
@@ -409,35 +413,41 @@ function createReader(options = {}) {
         await flushOnce()
         guardBuffer()
         if (!running) return
-        await connect()
+        await connect(++generation)
       })
     }, delay)
   }
 
-  async function connect() {
+  async function connect(mine) {
     state = CONNECTING
     let minted
     try {
       minted = await ticket()
     } catch (error) {
+      // A request a later start or stop superseded is history: its ticket failing says nothing
+      // about the reading that replaced it, and reporting it here would take down a reading that
+      // never failed.
+      if (mine !== generation) return
       fail(error)
       return
     }
     const fresh = minted === null || minted === undefined ? '' : minted.token
     if (typeof fresh !== 'string' || fresh.trim() === '') {
       // Half a ticket is worse than none: the socket would be refused and look like a broken live.
+      if (mine !== generation) return
       fail(new Error('ticket answered without a token'))
       return
     }
     token = fresh.trim()
-    // S2 (issue #83): a stop that landed while this ticket was outstanding could not see a socket
-    // that did not exist yet, so it left `running` false with nothing to close. Building the socket
-    // now would dial the vendor and hand it to a reader that ignores every event (`alive` is false),
-    // with no reference left to close it: an open connection for the life of the process and a dial
-    // against the plan's allowance, for nothing. Nothing is built, and the status keeps saying what
-    // the stop said instead of claiming a connection that will never be read. One check is enough:
-    // between here and `socketFactory` there is no await, so nothing can stop the reader in between.
-    if (!running) return
+    // S2 (issue #83) and S4 (#90): after the await, this request must still be the current one and
+    // the reader must still be running. A stop that landed while the ticket was outstanding could
+    // not see a socket that did not exist yet, so it left `running` false with nothing to close;
+    // and a stop followed by a start leaves two requests alive, where building both would hand the
+    // slot to the newer one and leave the older socket deaf and unreachable. Nothing is built, and
+    // the status keeps saying what the last stop or start said instead of claiming a connection
+    // that will never be read. One check is enough: between here and `socketFactory` there is no
+    // await, so nothing can supersede this request in between.
+    if (mine !== generation || !running) return
     let current
     try {
       current = socketFactory(socketUrl(handle, token))
@@ -458,6 +468,7 @@ function createReader(options = {}) {
   /** Asks for a ticket, opens the socket and begins. Calling it while reading changes nothing. */
   async function start() {
     if (running) return status()
+    const mine = ++generation
     running = true
     state = CONNECTING
     reason = null
@@ -466,7 +477,7 @@ function createReader(options = {}) {
     batch = []
     queued = []
     try {
-      await connect()
+      await connect(mine)
     } catch (error) {
       fail(error)
     }
@@ -478,6 +489,9 @@ function createReader(options = {}) {
    * deleted, and the rows already on disk wait for the next start to replay them.
    */
   async function stop() {
+    // Any dial still waiting for its ticket is no longer this reader's: bumping here is what makes
+    // the check after the await in `connect` see a stop that happened while the ticket was out.
+    generation += 1
     running = false
     state = IDLE
     reason = null
