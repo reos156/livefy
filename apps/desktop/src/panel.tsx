@@ -549,7 +549,7 @@ function Workspace({ shopName, leadCount, narrow, live, liveConnection, onOpenPr
       )}
       style={stacked ? undefined : ({ gridTemplateColumns: template } as CSSProperties)}
     >
-      <LiveColumn live={live} liveConnection={liveConnection} />
+      <LiveColumn live={live} liveConnection={liveConnection} onOpenProducts={onOpenProducts} />
       {/* The live column keeps its width: the guest is positioned from that column's
           rectangle, so a drag under it would leave the view painted at the old geometry. The
           rail is a boundary now, not a control — the same 10 px track, drawing the same line,
