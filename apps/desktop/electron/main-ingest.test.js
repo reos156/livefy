@@ -50,6 +50,25 @@ function bootstrap() {
   const sockets = []
   let ready
 
+  // S1 (issue #83): the ticket is the one await inside `connect()`, and main hands the reader a
+  // resolved one, so there is no window to sit inside from a test that only drives the channels.
+  // This gate holds the next ticket call open until the test releases it — the reader is then
+  // genuinely suspended in `await ticket()` and reachable from the channels that answer who is
+  // reading. Unarmed it passes straight through, so every other test sees the ticket main built.
+  const ticketGate = { take: null }
+  const holdNextTicket = () => {
+    let entered
+    let release
+    const enteredPromise = new Promise(resolve => { entered = resolve })
+    const held = new Promise(resolve => { release = resolve })
+    ticketGate.take = async () => {
+      entered()
+      await held
+    }
+    return { entered: enteredPromise, release }
+  }
+  const readerModule = require('./ingest-reader.cjs')
+
   const app = {
     isPackaged: true,
     whenReady: () => new Promise(resolve => { ready = resolve }),
@@ -115,6 +134,19 @@ function bootstrap() {
     '@clerk/electron': { createClerkBridge: bridge },
     'electron-store': Store,
     './clerk-storage.cjs': { createTokenStorage },
+    // The reader itself stays the code under test: only its ticket is wrapped, to place a control
+    // point where main's own ticket cannot have one.
+    './ingest-reader.cjs': {
+      createReader: options => readerModule.createReader({
+        ...options,
+        ticket: async () => {
+          const take = ticketGate.take
+          ticketGate.take = null
+          if (take !== null) await take()
+          return options.ticket()
+        },
+      }),
+    },
   }
   // Real local modules stay linked: the reader, the outbox, the surface and the security rules
   // are the code under test, not a double of it.
@@ -166,7 +198,7 @@ function bootstrap() {
 
   return {
     events, handlers, windows, sockets, root,
-    window, trusted, invoke, start, appendStored, storedFiles,
+    window, trusted, invoke, start, appendStored, storedFiles, holdNextTicket,
     ready: async () => { ready?.(); await Promise.resolve() },
     dispose,
   }
@@ -468,6 +500,40 @@ it('stops the readers of a closing window and keeps their rows on disk', async (
   expect(await h.invoke('livefy:ingest-pending', { session })).toHaveLength(2)
   await h.invoke('livefy:ingest-ack', { session, through: 2 })
   expect(await h.invoke('livefy:ingest-sessions')).toEqual([])
+})
+
+// S1, S2 and S3 (issue #83): a stop that lands while `connect()` is still waiting for its ticket.
+// The stop cannot see the socket that does not exist yet, and when the ticket answers the reader has
+// stopped running: the socket built by the continuation is deaf to every event and nobody holds a
+// reference that could close it. The invariant is counted in connections, because no field of the
+// reader can testify to a socket the reader itself cannot reach.
+it('closes the socket a stop interrupted while the ticket was still outstanding', async () => {
+  const h = await booted()
+  const gate = h.holdNextTicket()
+  const started = h.start('paraiso.kawaiistore', 'interrupted-ticket')
+  await gate.entered
+
+  // The reader is suspended inside `await ticket()`: nothing is connected yet, and the reading is
+  // announced, which is how a window finds the session it is about to stop.
+  expect(h.sockets).toHaveLength(0)
+  const [{ session }] = await h.invoke('livefy:ingest-readers')
+
+  await h.invoke('livefy:ingest-stop', { session })
+  gate.release()
+  await started
+  await settle()
+
+  // A socket born after the stop stays open, out of `livefy:ingest-readers` and out of every
+  // status, so counting live sockets is the only assertion that can see it.
+  const live = () => h.sockets.filter(socket => !socket.closed)
+  expect(live()).toEqual([])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+
+  // The window closing is the other way this reader goes away, and it cannot close what it was
+  // never handed either.
+  h.window().listeners.closed()
+  await settle()
+  expect(live()).toEqual([])
 })
 
 it('forwards the reader status and asks for a ticket once the socket is gone', async () => {
