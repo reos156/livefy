@@ -396,7 +396,7 @@ export function LiveColumn({ live, liveConnection, onOpenProducts }: {
               {onOpenProducts !== undefined && <Button
                 variant="outline"
                 size="sm"
-                className="col-span-full justify-self-start"
+                className="col-span-full justify-self-center"
                 onClick={onOpenProducts}
               >Ir al catálogo</Button>}
             </Alert>
