@@ -3145,31 +3145,29 @@ describe('panel — the rail is locked while a live reads', () => {
   // S4: the reason is the bubble's one line for the sighted operator, and the item's description for the
   // platform. Both carry the same sentence and the name still names only the destination, so the phrase
   // is said once and not twice.
-  it('opens the reason in the primitive’s bubble on focus, without announcing it twice', async () => {
+  // Operator's call, after seeing the bubbles clipped behind the live: a locked destination draws no
+  // bubble at all. The pointer already turns into a `not-allowed` cursor over it and the click is
+  // refused, so a bubble repeated what the cursor says — and it was the only bubble that could never
+  // paint, because it opened over the live's native view. Assistive tech still gets the reason, as the
+  // item's description.
+  it('draws no bubble for a locked destination and states the reason only as its description', async () => {
     await readingRail()
-
-    // Closed, the bubble is not in the document at all: the sentence the platform gets is the item's
-    // description, and the primitive adds no description of its own.
-    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
 
     const item = navItem('Productos')
     item.focus()
     expect(document.activeElement).toBe(item)
+    await act(async () => {})
 
-    const bubble = await waitFor(() => {
-      const found = document.querySelector('[data-slot="tooltip-content"]')
-      expect(found).not.toBeNull()
-      return found as HTMLElement
-    })
+    // Focused or not, the primitive never mounts a bubble for a locked destination.
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
 
-    expect(bubble.textContent).toBe(LOCKED)
-    // The primitive's own inverted surface of `--radius-md` and `--shadow-md`, with nothing tinted,
-    // bordered or re-shaped at the call site.
-    for (const utility of ['bg-foreground', 'text-background', 'text-xs', 'rounded-md', 'shadow-md']) {
-      expect(bubble.className).toContain(utility)
-    }
+    // Nothing native either: the reason is not sold twice through a `title`.
+    expect(item.getAttribute('title')).toBeNull()
     expect(item.getAttribute('aria-label')).toBe('Productos')
     expect(describedText(item)).toBe(LOCKED)
+    // What the operator reads instead of a bubble: the pointer.
+    expect(item.className).toContain('cursor-not-allowed')
+    expect(item.getAttribute('aria-disabled')).toBe('true')
   })
 
   // T1.2: the retraction is derived, and the guest is positioned from a column that just moved without

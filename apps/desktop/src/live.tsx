@@ -282,7 +282,9 @@ export function LiveColumn({ live, liveConnection }: {
           />}>
             {retracted ? <ChevronsUpIcon aria-hidden="true" /> : <ChevronsDownIcon aria-hidden="true" />}
           </TooltipTrigger>
-          <TooltipContent side="bottom" sideOffset={8}>{retractLabel}</TooltipContent>
+          {/* Upward for the same reason as the rail: downward it lands on the live's native view
+              and gets clipped; above the live's own header there is only the app's bar. */}
+          <TooltipContent side="top" sideOffset={8}>{retractLabel}</TooltipContent>
         </Tooltip>
       </div>
       {/* Retracted, this region leaves the layout through the `hidden` attribute. The guest

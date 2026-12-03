@@ -80,7 +80,13 @@ function NavItem({ label, icon: Icon, current = false, soon = false, locked = fa
   onClick?: () => void
 }) {
   const hintId = useId()
-  const hint = locked ? LIVE_LOCKED : collapsed && !soon ? label : undefined
+  // A locked destination draws no bubble at all (operator's call, after seeing them clipped): the
+  // pointer already turns into a `not-allowed` cursor over it and the click is refused, so a bubble
+  // repeated what the cursor said — and it was the one bubble that could never paint, because it
+  // opened over the live's native view. The reason still reaches assistive tech through the
+  // description below. The name hint stays for a collapsed rail with no live, where nothing covers
+  // the bubble and the icons would otherwise be unlabelled.
+  const hint = collapsed && !soon && !locked ? label : undefined
   const content = <>
     <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', locked && 'opacity-55')} />
     {!collapsed && <span>{label}</span>}
@@ -106,7 +112,10 @@ function NavItem({ label, icon: Icon, current = false, soon = false, locked = fa
     {hint
       ? <Tooltip>
         <TooltipTrigger render={item} />
-        <TooltipContent side="right" sideOffset={8}>{hint}</TooltipContent>
+        {/* This bubble only exists when the rail is collapsed and nothing is locked, so it lands on
+            the app's own bar. Nothing here opens over the live's native view: that layer wins over any
+            DOM on top of it. */}
+        <TooltipContent side="top" sideOffset={8}>{hint}</TooltipContent>
       </Tooltip>
       : item}
     {locked && <span id={hintId} className="sr-only">{LIVE_LOCKED}</span>}
