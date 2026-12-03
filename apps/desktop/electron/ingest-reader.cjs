@@ -438,7 +438,6 @@ function createReader(options = {}) {
       fail(new Error('ticket answered without a token'))
       return
     }
-    token = fresh.trim()
     // S2 (issue #83) and S4 (#90): after the await, this request must still be the current one and
     // the reader must still be running. A stop that landed while the ticket was outstanding could
     // not see a socket that did not exist yet, so it left `running` false with nothing to close;
@@ -448,6 +447,10 @@ function createReader(options = {}) {
     // that will never be read. One check is enough: between here and `socketFactory` there is no
     // await, so nothing can supersede this request in between.
     if (mine !== generation || !running) return
+    // The last token this reader was given is written here and not one line above: a dial a later
+    // start or stop superseded is history, and letting it write would leave `scrub` redacting the
+    // ticket of a reading that no longer exists.
+    token = fresh.trim()
     let current
     try {
       current = socketFactory(socketUrl(handle, token))

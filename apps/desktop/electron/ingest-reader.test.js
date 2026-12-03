@@ -394,6 +394,9 @@ describe('main-process ingest reader', () => {
     await settle()
     expect(sockets).toHaveLength(1)
     expect(sockets[0].url).toBe('wss://api.tik.tools?uniqueId=synthetic_user_1&jwtKey=token-2')
+    // The socket that survived is never closed, not even once: the superseded dial has no handle
+    // on it, and the stop that landed earlier had no socket to close yet.
+    expect(sockets[0].closeCalls).toBe(0)
 
     sockets[0].open()
     await settle()
@@ -423,5 +426,71 @@ describe('main-process ingest reader', () => {
     expect(reader.status().state).toBe('connecting')
     expect(sockets[0].closed).toBe(false)
     expect(sockets).toHaveLength(1)
+  })
+
+  // B3 (S5): a ticket that answers without a token is half a ticket, and a dial a later start
+  // superseded answers into somebody else's reading. It builds nothing, which was already true,
+  // and it leaves the token slot alone, which it did not: `scrub` then redacted the ticket of a
+  // reading that no longer existed and left the live one in the text.
+  it('S5: ignores a superseded ticket that answers without a token', async () => {
+    const { ticket, asked } = deferredTickets()
+    const { reader } = build({ ticket })
+
+    void reader.start()
+    await settle()
+    await reader.stop()
+    void reader.start()
+    await settle()
+    expect(asked).toHaveLength(2)
+
+    asked[1].resolve({ token: 'token-2', expiresAt: Date.now() + 60 * 60_000 })
+    await settle()
+    expect(sockets).toHaveLength(1)
+    sockets[0].open()
+    await settle()
+    expect(reader.status().state).toBe('reading')
+
+    // The old request answers late, and with nothing a socket could be built from.
+    asked[0].resolve({ token: '   ', expiresAt: Date.now() + 60 * 60_000 })
+    await settle()
+
+    expect(reader.status().state).toBe('reading')
+    expect(sockets).toHaveLength(1)
+    expect(sockets[0].closed).toBe(false)
+  })
+
+  // B3 (S6): the reconnection keeps behaving as it did. A reconnect that fires behind a write is
+  // only queued; a stop that lands in between leaves it nothing to build, so no second socket is
+  // opened and the reader says it is idle instead of claiming a connection nobody asked for.
+  it('S6: builds no socket for a reconnect a stop superseded', async () => {
+    const mint = tickets(4, 60_000)
+    const held = []
+    const deliver = vi.fn(() => new Promise(resolve => held.push(resolve)))
+    const { reader } = build({ ticket: mint.ticket, reconnectBeforeMs: 60_000, deliver })
+
+    await reader.start()
+    sockets[0].open()
+    await settle()
+
+    // A batch the consumer has not taken yet: its write holds the one chain, so the reconnect that
+    // fires behind it is queued and not run.
+    sockets[0].send(chat('one'))
+    await settle(flushMs)
+    expect(deliver).toHaveBeenCalledTimes(1)
+
+    await settle(1_000)
+    // The moment arrived and the step is waiting behind the write: nothing has been asked for and
+    // no socket has replaced the one still on screen.
+    expect(sockets).toHaveLength(1)
+    expect(mint.issued).toHaveLength(1)
+
+    await reader.stop()
+    held.splice(0).forEach(release => release())
+    await settle()
+    await settle(2 * 60 * 60_000)
+
+    expect(sockets).toHaveLength(1)
+    expect(mint.issued).toHaveLength(1)
+    expect(reader.status().state).toBe('idle')
   })
 })
