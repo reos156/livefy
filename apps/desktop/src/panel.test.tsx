@@ -3563,6 +3563,114 @@ describe('panel — the rail is locked while a live reads', () => {
   })
 })
 
+// B5 (issue #96), S1: a socket that drops in the middle of a live is not the end of the live. `failed`
+// is the state main asks a fresh ticket from (`electron/main.cjs:203`) and the one the bridge re-arms
+// from (`ingest-bridge.ts`, `ticketed()`), so a rail that read the instantaneous status expanded on the
+// drop and retracted again on the mint — the flicker the operator saw twice in one live. A rejected
+// `append` produced the same round trip through `write()`. The rail latches on the live instead.
+describe('panel — a failing reading does not move the rail', () => {
+  function rail(): HTMLElement {
+    return screen.getByRole('complementary', { name: 'Principal' })
+  }
+
+  /** The width is derived, so «retracted» is the rail with no labels and no group headings. */
+  function retracted(): boolean {
+    return within(rail()).queryByText('Operación') === null
+  }
+
+  function navItem(label: string): HTMLButtonElement {
+    return within(rail()).getByRole('button', { name: new RegExp(`^${label}`) }) as HTMLButtonElement
+  }
+
+  /** A live reading: the power control opens it and main reports the state it reads with. */
+  async function liveReading() {
+    const view = renderWithSurface()
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
+    })
+    return view
+  }
+
+  /** One more state main reports for the session the power control opened. */
+  async function mainReports(view: Awaited<ReturnType<typeof liveReading>>, state: string) {
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state, buffered: 0 })
+    })
+  }
+
+  it('keeps the rail retracted and its destinations locked while the socket drops and comes back', async () => {
+    const view = await liveReading()
+    expect(retracted()).toBe(true)
+    const reported = view.api.setBounds.mock.calls.length
+
+    // S1: the drop. The live is still on — this is the state a fresh ticket is asked from.
+    await mainReports(view, 'failed')
+    expect(retracted()).toBe(true)
+    expect(navItem('Tienda').getAttribute('aria-disabled')).toBe('true')
+    expect(navItem('Productos').getAttribute('aria-describedby')).not.toBeNull()
+
+    // S1: the mint answered and the socket started again. Same rail: it never re-expanded, so it has
+    // nothing to re-collapse on the way back.
+    await mainReports(view, 'connecting')
+    expect(retracted()).toBe(true)
+    expect(navItem('Tienda').getAttribute('aria-disabled')).toBe('true')
+
+    // S5: no ida y vuelta. The rail stood still, so the guest was re-reported at most once and not once
+    // per state the reading walked through.
+    expect(view.api.setBounds.mock.calls.length - reported).toBeLessThanOrEqual(1)
+  })
+
+  it('keeps the rail retracted when a rejected write is recovered by the next accepted batch', async () => {
+    const view = await liveReading()
+
+    // S1: `write()` reports `failed` on a rejected append and `reading` on the next accepted batch. A
+    // Convex rejection is a state the reading comes back from, not the end of the live.
+    await mainReports(view, 'failed')
+    expect(retracted()).toBe(true)
+    await mainReports(view, 'reading')
+    expect(retracted()).toBe(true)
+    expect(navItem('Tienda').getAttribute('aria-disabled')).toBe('true')
+  })
+
+  // S2/S3: the latch lets go where the live really ends, and the width returns to what the operator
+  // chose rather than to an expanded rail they never asked for.
+  it('lets the rail go only when the live ends, and returns it to the operator\u2019s own choice', async () => {
+    const view = await liveReading()
+
+    await mainReports(view, 'failed')
+    expect(retracted()).toBe(true)
+
+    await mainReports(view, 'ended')
+    expect(retracted()).toBe(false)
+    expect(within(rail()).getByText('Operación')).toBeTruthy()
+    expect(navItem('Tienda').getAttribute('aria-disabled')).toBeNull()
+    expect(navItem('Productos').getAttribute('aria-describedby')).toBeNull()
+  })
+
+  // S4: the latch needed a second door. A refused mint publishes `failed` and asks for nothing else, so
+  // a live that dies for good would leave the panel retracted and locked with no live to explain it.
+  it('releases the rail when a failure never becomes a reading again', async () => {
+    const view = await liveReading()
+    vi.useFakeTimers()
+    try {
+      await mainReports(view, 'failed')
+      // Not before the grace window: that is the whole point of waiting it out.
+      expect(retracted()).toBe(true)
+
+      await act(async () => {
+        vi.advanceTimersByTime(60_000)
+      })
+
+      expect(retracted()).toBe(false)
+      expect(navItem('Tienda').getAttribute('aria-disabled')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 // G1 (issue #84), S1/S2/S5: con la lista del live vacía el control de encendido se puede tocar y no
 // abre — no es un control apagado en silencio ni una confirmación que deje seguir. El motivo se dibuja
 // en el visor, dentro del mismo marco punteado que tapa el invitado, y el control lo describe por

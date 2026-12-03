@@ -22,6 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { LogoutButton, useLogout } from './lib/session'
+import type { IngestState } from './lib/ingest-bridge'
 import { configFunctions, dashboardFunctions, liveFunctions, recheckFunctions, reconnectNotice, shopFunctions, type LiveConnection } from './lib/shop-api'
 import { liveFeedFunctions } from './lib/live-feed'
 import { WaitingScreen } from './components/waiting-screen'
@@ -41,6 +42,46 @@ function useThemeToggle() {
     setDark(next)
   }
   return { dark, toggle }
+}
+
+// B5 (issue #96), S1: how long a failing reading keeps the rail retracted before the panel decides the
+// live is gone. A socket that drops is not the end of a live — `failed` is the state main asks a fresh
+// ticket from (`electron/main.cjs:203`) and the one the bridge re-arms from (`ingest-bridge.ts`,
+// `ticketed()`) — so the rail cannot read the instantaneous status without flickering around every
+// drop. It latches on the live and lets go here, when the failure never becomes a reading again: a
+// refused mint, a reader that will not come back. Ten seconds outlasts a mint, a socket start and a
+// re-attach on a bad network, and is short enough that a live that died for good does not leave the
+// panel retracted and locked with nothing on screen to explain it.
+const DEAD_READING_MS = 10_000
+
+/**
+ * Whether the rail is retracted, derived from the live the panel opened instead of from the socket.
+ *
+ * S1 (B5): the rail retracts when a live starts and lets go on `ended`, on `idle`, or when a failure
+ * outlives `DEAD_READING_MS`. A drop, a retry, a `paused` buffer or a rejected write moves nothing:
+ * those are the states a reading comes back from, and reading them literally retracted and expanded
+ * the rail around every one of them.
+ *
+ * S6: this is deliberately not the gate that enables creating or offering. That one belongs to the
+ * socket that is delivering, because a product offered over a reading that is not arriving has no
+ * comment behind it.
+ */
+function useLiveRetraction(state: IngestState): boolean {
+  const [retracted, setRetracted] = useState(() => liveInProgress(state))
+  useEffect(() => {
+    if (liveInProgress(state)) {
+      setRetracted(true)
+      return
+    }
+    if (state !== 'failed') {
+      // `ended`, `idle` and `unsupported` are the states a live is over in, or never was on in.
+      setRetracted(false)
+      return
+    }
+    const timer = setTimeout(() => setRetracted(false), DEAD_READING_MS)
+    return () => clearTimeout(timer)
+  }, [state])
+  return retracted
 }
 
 // S1/S4: the reason a destination carries while a live is being read. It is the whole sentence the
@@ -619,10 +660,11 @@ export function Panel({ onEditStore, onOpenProducts }: { onEditStore: () => void
   // The live control belongs to the panel: the top bar opens the live and the guest's
   // release is tied to the panel unmounting, so both read one instance of it.
   const live = useLiveControl(shop?.tiktokBotHandle ?? null, shop?.tiktokVerifiedAt ?? null, gate?.allowUnverifiedChannel === true, shop?.tiktokReconnectRequired === true, checkStatus)
-  // S1: what «a live in progress» means, read from the reading's own state as the main process reports
-  // it. It is the same fact the column's offer and the catalogue's doors read, so the rail cannot end up
-  // locked on a different reading than the one the rest of the panel obeys.
-  const reading = liveInProgress(live.ingest.status.state)
+  // S1 (B5, issue #96): what «the live the panel opened is still on» means. The rail's width and its
+  // lock are one fact, so they read one value, and that value survives the states a reading comes back
+  // from — a dropped socket, a refused mint, a rejected append — instead of collapsing and expanding
+  // around each of them. It is deliberately not the gate the column's offer reads (S6).
+  const reading = useLiveRetraction(live.ingest.status.state)
   // S1: the width the screen draws is derived — a live retracts the rail — while the operator's own
   // choice stays in `collapsed`, untouched. Stopping the live therefore restores exactly the rail they
   // had chosen, and the toggle below keeps writing that same one value.
