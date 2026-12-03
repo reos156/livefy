@@ -522,6 +522,40 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
     void stopIngest().catch(() => undefined)
   }, [feedStatus, stopIngest])
 
+  // S2 (B4): a panel that mounted over a reading main never stopped adopts it instead of ignoring
+  // it — `private-access.tsx` unmounts the panel while `useConvexAuth` reports `isLoading ||
+  // isRefreshing`, and main keeps the socket and the outbox. A remounted panel that owns nothing
+  // used to drop every batch and leave main blocked on a `deliver` nobody was going to acknowledge.
+  //
+  // S7: the trigger lives here and not in `useLiveIngest`, because the feed is what says whether a
+  // live is happening and this is the one component where the feed and the reading are visible
+  // together. Adoption is due only while the feed names a live that is happening (`connected`,
+  // `reconnecting`): never on `ended`/`disconnected`/`offline`/`failed`, because a live that is
+  // over must not be reopened, and never while the feed has not answered — undecided is a wait, not
+  // a no. The rule stays «the feed names a happening live» and not «the feed is not at the end»: an
+  // `open` publishes `connecting` at once while the feed only catches up after the handshake and
+  // the attach, so a feed one step behind must not stop the reading the operator just opened — that
+  // is B1's defect, and the transition rule above keeps its shape untouched for the same reason.
+  //
+  // S3: exactly one own entry, or nothing. No answer (`null` is «unknown», never «none»), no own
+  // entry, or several own ones: this window cannot tell which reading the panel was showing, and
+  // choosing blindly would attach it to the wrong live. `mine` is main matching the owner to this
+  // window (S1). Claimed once per mount, like the heal above.
+  const adopted = useRef(false)
+  const adopt = ingest.resume
+  const happening = feedStatus === 'connected' || feedStatus === 'reconnecting'
+  useEffect(() => {
+    if (!happening || adopted.current) return
+    adopted.current = true
+    void (async () => {
+      const readers = await readersOf()
+      if (readers === null) return
+      const own = readers.filter(entry => entry.mine === true)
+      if (own.length !== 1) return
+      await adopt(own[0].session, own[0].liveId)
+    })()
+  }, [happening, adopt, readersOf])
+
   useEffect(() => {
     if (healed.current) return
     if (feedStatus !== 'connected' && feedStatus !== 'reconnecting') return

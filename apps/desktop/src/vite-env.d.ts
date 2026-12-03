@@ -64,7 +64,8 @@ interface Window {
     // S7 (T4): the readings main has right now. A freshly mounted panel asks this before it can
     // call a transmission stale; `sessions` answers the pending outbox, not a reader. Absent in a
     // preload older than this renderer, which the hook reads as an unknown answer.
-    readers?(): Promise<{ session: string; liveId: string | null }[]>
+    // S1 (B4): `mine` says the entry belongs to this window, which is what licenses adopting it.
+    readers?(): Promise<{ session: string; liveId: string | null; mine: boolean }[]>
     onEvent(listener: (event: LivefyIngestEvent) => void): () => void
   }
 }

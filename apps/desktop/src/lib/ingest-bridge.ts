@@ -171,6 +171,7 @@ export type IngestBridge = {
   stop: () => Promise<void>
   handle: (event: IngestEvent) => Promise<void>
   flushPending: (session: string) => Promise<void>
+  resume: (session: string, liveId: string | null) => Promise<void>
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -612,5 +613,27 @@ export function createIngestBridge({
     })
   }
 
-  return { start, stop, handle, flushPending }
+  /**
+   * S2 (B4): a panel that mounted while main was still reading adopts that reading instead of
+   * starting another one. The session is taken through `sessionOf` like any other, so it gets its
+   * own ingestor and its own chain, and naming the live is what lets the replay write into it.
+   *
+   * The replay is the point: the rows main already has on disk go out now, and their `ack` is what
+   * unblocks the `deliver` main is still waiting on. A `null` live is adopted all the same — there
+   * is nothing to replay yet — and the `reported()` path attaches the session as soon as main names
+   * the room, which replays and drains on its own.
+   *
+   * S4: a bridge with a session of its own adopts nothing. Opening a live still starts its own
+   * reading, and `start` still replaces the previous session as it did before.
+   */
+  async function resume(id: string, liveId: string | null): Promise<void> {
+    if (current !== null) return
+    const session = sessionOf(id)
+    session.liveId = liveId
+    current = id
+    publish()
+    await flushPending(id)
+  }
+
+  return { start, stop, handle, flushPending, resume }
 }

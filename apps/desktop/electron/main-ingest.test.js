@@ -312,10 +312,10 @@ it('answers only the sessions a reader is actually reading with', async () => {
   // A fresh reading has nothing waiting to be replayed, and is still a reader: the two questions
   // have opposite answers here, which is why one cannot stand in for the other.
   expect(await h.invoke('livefy:ingest-sessions')).toEqual([])
-  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: null }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: null, mine: true }])
 
   await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
-  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42', mine: true }])
 
   // A stopped socket is not a reader any more, and its rows are still there to replay.
   h.appendStored(session, [{ event: 'chat', comment: 'hola' }])
@@ -337,7 +337,7 @@ it('stops answering for the readers of a closing window, and keeps their rows', 
   const { session } = await h.start()
   await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
   h.appendStored(session, [{ event: 'chat', comment: 'hola' }])
-  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42', mine: true }])
 
   // The reader goes with the window that owned it; the row stays for the next one to replay.
   h.window().listeners.closed()
@@ -346,13 +346,53 @@ it('stops answering for the readers of a closing window, and keeps their rows', 
   expect(await h.invoke('livefy:ingest-sessions')).toEqual([{ session, liveId: 'live-42', count: 1 }])
 })
 
+// S1 (B4): `readers` says, per entry, whether that reading belongs to the window that asked, which
+// is what a remounted panel uses to adopt the one reading it owns. The field is additive: the answer
+// is still the process-wide «who is reading now» the rail's heal reads (S5).
+it('marks the reading the asking window started as its own, and lists no adopted entry', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42', mine: true }])
+
+  // An entry adopted from disk after a restart has no owner, so it is never `mine`. It is also not a
+  // reader at all: adoption gives it no socket (`reader: null`) and `isLiveReader` demands one, so
+  // this answer never carries it. `mine` is therefore only ever asked of a reading a window started.
+  h.appendStored(session, [{ event: 'chat', comment: 'hola' }])
+  h.window().listeners.closed()
+  expect(await h.invoke('livefy:ingest-pending', { session })).toHaveLength(1)
+  expect(await h.invoke('livefy:ingest-sessions')).toEqual([{ session, liveId: 'live-42', count: 1 }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([])
+})
+
+// S1 (B4): the discriminating property of `mine`. The field does not mean «somebody is reading» — it
+// means the reading belongs to the window that asked, so the same live entry answers both ways
+// depending on who asks. A window that is gone leaves its reader behind (main releases a session
+// only when that window's own `closed` event runs), and the window the app recreates is not its
+// owner: the reading is still alive and still listed, and it is not `mine`.
+it('answers mine: false for a reading another window started', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  const previous = h.window()
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: null, mine: true }])
+
+  // The window goes and the app recreates one, the way a closed window is followed by an `activate`.
+  h.windows.length = 0
+  h.events.activate()
+  expect(h.window()).not.toBe(previous)
+
+  // The reader is alive, so the entry is still listed — and it is not this window's.
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: null, mine: false }])
+  expect(h.sockets[0].closed).toBe(false)
+})
+
 // S7 (T4): a socket that died is not a reading. The stream keeps saying why it failed — the rail
 // needs that — but the heal must not read the dead handle as «somebody is still reading».
 it('drops a reader whose socket died, while the status stream still reports the failure', async () => {
   const h = await booted()
   const { session } = await h.start()
   await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
-  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42', mine: true }])
 
   // The vendor closed the socket: the reader is finished for good.
   h.sockets[0].emit('close', { code: 1006 })
@@ -376,15 +416,15 @@ it('lists a replaced-but-still-alive reading alongside the new one', async () =>
   const first = await h.start('paraiso.kawaiistore', 'first-ticket')
   await h.invoke('livefy:ingest-attach', { session: first.session, liveId: 'live-1' })
   h.appendStored(first.session, [{ event: 'chat', comment: 'hola' }])
-  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session: first.session, liveId: 'live-1' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session: first.session, liveId: 'live-1', mine: true }])
 
   const second = await h.start('otro.canal', 'second-ticket')
   await settle()
 
   // Both readings are alive, so both are listed: main does not stop the old reader on a new start.
   expect(await h.invoke('livefy:ingest-readers')).toEqual([
-    { session: first.session, liveId: 'live-1' },
-    { session: second.session, liveId: null },
+    { session: first.session, liveId: 'live-1', mine: true },
+    { session: second.session, liveId: null, mine: true },
   ])
   expect(h.sockets[0].closed).toBe(false)
   // What the first session wrote is still reported for the replay, beside the second one.
@@ -402,7 +442,7 @@ it('stops counting a reading the vendor ended', async () => {
   await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
   h.sockets[0].emit('open')
   await settle()
-  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42' }])
+  expect(await h.invoke('livefy:ingest-readers')).toEqual([{ session, liveId: 'live-42', mine: true }])
 
   // The vendor announces the end inside the stream. The frame goes out with the batch, so the
   // writer's ack is what lets the reader close the reading for good.

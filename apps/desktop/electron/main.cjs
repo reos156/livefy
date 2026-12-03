@@ -561,9 +561,18 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
   ipcMain.handle('livefy:ingest-readers', (event, ...args) => {
     requireRenderer(event)
     if (args.length) throw new Error('Denied')
+    const asking = BrowserWindow.fromWebContents(event.sender)
     return [...ingestEntries.values()]
       .filter(isLiveReader)
-      .map(entry => ({ session: entry.session, liveId: entry.liveId }))
+      // S1 (B4): `mine` says whether the entry belongs to the window that asked, which is how a
+      // remounted panel knows which reading it may adopt. It is additive: the answer is still the
+      // global «who is reading now» the rail's heal depends on (S5), and the healer ignores this.
+      // An entry adopted from disk after a restart has no owner, so it is never `mine`.
+      .map(entry => ({
+        session: entry.session,
+        liveId: entry.liveId,
+        mine: entry.owner !== null && entry.owner === asking,
+      }))
   })
   createWindow()
   app.on('activate', () => {
