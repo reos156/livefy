@@ -39,7 +39,8 @@ contextBridge.exposeInMainWorld('livefyIngest', {
   ack: request => ipcRenderer.invoke('livefy:ingest-ack', request),
   sessions: () => ipcRenderer.invoke('livefy:ingest-sessions'),
   // S7 (T4): the sessions main is reading with right now, which is what a freshly mounted panel
-  // asks before it decides a transmission has nobody behind it.
+  // asks before it decides a transmission has nobody behind it. B4 (S1): each entry's `mine` — the
+  // owner match main makes per entry — crosses this bridge untouched; it is pass-through, no logic.
   readers: () => ipcRenderer.invoke('livefy:ingest-readers'),
   onEvent: listener => {
     const forwards = INGEST_EVENTS.map(([channel, type]) => {
