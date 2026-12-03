@@ -430,6 +430,14 @@ function createReader(options = {}) {
       return
     }
     token = fresh.trim()
+    // S2 (issue #83): a stop that landed while this ticket was outstanding could not see a socket
+    // that did not exist yet, so it left `running` false with nothing to close. Building the socket
+    // now would dial the vendor and hand it to a reader that ignores every event (`alive` is false),
+    // with no reference left to close it: an open connection for the life of the process and a dial
+    // against the plan's allowance, for nothing. Nothing is built, and the status keeps saying what
+    // the stop said instead of claiming a connection that will never be read. One check is enough:
+    // between here and `socketFactory` there is no await, so nothing can stop the reader in between.
+    if (!running) return
     let current
     try {
       current = socketFactory(socketUrl(handle, token))
