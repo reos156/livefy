@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useLiveIngest, type LiveIngest } from './lib/ingest-client'
 import { clockOf, initialOf, liveFeedFunctions, nameOf, railStateOf, timelineRows, type RailRow, type RailUser } from './lib/live-feed'
 import { useLiveSurface } from './lib/live-surface'
+import { LIVE_WITHOUT_PRODUCTS, lineupFunctions } from './lib/product-api'
 import { liveStatusMessage } from './lib/shop-api'
 import type { LiveConnection, LiveStatusView } from './lib/shop-api'
 
@@ -30,6 +31,11 @@ export const connectionCopy: Record<LiveConnection, string> = {
 // operator reads. The renderer never builds or names a URL.
 const CHANNEL_PATTERN = /^(?=.*[A-Za-z0-9])[A-Za-z0-9._]{2,24}$/
 const CHANNEL_REASON_ID = 'live-channel-reason'
+// G1 (issue #84): the refusal of an open with an empty list is the one answer that lives in the viewer
+// instead of the strip, because it is what the operator sees where the live would be. The power control
+// points at this id while the refusal is shown.
+const LIVE_REFUSAL_ID = 'live-list-refusal'
+const LIVE_REFUSAL_TITLE = 'El live no abrió: la lista del live está vacía'
 // The channel belongs to the shop, so a missing or unusable one is a fact about the shop that
 // nothing on this screen can change: both sentences state it instead of asking for a value.
 const CHANNEL_MISSING = 'Esta tienda no tiene un canal de TikTok, así que el live no se puede abrir.'
@@ -99,6 +105,12 @@ export function useLiveControl(
   // and closing it stops it. The transmission is still marked through Convex, because the rail's
   // «La lectura está detenida» reads it from there.
   const stopReading = useMutation(liveFeedFunctions.stopReading)
+  // G1 (issue #84), S1/S2: what «hay productos» means — at least one product in the live's list, which
+  // is the list the Productos column paints and not the shop's catalogue. `lineup:current` answers the
+  // shop's prepared list with `liveId: null` while no live exists, which is exactly «the live's list»
+  // before a live exists. Convex dedupes, so this is the same subscription the column already made.
+  const lineup = useQuery(lineupFunctions.current)
+  const hasProducts = (lineup?.items.length ?? 0) > 0
   // S1: the channel arrives from the shop record. There is no setter, because no path in
   // this screen may name a different live than the one the shop declares (S6: the operator's
   // own TikTok account never takes part either).
@@ -111,6 +123,18 @@ export function useLiveControl(
   // broadcasting or before anything was asked. Both the refusal and the "could not check" note
   // ride the same reason row the power control points at.
   const [notice, setNotice] = useState<string | null>(null)
+  // The notice answers «¿se puede abrir ahora?», and that question belongs to the attempt: once the
+  // viewer is not mounted — the live was closed, or it ended on its own — there is nothing left to
+  // answer, and a sentence that stayed behind made the panel look like it never came back to the
+  // state it opens with. It is not cleared on the attempt itself: a check that answered `offline`
+  // never mounts, and its sentence is the whole explanation of why the live did not open.
+  useEffect(() => {
+    if (!status.mounted) setNotice(null)
+  }, [status.mounted])
+  // S1: the refusal of an open with an empty list. It is deliberately not `notice`: that one belongs
+  // to the broadcast check, and a refusal hanging off it would outlive its own reason. This one is
+  // born on the attempt and dies with the emptiness that produced it.
+  const [refused, setRefused] = useState(false)
   const problem = channelProblem(handle, verifiedAt, allowUnverified, reconnectRequired)
   // The bar paints the account only while it is proven: an unverified handle is not this shop's
   // channel, so showing it would name an account the panel refuses to open.
@@ -122,8 +146,25 @@ export function useLiveControl(
   // open is a channel main will accept.
   const canOpen = live.available && !problem && !status.mounted && !opening
 
+  // S1/T1: the refusal is cleared by the fact that made it — the query answering items again — and by
+  // nothing else, so it can never survive into a live that ended up mounted.
+  useEffect(() => {
+    if (hasProducts) setRefused(false)
+  }, [hasProducts])
+
   async function open(): Promise<boolean> {
     if (!canOpen) return false
+    // S1/S2: the control stays tappable on purpose — it is not a control switched off in silence — and
+    // the refusal is the whole answer: no surface is mounted and no reading starts.
+    //
+    // A list that has not answered yet is not an empty list: `lineup` is `undefined` until the query
+    // lands, and refusing there would name a motive nobody gave us. The attempt goes on and the
+    // server, which reads the prepared list itself, stays the backstop of the rule.
+    if (lineup !== undefined && !hasProducts) {
+      setRefused(true)
+      return false
+    }
+    setRefused(false)
     setOpening(true)
     try {
       const answer = await checkBroadcast()
@@ -177,7 +218,7 @@ export function useLiveControl(
     if (opened) void ingest.start()
   }
 
-  return { ...live, handle, requested, opening, problem, notice, canOpen, open, toggle, verified, named, ingest, testMode: allowUnverified && !verified }
+  return { ...live, handle, requested, opening, problem, notice, refused, canOpen, open, toggle, verified, named, ingest, testMode: allowUnverified && !verified }
 }
 
 export type LiveControl = ReturnType<typeof useLiveControl>
@@ -192,9 +233,13 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
   }
   // The explanation only exists while there is one to give, so the button never points at an
   // element that was not rendered. A blocking problem comes first: it is about the channel the
-  // shop declares, and the check never ran in that case.
-  const reason = live.problem ?? live.notice
-  const reasonId = reason ? CHANNEL_REASON_ID : undefined
+  // shop declares, and the check never ran in that case. G1 (issue #84): the refusal of an open with
+  // an empty list is the answer to the click the operator just made, and it is painted inside the
+  // viewer — the control describes that one while it is shown, so it says why it did not open and
+  // never announces a second copy of the same motive from the strip.
+  const reasonId = live.refused
+    ? LIVE_REFUSAL_ID
+    : live.problem ?? live.notice ? CHANNEL_REASON_ID : undefined
   // The channel that is open, or the one the shop declares while there is none. Both are the
   // shop's; the bar only ever reads it.
   const channel = live.requested ?? live.handle
@@ -237,9 +282,13 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
 // The live column is one card with two regions: the surface the guest paints over and the
 // comments below it. Retracting moves the surface out of the layout without unmounting the
 // guest, so the column can hand its height to the comments and give it back unchanged.
-export function LiveColumn({ live, liveConnection }: {
+export function LiveColumn({ live, liveConnection, onOpenProducts }: {
   live: LiveControl
   liveConnection: LiveConnection | null
+  // G1 (issue #84): the way to the catalogue, handed down by the panel exactly as the sidebar and the
+  // Productos column already receive it. The refusal's action reuses that one callback, so the live
+  // column knows no route and no second navigation is invented here.
+  onOpenProducts?: () => void
 }) {
   const { status, report, setVisible } = live
   // Session state, not persisted: the operator retracts the surface for the session, and a
@@ -331,27 +380,50 @@ export function LiveColumn({ live, liveConnection }: {
           aria-busy={status.state === 'loading' || undefined}
           className="grid min-h-40 flex-1 place-items-center overflow-hidden border border-dashed border-border bg-muted p-4 text-center"
         >
-          {/* Two shapes for the same idle viewer. Without an answer from the check it says what
-              connecting does; with one, the answer is the whole content — artboard 03: a warning
-              surface with its icon and title, no empty state repeated under it and no action of its
-              own, because the power control already is the retry. */}
-          {status.state === 'idle' && (live.notice
+          {/* G1 (issue #84), S1/S7: the attempt to open a live whose list is empty answers in the place
+              the live would paint — the same dashed frame the guest covers when it mounts — with the
+              motive, the step that fixes it and the way to that step. It comes before the check's own
+              answer because it is the answer to the click the operator just made, and the two never
+              paint together: one box, one sentence, one action. */}
+          {status.state === 'idle' && (live.refused
             ? <Alert
-              role="status"
+              id={LIVE_REFUSAL_ID}
+              role="alert"
               className="w-full items-start gap-y-1 border-warning/40 bg-warning/10 px-4 py-3"
             >
-              {/* Only the icon, the border and the tint carry the warning: the title stays in the
-                  foreground and the description in muted, which is what keeps the box readable. */}
-              {/* The warning triangle, not a prohibitory circle: the state is «nothing is on air»,
-                  not «this is forbidden», and the shape has to say so before the words do. */}
+              {/* The same tokens as the answer below: only the icon, the border and the tint carry the
+                  warning, and the title stays in the foreground so the box keeps being readable. */}
               <TriangleAlertIcon aria-hidden="true" className="text-warning" />
-              <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
-              <AlertDescription>{live.notice}</AlertDescription>
+              <AlertTitle>{LIVE_REFUSAL_TITLE}</AlertTitle>
+              {/* The one sentence of the rule (`LIVE_WITHOUT_PRODUCTS`), shared with the code the server
+                  refuses with: the viewer never words it a second time. */}
+              <AlertDescription>{LIVE_WITHOUT_PRODUCTS}</AlertDescription>
+              {/* The action at the foot, as the artboard draws it. Only when the panel handed the way
+                  there: a button that goes nowhere is worse than the sentence alone. */}
+              {onOpenProducts !== undefined && <Button
+                variant="outline"
+                size="sm"
+                className="col-span-full justify-self-center"
+                onClick={onOpenProducts}
+              >Ir al catálogo</Button>}
             </Alert>
-            : <div>
-              <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
-              <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
-            </div>)}
+            : live.notice
+              ? <Alert
+                role="status"
+                className="w-full items-start gap-y-1 border-warning/40 bg-warning/10 px-4 py-3"
+              >
+                {/* Only the icon, the border and the tint carry the warning: the title stays in the
+                    foreground and the description in muted, which is what keeps the box readable. */}
+                {/* The warning triangle, not a prohibitory circle: the state is «nothing is on air»,
+                    not «this is forbidden», and the shape has to say so before the words do. */}
+                <TriangleAlertIcon aria-hidden="true" className="text-warning" />
+                <AlertTitle>La cuenta no está transmitiendo</AlertTitle>
+                <AlertDescription>{live.notice}</AlertDescription>
+              </Alert>
+              : <div>
+                <p className="text-xs font-medium text-foreground">Ningún live conectado</p>
+                <p className="text-xs text-muted-foreground">Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</p>
+              </div>)}
         </div>
       </div>
       {/* No reader exists yet (the TikTools key answers 401), so the region states that

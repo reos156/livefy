@@ -79,10 +79,28 @@ export type ProductCode =
   // B1 (issue #82), S5: the product on offer in the live being read cannot be edited; it has to be
   // taken off offer first. The backend enforces it even when the screen never sends the request.
   | 'product-on-offer'
+  // G1 (issue #84), S3: the birth of a transmission is refused while the live's list is empty. It is
+  // spelled by `convex/liveIngestWrites.openTransmission` and not by the catalogue's rules, so it joins
+  // this closed set from outside `convex/lib/products.ts` like the code above.
+  | 'live-without-products'
 
 // `code` stays a plain string because the value arrives from the network; the lookup narrows it back
 // to the closed set at runtime.
 export type ProductValidationPayload = { code?: string; field?: string }
+
+/**
+ * The code `liveIngestWrites:openTransmission` refuses the birth of a live with (G1, issue #84, S3).
+ * It travels like every other refusal — a `ConvexError` payload — so the renderer translates one
+ * contract instead of reading a server sentence it was never meant to own.
+ */
+export const LIVE_WITHOUT_PRODUCTS_CODE = 'live-without-products'
+
+/**
+ * The sentence of that refusal (S5), and the one the viewer's alert paints (S1). It lives here, next
+ * to the code map that translates it, because there is exactly one wording of this rule: the notice
+ * inside the viewer and the refusal the reading's seam maps are the same words, never two copies.
+ */
+export const LIVE_WITHOUT_PRODUCTS = 'Sumá al menos un producto a la lista del live para poder abrirlo. Los productos del catálogo no cuentan hasta que estén en esa lista.'
 
 // Every sentence says what happened, what it means for the catalogue, and whether asking again is
 // safe: a refusal whose sentence leaves the operator pressing the button is not a refusal they can
@@ -102,11 +120,25 @@ const copy: Record<ProductCode, string> = {
   // B1 (issue #82), S5: the refusal names the exit the operator has, «Dejar de ofrecer», and says the
   // untouched row is still there — the same shape as the other sentences in this map.
   'product-on-offer': 'No podés editar el producto que está en la oferta. Dejá de ofrecerlo y volvé a intentar.',
+  // G1 (issue #84), S3: one sentence for the rule, exported above so the viewer's alert paints the
+  // same words the refusal is translated with.
+  'live-without-products': LIVE_WITHOUT_PRODUCTS,
 }
 
 /** The sentence one refusal is told with. */
 export function productMessage(code: ProductCode): string {
   return copy[code]
+}
+
+/**
+ * The sentence a refused start is told with (G1, issue #84, S3), or `null` when the rejection is
+ * anything else. The reading's seam — the `open` callback of `lib/ingest-client.ts` — maps only this
+ * one, so a missing channel, an unreachable deployment or a transmission the caller does not own keep
+ * reaching the panel exactly as they did before.
+ */
+export function liveStartRefusal(cause: unknown): string | null {
+  const code = (cause as { data?: ProductValidationPayload })?.data?.code
+  return code === LIVE_WITHOUT_PRODUCTS_CODE ? LIVE_WITHOUT_PRODUCTS : null
 }
 
 /** Turns a rejected mutation into the sentence the operator reads. */

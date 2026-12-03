@@ -7,81 +7,92 @@ import type { LineupView, ProductInput, ProductView } from './lib/product-api'
 // The column's failure copy, imported as the values they are: the refusal tests pin the sentence the
 // operator reads to the map that produces it, so a code added to the backend cannot silently read
 // as a generic fallback.
-import { lineupMessage, productMessage } from './lib/product-api'
+import { LIVE_WITHOUT_PRODUCTS, lineupMessage, productMessage } from './lib/product-api'
 
-const state = vi.hoisted(() => ({
-  stats: undefined as DashboardStats | undefined,
-  // What the stored shop records as its TikTok channel; `null` is a shop that has none.
-  shopHandle: 'mundokawaii' as string | null,
-  // When the channel was verified, or `null` for a shop that declared it but never proved it.
-  // Default verified, because the panel only opens a live for a proven channel.
-  shopVerifiedAt: 1_700_000_000_000 as number | null,
-  // The deployment key that lifts the verification gate for capture tests. Off unless a case says
-  // otherwise, because production must stay strict by default.
-  allowUnverified: false,
-  // T9: what `lives:checkStatus` answers on the next open. `null` stands for a check that throws,
-  // which is what an unreachable deployment looks like from the renderer.
-  check: { state: 'live' } as LiveStatusView | null,
-  // How many times the check ran, so a test can prove the panel asked before mounting.
-  checks: 0,
-  // Holds the answer open so the opening treatment can be read while the check is in flight.
-  gate: null as Promise<void> | null,
-  // T10: what the app-open re-read of the connection does on the next mount. `rechecks` counts the
-  // calls, `rejects` makes the action reject the way an unreachable deployment does, and `hold`
-  // keeps the answer in flight so the panel can be read while it waits.
-  rechecks: 0,
-  rejectsRecheck: false,
-  holdRecheck: null as Promise<void> | null,
-  // What the shop publishes about the last re-read: `true` means TikTok stopped accepting the
-  // account, which is a notice and never a gate.
-  shopReconnectRequired: false,
-  // S11: the currency the shop declares. It is the catalogue's money, so it is read here and never
-  // chosen in the form.
-  shopCurrency: 'COP' as string,
-  // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
-  feed: undefined as LiveFeed | undefined,
-  // Issue #59: how many times the power control asked to stop it.
-  stopReads: 0,
-  // Issue #60: how many times the main-process reader was asked for a socket.
-  ingestStarts: 0,
-  // S7 (T4): what `livefyIngest.readers()` answers. A session main is reading with is the only
-  // proof that the transmission still has a reader; an empty list is the only thing that
-  // licenses the stale-reading heal.
-  // B4 (S1): `mine` is main saying the entry belongs to the window that asked, which is the whole
-  // licence a remounted panel has to adopt it.
-  readers: [] as { session: string; liveId: string | null; mine: boolean }[],
-  // The reader query failing, which is an unknown answer and never «nobody is reading».
-  readersReject: false,
-  // An answer that is not a list at all: also unknown, never an empty list.
-  readersGarbage: false,
-  // Holds the reader query open so a test can read the heal while the answer is in flight.
-  holdReaders: null as Promise<void> | null,
-  // T6 (issue #60): the public write path the renderer uses for the reading. `opens` counts the
-  // transmissions it opened and `appends` keeps the batches, so a test can read what was written.
-  opens: 0,
-  appends: [] as { liveId: string; n: number; comments: unknown[]; events: unknown[] }[],
-  // P1 (issue #74): what `products:list` answers. `undefined` is the state before the query has
-  // answered — the column reads it only to tell an empty catalogue from an empty list (S5, S13) —
-  // so the default is a loaded, empty catalogue and the suite never waits for it.
-  products: [] as ProductView[] | undefined,
-  // P3 (issue #76), L3: what `lineup:current` answers. `undefined` is the state before the query has
-  // answered; `{ liveId: null, items: [] }` is the loaded answer of a shop with no live in progress.
-  // It is the list, not the catalogue: the column paints these items and nothing else (S2).
-  lineup: { liveId: null, items: [] } as LineupView | undefined,
-  // The three writes the column makes, recorded the way the rail records its own: a test proves the
-  // control asked, not that a deployment ran it. Each stub also mutates `products` the way the
-  // mutation would, so the next render reads the effect instead of a stale list.
-  creates: [] as ProductInput[],
-  // T2 (S2, S6): the row editor saves through the catalogue's own `products:update`, so the suite records
-  // that write the way it records the other three.
-  updates: [] as (ProductInput & { productId: string })[],
-  activations: [] as string[],
-  deactivations: [] as string[],
-  // The refusal the next catalogue write answers with, or `null` for a write that goes through.
-  productRejection: null as null | { on: 'create' | 'update' | 'activate' | 'deactivate'; code: string },
-  // Holds a create open so the pending state can be read while it is in flight.
-  holdProduct: null as Promise<void> | null,
-}))
+const state = vi.hoisted(() => {
+  // G1 (issue #84), S1: a live only opens with at least one product in its list, so the harness starts
+  // with the list an operator would have prepared — one product — and every opening case keeps proving
+  // what it proved before. A case that needs the list empty says so explicitly.
+  const openingLineup = (): LineupView => ({
+    liveId: null,
+    items: [{ productId: 'p-listed', name: 'Camisa de lino', description: '', priceMinor: 8_990_000, currency: 'COP', quantity: 3, active: false }],
+  })
+  return {
+    stats: undefined as DashboardStats | undefined,
+    // What the stored shop records as its TikTok channel; `null` is a shop that has none.
+    shopHandle: 'mundokawaii' as string | null,
+    // When the channel was verified, or `null` for a shop that declared it but never proved it.
+    // Default verified, because the panel only opens a live for a proven channel.
+    shopVerifiedAt: 1_700_000_000_000 as number | null,
+    // The deployment key that lifts the verification gate for capture tests. Off unless a case says
+    // otherwise, because production must stay strict by default.
+    allowUnverified: false,
+    // T9: what `lives:checkStatus` answers on the next open. `null` stands for a check that throws,
+    // which is what an unreachable deployment looks like from the renderer.
+    check: { state: 'live' } as LiveStatusView | null,
+    // How many times the check ran, so a test can prove the panel asked before mounting.
+    checks: 0,
+    // Holds the answer open so the opening treatment can be read while the check is in flight.
+    gate: null as Promise<void> | null,
+    // T10: what the app-open re-read of the connection does on the next mount. `rechecks` counts the
+    // calls, `rejects` makes the action reject the way an unreachable deployment does, and `hold`
+    // keeps the answer in flight so the panel can be read while it waits.
+    rechecks: 0,
+    rejectsRecheck: false,
+    holdRecheck: null as Promise<void> | null,
+    // What the shop publishes about the last re-read: `true` means TikTok stopped accepting the
+    // account, which is a notice and never a gate.
+    shopReconnectRequired: false,
+    // S11: the currency the shop declares. It is the catalogue's money, so it is read here and never
+    // chosen in the form.
+    shopCurrency: 'COP' as string,
+    // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
+    feed: undefined as LiveFeed | undefined,
+    // Issue #59: how many times the power control asked to stop it.
+    stopReads: 0,
+    // Issue #60: how many times the main-process reader was asked for a socket.
+    ingestStarts: 0,
+    // S7 (T4): what `livefyIngest.readers()` answers. A session main is reading with is the only
+    // proof that the transmission still has a reader; an empty list is the only thing that
+    // licenses the stale-reading heal.
+    // B4 (S1): `mine` is main saying the entry belongs to the window that asked, which is the whole
+    // licence a remounted panel has to adopt it.
+    readers: [] as { session: string; liveId: string | null; mine: boolean }[],
+    // The reader query failing, which is an unknown answer and never «nobody is reading».
+    readersReject: false,
+    // An answer that is not a list at all: also unknown, never an empty list.
+    readersGarbage: false,
+    // Holds the reader query open so a test can read the heal while the answer is in flight.
+    holdReaders: null as Promise<void> | null,
+    // T6 (issue #60): the public write path the renderer uses for the reading. `opens` counts the
+    // transmissions it opened and `appends` keeps the batches, so a test can read what was written.
+    opens: 0,
+    appends: [] as { liveId: string; n: number; comments: unknown[]; events: unknown[] }[],
+    // P1 (issue #74): what `products:list` answers. `undefined` is the state before the query has
+    // answered — the column reads it only to tell an empty catalogue from an empty list (S5, S13) —
+    // so the default is a loaded, empty catalogue and the suite never waits for it.
+    products: [] as ProductView[] | undefined,
+    // P3 (issue #76), L3: what `lineup:current` answers. `undefined` is the state before the query has
+    // answered; `{ liveId: null, items: [] }` is the loaded answer of a shop with no live in progress.
+    // It is the list, not the catalogue: the column paints these items and nothing else (S2).
+    // G1 (issue #84), S1: the answer a live needs to open — one product in the list — is the default.
+    openingLineup,
+    lineup: openingLineup() as LineupView | undefined,
+    // The three writes the column makes, recorded the way the rail records its own: a test proves the
+    // control asked, not that a deployment ran it. Each stub also mutates `products` the way the
+    // mutation would, so the next render reads the effect instead of a stale list.
+    creates: [] as ProductInput[],
+    // T2 (S2, S6): the row editor saves through the catalogue's own `products:update`, so the suite records
+    // that write the way it records the other three.
+    updates: [] as (ProductInput & { productId: string })[],
+    activations: [] as string[],
+    deactivations: [] as string[],
+    // The refusal the next catalogue write answers with, or `null` for a write that goes through.
+    productRejection: null as null | { on: 'create' | 'update' | 'activate' | 'deactivate'; code: string },
+    // Holds a create open so the pending state can be read while it is in flight.
+    holdProduct: null as Promise<void> | null,
+  }
+})
 
 // A local wall-clock time, built from its own components so the rail's `HH:mm` reads the same in any
 // timezone the suite runs in.
@@ -280,7 +291,7 @@ afterEach(() => {
     opens: 0,
     appends: [],
     products: [] as ProductView[] | undefined,
-    lineup: { liveId: null, items: [] } as LineupView | undefined,
+    lineup: state.openingLineup() as LineupView | undefined,
     creates: [],
     updates: [],
     activations: [],
@@ -823,6 +834,26 @@ describe('panel — the viewer only opens for a channel that is broadcasting', (
       expect(said).not.toContain('no está transmitiendo')
     })
   }
+
+  // Defecto reportado por el operador al terminar un live: el aviso del check quedaba pintado en el
+  // visor vacío, así que el panel no volvía al estado con el que abre la app. Ese aviso contesta «¿se
+  // puede abrir ahora?», y la pregunta caduca cuando el visor deja de estar montado.
+  it('returns to the initial viewer once the live is closed', async () => {
+    state.check = { state: 'unknown', reason: 'failed' }
+    renderWithSurface()
+
+    await open()
+    expect(screen.getByText(/No pudimos comprobar/)).toBeTruthy()
+
+    // El mismo control, ahora «Cerrar el live».
+    fireEvent.click(liveAction())
+    await act(async () => {})
+
+    expect(screen.queryByText(/No pudimos comprobar/)).toBeNull()
+    expect(screen.getByText('Ningún live conectado')).toBeTruthy()
+    // Y la tira no describe nada, porque no queda motivo que describir.
+    expect(reason()).toBeNull()
+  })
 
   it('mounts the viewer when the check itself throws', async () => {
     state.check = null
@@ -2586,10 +2617,14 @@ describe('panel — the products column', () => {
   } = {}) {
     state.stats = stats
     state.products = options.catalogue ?? items
-    state.lineup = lineupOf(items)
+    // G1 (issue #84), S1: un live no abre con la lista vacía, así que el arnés lo abre con un producto
+    // —lo que hace un operador— y recién después pinta la lista del caso. Así una lista que se vacía con
+    // el live abierto llega a la columna (S4) y cada caso sigue probando lo suyo.
+    state.lineup = lineupOf(items.length > 0 ? items : [{ ...catalogue()[0], productId: 'p-opening', active: false }])
     const view = renderWithSurface({ onOpenProducts: options.onOpenProducts })
     fireEvent.click(openLiveButton())
     await act(async () => {})
+    state.lineup = lineupOf(items)
     await act(async () => {
       view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', buffered: 0 })
     })
@@ -2844,6 +2879,9 @@ describe('panel — the products column', () => {
   it('says what an empty catalogue costs, with the copy of the feature', () => {
     state.stats = stats
     state.products = []
+    // G1 (issue #84): el caso es el catálogo vacío, así que la lista del live también lo está — el
+    // arnés abre con un producto para que los casos de apertura sigan probando lo que probaban.
+    state.lineup = { liveId: null, items: [] }
     render(<Panel onEditStore={() => {}} />)
 
     expect(screen.getByText('Nada se está ofreciendo')).toBeTruthy()
@@ -3086,6 +3124,8 @@ describe('panel — the products column', () => {
   it('keeps the quick create disabled outside a live and points at the catalogue', () => {
     state.stats = stats
     state.products = []
+    // G1 (issue #84): sin catálogo y sin lista, la invitación es crear el primero.
+    state.lineup = { liveId: null, items: [] }
     const onOpenProducts = vi.fn()
     render(<Panel onEditStore={() => {}} onOpenProducts={onOpenProducts} />)
 
@@ -3314,10 +3354,13 @@ describe('panel — the products column', () => {
     const onOpenProducts = vi.fn()
     state.stats = stats
     state.products = []
-    state.lineup = { liveId: 'live_1', items: [] }
+    // G1 (issue #84), S1: el live abre con un producto en la lista y se vacía después — con el live
+    // en curso eso no lo corta (S4), y la puerta de la columna es lo que este caso mira.
+    state.lineup = { liveId: 'live_1', items: [{ productId: 'p-opening', name: 'Camisa de lino', description: '', priceMinor: 8_990_000, currency: 'COP', quantity: 3, active: false }] }
     const view = renderWithSurface({ onOpenProducts })
     fireEvent.click(openLiveButton())
     await act(async () => {})
+    state.lineup = { liveId: 'live_1', items: [] }
     await act(async () => {
       view.ingest.emit({ channel: 'status', session: 's1', state: 'connecting', buffered: 0 })
     })
@@ -3517,5 +3560,128 @@ describe('panel — the rail is locked while a live reads', () => {
       expect(item.textContent).toContain(`${label}pronto`)
       expect(item.className).toContain('opacity-55')
     }
+  })
+})
+
+// G1 (issue #84), S1/S2/S5: con la lista del live vacía el control de encendido se puede tocar y no
+// abre — no es un control apagado en silencio ni una confirmación que deje seguir. El motivo se dibuja
+// en el visor, dentro del mismo marco punteado que tapa el invitado, y el control lo describe por
+// `aria-describedby`. La regla mira la lista del live y no el catálogo (S2): veinte productos cargados
+// con la lista vacía no habilitan la apertura.
+describe('panel — el live no abre con la lista del live vacía', () => {
+  // El elemento que el artboard dibuja dentro del marco punteado.
+  const REFUSAL = 'live-list-refusal'
+  const TITLE = 'El live no abrió: la lista del live está vacía'
+
+  /** Un producto del catálogo, para la mitad que S2 separa de la lista. */
+  const catalogued: ProductView = { productId: 'p-catalogued', name: 'Blusa oversize en lino', description: '', priceMinor: 8_990_000, currency: 'COP', quantity: 4, active: false }
+  /** El que sí habilita la apertura, cuando el caso necesita volver a la lista llena. */
+  const listed: ProductView = { productId: 'p-listed', name: 'Camisa de lino', description: '', priceMinor: 8_990_000, currency: 'COP', quantity: 3, active: false }
+
+  function refusal(): HTMLElement | null {
+    return document.getElementById(REFUSAL)
+  }
+
+  it('does not mount the surface and says why inside the viewer', async () => {
+    state.lineup = { liveId: null, items: [] }
+    // La acción del aviso reusa el camino al catálogo que el panel ya recibe (S3): el mismo callback
+    // de la barra lateral y de la columna Productos, sin inventar otra navegación.
+    const onOpenProducts = vi.fn()
+    const bridge = renderWithSurface({ onOpenProducts })
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    // S1: no abre — ni superficie ni lectura. El control no quedó deshabilitado.
+    expect(bridge.api.mount).not.toHaveBeenCalled()
+    expect(state.ingestStarts).toBe(0)
+    expect(openLiveButton().disabled).toBe(false)
+
+    // El aviso: role de alerta, el título y la frase de la dirección elegida, con el paso que arregla.
+    const box = refusal() as HTMLElement
+    expect(box).toBeTruthy()
+    expect(box.getAttribute('role')).toBe('alert')
+    expect(within(box).getByText(TITLE)).toBeTruthy()
+    expect(within(box).getByText(LIVE_WITHOUT_PRODUCTS)).toBeTruthy()
+    // Vive dentro del visor, no junto al control ni en la columna Productos.
+    expect(box.closest('#live-viewer')).toBeTruthy()
+    expect(box.closest('.border-dashed')).toBeTruthy()
+
+    // S3: y el paso que falta está a un toque, por el camino que la pantalla ya tenía.
+    fireEvent.click(within(box).getByRole('button', { name: 'Ir al catálogo' }))
+    expect(onOpenProducts).toHaveBeenCalledOnce()
+
+    // S1: el control describe el aviso que produjo su propio intento, y lo dice una sola vez.
+    const control = openLiveButton()
+    expect(control.getAttribute('aria-describedby')).toBe(REFUSAL)
+    expect(describedText(control)).toContain(TITLE)
+    expect(describedText(control)).toContain(LIVE_WITHOUT_PRODUCTS)
+  })
+
+  // S2: «hay productos» es al menos uno en la lista del live. El catálogo cargado no es la lista.
+  // G1 (S1): mientras la lista no contestó, «no sé» no es «no hay». El intento sigue su curso y el
+  // servidor, que lee la lista preparada por su cuenta, es el respaldo de la regla: negarse acá
+  // inventaría un motivo que la consulta todavía no dio.
+  it('does not refuse while the live list has not answered', async () => {
+    state.lineup = undefined
+    const bridge = renderWithSurface({ feed: NO_LIVE })
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    expect(bridge.api.mount).toHaveBeenCalled()
+    expect(state.ingestStarts).toBe(1)
+    expect(refusal()).toBeNull()
+  })
+
+  it('refuses with a loaded catalogue, because the catalogue is not the list', async () => {
+    state.products = [catalogued, { ...catalogued, productId: 'p-catalogued-2', name: 'Jean mom fit tiro alto' }]
+    state.lineup = { liveId: null, items: [] }
+    const bridge = renderWithSurface()
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    expect(bridge.api.mount).not.toHaveBeenCalled()
+    expect(state.ingestStarts).toBe(0)
+    expect(within(refusal() as HTMLElement).getByText(LIVE_WITHOUT_PRODUCTS)).toBeTruthy()
+    // Y la lista de la columna sigue siendo la del live, sin caer al catálogo.
+    expect(screen.getByText('La lista de este live está vacía: sumá productos desde el catálogo.')).toBeTruthy()
+  })
+
+  // El arnés abre con un producto en la lista: el mismo toque abre como antes, sin aviso de por medio.
+  it('opens exactly as before once the list has a product', async () => {
+    const bridge = renderWithSurface()
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    expect(refusal()).toBeNull()
+  })
+
+  // El aviso se apaga cuando el operador suma un producto: la consulta que lo decidió es la misma
+  // que lo limpia, y no queda pegado a un live que nunca llegó a abrirse.
+  it('clears the refusal as soon as the list has a product again', async () => {
+    state.lineup = { liveId: null, items: [] }
+    const bridge = renderWithSurface()
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(refusal()).toBeTruthy()
+
+    // La lista contesta un ítem: el motivo ya no existe. La consulta la lee el hook del panel, así que
+    // lo que el mock necesita es un repintado del panel — en la app lo hace la propia suscripción.
+    state.lineup = { liveId: null, items: [listed] }
+    fireEvent.click(screen.getByRole('button', { name: 'Cambiar a tema oscuro' }))
+    await act(async () => {})
+
+    expect(refusal()).toBeNull()
+    expect(openLiveButton().getAttribute('aria-describedby')).toBeNull()
+    // Y no sobrevive al live: el mismo toque, ahora con la lista cargada, abre sin aviso de por medio.
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
+    expect(refusal()).toBeNull()
   })
 })

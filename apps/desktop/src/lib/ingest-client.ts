@@ -21,6 +21,7 @@ import {
   type IngestTicket,
   type IngestWrite,
 } from './ingest-bridge'
+import { liveStartRefusal } from './product-api'
 
 // The three server functions, named as the deployment defines them. None of them takes a shop: the
 // shop travels from the authenticated identity on the server, which is what keeps a renderer from
@@ -84,7 +85,19 @@ export function useLiveIngest(): LiveIngest {
     if (transport === undefined) return null
     return createIngestBridge({
       transport,
-      open: async ({ roomId }) => await latest.current.openLive({ roomId }),
+      // G1 (issue #84), S3: the server refuses the birth of a live whose list is empty, and the
+      // sentence that refusal is told with is the renderer's (`LIVE_WITHOUT_PRODUCTS`), never the
+      // deployment's message. Only that one code is mapped: every other cause is rethrown as it
+      // arrived, so a missing channel or an unreachable deployment reads exactly as it did.
+      open: async ({ roomId }) => {
+        try {
+          return await latest.current.openLive({ roomId })
+        } catch (cause) {
+          const refusal = liveStartRefusal(cause)
+          if (refusal === null) throw cause
+          throw new Error(refusal)
+        }
+      },
       // Whatever the writer answers is the bridge's business only; the ack is what matters.
       append: async args => await latest.current.appendBatch(args),
       // The vendor announced the end: the transmission is marked, which is what the rail reads to

@@ -1,0 +1,28 @@
+{
+  "title": "Panel del operador — el live no abre con la lista del live vacía",
+  "brief": "Salvaguarda de apertura (issue #84, G1): con la lista del live vacía, el control de encendido se puede tocar, el live no abre y el panel dice por qué, nombrando el paso — sumar al menos un producto a la lista del live. «Hay productos» es al menos un ítem cargado en la lista del live, se esté ofreciendo o no: veinte productos en el catálogo de la tienda con la lista vacía no habilitan la apertura. Las tres direcciones muestran el intento ya hecho sobre el panel de tres secciones ya aceptado (Mundo Kawaii, @mundokawaii, columna del live, Productos y Leads), con el tema claro, los tokens de design/system.md y las primitivas instaladas, y difieren sólo en dónde vive el aviso: la fila de motivo que el control ya describe, el visor del live o la columna Productos. El control nunca está deshabilitado y nunca es una confirmación que deje seguir.",
+  "feature": "odd/tasks/live-sin-productos.md",
+  "artboards": [
+    {
+      "file": "01-aviso-junto-al-control.html",
+      "title": "El aviso junto al control",
+      "tradeoff": "La frase ocupa la fila de motivo de la columna del live, que es la que el control ya describe con aria-describedby y el mismo lugar donde hoy habla el problema del canal: el panel conserva su estructura de tres secciones y el motivo queda a un renglón del control, con el triángulo en --warning y el texto en --foreground. Costo: comparte fila con el motivo del canal y se puede leer como un aviso más; la fila es compacta, no lleva acción propia, y la puerta al catálogo queda sólo en la columna de al lado.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "02-aviso-en-el-visor.html",
+      "title": "El aviso en el visor",
+      "tradeoff": "El motivo ocupa la superficie donde iría el live, con el mismo marco punteado del invitado, título, frase y la acción directa al catálogo: es imposible pasarlo por alto y desarma la expectativa de que el live está por abrir. Costo: toma de rehén la superficie del live por algo que no es el live, y el control de retraer se lleva el aviso — retraído no queda nada en pantalla que diga por qué no abrió.",
+      "width": 1440,
+      "height": 900
+    },
+    {
+      "file": "03-aviso-en-la-lista.html",
+      "title": "El aviso en la lista",
+      "tradeoff": "El motivo y el paso viven en la columna Productos, donde está el arreglo, y la columna entera se marca en --warning: el control de encendido lleva el mismo triángulo en su esquina y describe esa frase con aria-describedby, así que el vínculo entre el intento y la lista es visible y también accesible, y el visor queda libre. Costo: quien mira el control puede no mirar la columna, y el aviso depende de que el operador siga la marca hasta el medio del panel; además la columna pierde las dos frases genéricas del estado vacío.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}
