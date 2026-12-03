@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "02-aviso-en-el-visor.html",
+  "handoffs": {
+    "02-aviso-en-el-visor.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-03T04:24:37.665Z",
+      "startedAt": "2026-12-03T04:24:45.250Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/live-sin-productos.md",
+      "note": "Empezando: mapeo del artboard a los primitivos y a la lista del live, y el rechazo en el servidor."
+    }
+  }
+}

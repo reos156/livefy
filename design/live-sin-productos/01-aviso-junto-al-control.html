@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>Dirección 01 — El aviso junto al control</title>
+<style>
+  /* Tokens de design/system.md (tema claro, apps/desktop/src/styles.css). --warning es el par claro
+     del token que el visor ya usa para una advertencia: 4,98:1 sobre --card. */
+  :root {
+    --background: oklch(1.0000 0 0); --foreground: oklch(0.2850 0 0); --card: oklch(1.0000 0 0);
+    --card-foreground: oklch(0.2850 0 0); --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0); --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392); --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0); --accent: oklch(0.9353 0.1021 109.4248);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --warning: oklch(0.5500 0.1400 70.0000); --destructive: oklch(0.5771 0.2152 27.3250);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; background: var(--background); color: var(--foreground);
+    font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size: 13px; line-height: 1.45; overflow: hidden; }
+  h1, h2, h3, p { margin: 0; }
+  /* El foco visible del proyecto (styles.css, «Focus»): contorno en --foreground y halo lima.
+     El lima solo es 1,17:1 sobre la tarjeta clara, así que nunca es la única señal. */
+  :focus-visible { outline: 2px solid var(--foreground); outline-offset: 3px; box-shadow: 0 0 0 3px var(--ring); }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition: none !important; animation: none !important; }
+  }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  /* ---------- shell ---------- */
+  .shell { display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
+  aside.side { border-right: 1px solid var(--border); background: var(--card);
+    padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
+  .brand { display: flex; align-items: center; gap: 9px; padding: 2px 6px 14px; }
+  .mark { width: 28px; height: 28px; border-radius: 9px; background: var(--primary);
+    color: var(--primary-foreground); display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+  .brand strong { font-size: 13.5px; }
+  .brand .icon-btn { margin-left: auto; }
+  nav { display: flex; flex-direction: column; gap: 2px; }
+  .nav-item { display: flex; align-items: center; gap: 9px; padding: 7px 9px; border-radius: 8px;
+    color: var(--muted-foreground); font-size: 12.5px; text-decoration: none; }
+  .nav-item svg { width: 15px; height: 15px; flex: none; }
+  .nav-item[aria-current="page"] { background: var(--muted); color: var(--foreground); font-weight: 600; }
+  .sp { flex: 1; }
+
+  .icon-btn { display: inline-grid; place-items: center; width: 26px; height: 26px; border-radius: 7px;
+    border: 1px solid transparent; background: transparent; color: var(--muted-foreground); cursor: pointer;
+    padding: 0; flex: none; }
+  .icon-btn:hover { background: var(--muted); color: var(--foreground); }
+  .icon-btn svg { width: 15px; height: 15px; }
+
+  .main { display: flex; flex-direction: column; min-width: 0; height: 100vh; }
+
+  /* ---------- barra superior: tienda, canal y el control de encendido ---------- */
+  header.top { display: flex; align-items: center; gap: 10px; padding: 9px 16px;
+    border-bottom: 1px solid var(--border); background: var(--card); flex: none; }
+  .shop { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; font-size: 13.5px; }
+  .shop svg { width: 16px; height: 16px; color: var(--muted-foreground); }
+  .vr { width: 1px; align-self: stretch; background: var(--border); flex: none; }
+  .channel { display: inline-flex; align-items: center; gap: 7px; }
+  .at { color: var(--muted-foreground); font-size: 12.5px; }
+  .handle { font-size: 12.5px; font-weight: 500; }
+  /* El control de encendido del panel: ícono, borde, y el nombre y el estado en los atributos.
+     No está deshabilitado: se toca y no abre, que es la regla de la salvaguarda. */
+  .power { display: grid; place-items: center; width: 29px; height: 29px; border-radius: 8px;
+    border: 1px solid var(--input); background: transparent; color: var(--foreground);
+    cursor: pointer; padding: 0; flex: none; }
+  .power:hover { background: var(--muted); }
+  .power svg { width: 15px; height: 15px; }
+  /* El foco del teclado quedó en el control después del intento; se dibuja con el mismo anillo
+     que :focus-visible para que la captura muestre el estado real. */
+  .power[data-focused="true"] { outline: 2px solid var(--foreground); outline-offset: 3px;
+    box-shadow: 0 0 0 3px var(--ring); }
+
+  button.b { height: 29px; padding: 0 11px; border-radius: 8px; font: inherit; font-size: 11.5px;
+    font-weight: 600; border: 1px solid transparent; background: var(--primary);
+    color: var(--primary-foreground); cursor: pointer; white-space: nowrap; }
+  button.g { background: transparent; border-color: var(--border); color: var(--foreground); font-weight: 500; }
+  button.g:disabled { opacity: .45; cursor: not-allowed; }
+  button.link { background: none; border: 0; padding: 0; font: inherit; font-size: 11px;
+    font-weight: 500; color: var(--foreground); text-decoration: underline; text-underline-offset: 3px;
+    cursor: pointer; }
+
+  .badge { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border);
+    border-radius: 999px; padding: 3px 10px; font-size: 11.5px; color: var(--muted-foreground); white-space: nowrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted-foreground); flex: none; }
+  .dot.off { background: var(--destructive); }
+
+  /* ---------- tablero de tres secciones ---------- */
+  .board { flex: 1; min-height: 0; display: grid;
+    grid-template-columns: 434px 10px 300px 10px 1fr; padding: 14px 16px 16px; }
+  .col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .card { border: 1px solid var(--border); border-radius: 12px; background: var(--card);
+    display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  .card > header { display: flex; align-items: center; gap: 7px; padding: 9px 12px;
+    border-bottom: 1px solid var(--border); flex: none; }
+  .card > header h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted-foreground); font-weight: 600; }
+  .card > .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+  .rail { display: grid; place-items: center; }
+  .rail span { width: 1px; height: 100%; background: var(--border); }
+  .count { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+
+  /* ---------- la columna del live: una sola tarjeta, dos regiones ---------- */
+  .live-card { flex: 1; }
+  .viewer { flex: 1 1 52%; display: flex; flex-direction: column; gap: 8px; padding: 10px;
+    min-height: 0; border-bottom: 1px solid var(--border); }
+  /* La fila de motivo: el mismo lugar donde hoy habla el problema del canal. El control de
+     encendido la apunta con aria-describedby, así que el motivo también es texto, no un atributo. */
+  .reason { display: flex; align-items: flex-start; gap: 7px; flex: none;
+    padding: 6px 9px; border-radius: 9px; font-size: 11.5px; line-height: 1.4;
+    border: 1px solid color-mix(in oklab, var(--warning) 40%, var(--border));
+    background: color-mix(in oklab, var(--warning) 10%, var(--card));
+    color: var(--foreground); }
+  .reason svg { width: 13px; height: 13px; flex: none; margin-top: 1px; color: var(--warning); }
+  .reason b { font-weight: 600; }
+  .well { flex: 1; min-height: 0; border: 1px dashed var(--border); border-radius: 9px;
+    background: var(--muted); display: grid; place-items: center; text-align: center; padding: 16px;
+    color: var(--muted-foreground); font-size: 11.5px; }
+  .well-frame { display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 34ch; }
+  .well-frame svg { width: 24px; height: 24px; color: var(--muted-foreground); }
+  .well-frame strong { display: block; color: var(--foreground); font-size: 12px; font-weight: 600; }
+
+  .comments { flex: 1 1 48%; display: flex; flex-direction: column; min-height: 0; }
+  .comments-head { display: flex; align-items: center; gap: 7px; padding: 8px 12px 0; flex: none; }
+  .comments-head h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .05em;
+    color: var(--muted-foreground); font-weight: 600; }
+  .rail-note { flex: 1; min-height: 0; margin: 8px 12px 10px; border: 1px dashed var(--border);
+    border-radius: 9px; background: var(--muted); display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 5px; padding: 14px; text-align: center;
+    font-size: 11.5px; color: var(--muted-foreground); }
+  .rail-note svg { width: 15px; height: 15px; color: var(--muted-foreground); }
+  .rail-note strong { color: var(--foreground); font-size: 12px; font-weight: 600; }
+  .rail-note span { max-width: 34ch; }
+
+  /* retraído: el visor se va y los comentarios toman el alto de la columna */
+  .live-card[data-collapsed="true"] .viewer { display: none; }
+  .live-card[data-collapsed="true"] .comments { flex: 1 1 auto; }
+  .live-card[data-collapsed="true"] #retract svg { transform: rotate(180deg); }
+
+  /* ---------- columna Productos: la lista del live, hoy vacía ---------- */
+  .empty-offer { border: 1px dashed var(--border); border-radius: 9px; background: var(--muted);
+    padding: 16px 12px; display: flex; flex-direction: column; align-items: center; gap: 5px; text-align: center; }
+  .empty-offer .t { color: var(--foreground); font-size: 12px; font-weight: 600; }
+  .empty-offer .h, .empty-offer .s { font-size: 11.5px; color: var(--muted-foreground); max-width: 34ch; }
+  .hint { font-size: 10.5px; color: var(--muted-foreground); }
+
+  /* ---------- columna Leads ---------- */
+  table { width: 100%; border-collapse: collapse; font-size: 11px; }
+  th { text-align: left; font-weight: 600; padding: 0 6px 7px 0; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  .empty { flex: 1; border: 1px dashed var(--border); border-radius: 9px; background: var(--muted);
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px;
+    text-align: center; padding: 16px; font-size: 11.5px; color: var(--muted-foreground); }
+  .empty strong { color: var(--foreground); font-size: 12px; font-weight: 600; }
+  .empty span { max-width: 34ch; }
+
+  @media (prefers-reduced-motion: no-preference) {
+    #retract svg { transition: transform .18s ease; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="side" id="side" aria-label="Principal">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">L</span><strong>Livefy</strong>
+      <button class="icon-btn" type="button" aria-label="Contraer barra lateral" aria-expanded="true" aria-controls="side">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m11 17-5-5 5-5"/><path d="m18 17-5-5 5-5"/></svg>
+      </button>
+    </div>
+    <nav aria-label="Secciones">
+      <a class="nav-item" href="#" aria-current="page">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+        Panel
+      </a>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/></svg>
+        Leads
+      </a>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+        Productos
+      </a>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        Tienda
+      </a>
+    </nav>
+    <span class="sp"></span>
+    <a class="nav-item" href="#">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V22a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 20.4l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 3.6V3a2 2 0 1 1 4 0v.1A1.7 1.7 0 0 0 16.9 4.6l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H22a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+      Ajustes
+    </a>
+  </aside>
+
+  <div class="main">
+    <header class="top">
+      <span class="shop">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9h18v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1Z"/><path d="M3 9 5 3h14l2 6"/><path d="M9 21v-6h6v6"/></svg>
+        Mundo Kawaii
+      </span>
+      <span class="vr" aria-hidden="true"></span>
+      <div class="channel">
+        <p class="handle"><span class="at" aria-hidden="true">@</span>mundokawaii</p>
+        <button class="power" type="button" data-focused="true" aria-pressed="false"
+          aria-label="Abrir el live" aria-describedby="live-list-refusal">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v9"/><path d="M6.6 6.6a8 8 0 1 0 10.8 0"/></svg>
+        </button>
+      </div>
+      <span class="sp"></span>
+      <span class="badge"><span class="dot off" aria-hidden="true"></span>Desconectado</span>
+      <button class="icon-btn" type="button" aria-label="Cambiar a tema oscuro" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      </button>
+      <button class="icon-btn" type="button" aria-label="Cuenta">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M6 21v-1a6 6 0 0 1 12 0v1"/></svg>
+      </button>
+    </header>
+
+    <main class="board" aria-labelledby="workspace-title">
+      <h1 id="workspace-title" class="sr">Panel de Mundo Kawaii</h1>
+
+      <div class="col">
+        <section class="card live-card" id="live-card" data-collapsed="false" aria-labelledby="live-title">
+          <header>
+            <h2 id="live-title">Live de TikTok</h2>
+            <span class="sp"></span>
+            <button class="icon-btn" type="button" id="retract" aria-expanded="true" aria-controls="viewer" aria-label="Retraer el live">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m7 15 5 5 5-5"/><path d="m7 9 5 5 5-5"/></svg>
+            </button>
+          </header>
+
+          <div class="viewer" id="viewer" role="region" aria-label="Superficie del live de TikTok">
+            <!-- La fila de motivo, en el mismo lugar donde hoy habla el problema del canal. -->
+            <p class="reason" id="live-list-refusal" role="alert">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>
+              <span><b>El live no abrió: la lista del live está vacía.</b> Sumá al menos un producto a la lista del live para poder abrirlo.</span>
+            </p>
+            <div class="well">
+              <p class="well-frame">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8"/><path d="M12 18v3"/></svg>
+                <strong>Ningún live conectado</strong>
+                <span>Al conectar, el live se abre en una superficie aislada; la recepción de sus eventos —comentarios, regalos y espectadores— llega en la próxima etapa.</span>
+              </p>
+            </div>
+          </div>
+
+          <div class="comments">
+            <div class="comments-head"><h3 id="comments-title">Comentarios</h3></div>
+            <div class="rail-note" role="status" aria-labelledby="comments-title">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M4.9 19.1a10 10 0 0 1 0-14.2"/><path d="M19.1 4.9a10 10 0 0 1 0 14.2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4"/></svg>
+              <strong>La tienda no está transmitiendo</strong>
+              <span>Cuando empieces un live, los comentarios aparecen acá solos.</span>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="rail" aria-hidden="true"><span></span></div>
+
+      <section class="card" aria-labelledby="prod-title">
+        <header>
+          <h2 id="prod-title">Productos</h2>
+          <span class="sp"></span>
+          <button class="b g" type="button" disabled aria-describedby="product-create-gate">Crear</button>
+        </header>
+        <div class="body">
+          <!-- La frase que el control «Crear» describe cuando está inerte; la tarjeta vacía ya
+               lleva la puerta al catálogo, así que no se repite a la vista. -->
+          <p id="product-create-gate" class="sr">Los productos se administran en el catálogo. Crear desde acá se activa cuando hay un live conectado y leyendo.</p>
+          <div class="empty-offer">
+            <p class="t">Nada se está ofreciendo</p>
+            <p class="h">Un live sin producto activo no avisa a los leads de ningún cambio.</p>
+            <p class="s">La lista de este live está vacía: sumá productos desde el catálogo.</p>
+            <button class="link" type="button">Ir al catálogo</button>
+          </div>
+        </div>
+      </section>
+
+      <div class="rail" aria-hidden="true"><span></span></div>
+
+      <section class="card" aria-labelledby="leads-title">
+        <header>
+          <h2 id="leads-title">Leads</h2>
+          <span class="sp"></span>
+          <span class="count">0 en el live</span>
+        </header>
+        <div class="body">
+          <table>
+            <thead><tr><th scope="col">Handle</th><th scope="col">WhatsApp</th><th scope="col">Estado</th><th scope="col">Ítems</th><th scope="col">Total</th><th scope="col">Última</th></tr></thead>
+          </table>
+          <div class="empty">
+            <strong>Sin leads todavía</strong>
+            <span>Entran en tiempo real. El comprobante se valida o rechaza en esta columna.</span>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+  (function () {
+    var card = document.getElementById('live-card');
+    var btn = document.getElementById('retract');
+    btn.addEventListener('click', function () {
+      var next = card.getAttribute('data-collapsed') !== 'true';
+      card.setAttribute('data-collapsed', String(next));
+      btn.setAttribute('aria-expanded', String(!next));
+      btn.setAttribute('aria-label', next ? 'Mostrar el live' : 'Retraer el live');
+    });
+  })();
+</script>
+</body>
+</html>
