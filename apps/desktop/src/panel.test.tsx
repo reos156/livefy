@@ -1913,6 +1913,34 @@ describe('panel — the live card regions', () => {
     expect(state.stopReads).toBe(0)
   })
 
+  // B3 (S1): the release belongs to the transition into the end, not to the mount. A panel that
+  // mounted on a live that was already over has spent nothing: the live the operator opens later
+  // in that same mount still has to be let go when it ends.
+  //
+  // Main reports a reading of its own, so the stale-reading heal (S3) stays out of the way: this
+  // test is about the release, and `state.stopReads` would otherwise count the heal's own write.
+  it('stops a live that ends after the mount began on an older one', async () => {
+    state.stopReads = 0
+    state.readers = [{ session: 's1', liveId: 'live_1' }]
+    const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    await act(async () => {})
+    expect(ingest.api.stop).not.toHaveBeenCalled()
+
+    state.feed = readingFeed({ live: liveOf({ status: 'connected' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(ingest.api.start).toHaveBeenCalledTimes(1)
+
+    state.feed = readingFeed({ live: liveOf({ status: 'ended', endedAt: at(21, 5) }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+
+    expect(ingest.api.stop).toHaveBeenCalledTimes(1)
+    expect(state.stopReads).toBe(0)
+  })
+
   // Issue #60: the reading starts with the power control and nowhere else. A panel that merely
   // mounted has no viewer open, so nothing may open a socket — and there is no Convex action left
   // that could read a live behind the operator's back.

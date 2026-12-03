@@ -507,12 +507,18 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // The transmission is deliberately left alone: its end is already written in the feed, and
   // marking it again would invent a stop nobody asked for. A bridge that was remounted after the
   // reading started owns no session, so this is a no-op there instead of a blind close.
-  const over = useRef(false)
+  //
+  // The claim is per end and not per mount: the release belongs to the transition into the end, so
+  // a mount that begins on a live already over spends nothing, and the live the operator opens
+  // later in that same mount is still let go when it ends.
+  const lastFeedStatus = useRef<string | undefined>(undefined)
   const stopIngest = ingest.stop
   useEffect(() => {
-    if (over.current) return
+    if (feedStatus === undefined) return
+    const previous = lastFeedStatus.current
+    lastFeedStatus.current = feedStatus
     if (feedStatus !== 'ended' && feedStatus !== 'disconnected') return
-    over.current = true
+    if (previous === 'ended' || previous === 'disconnected') return
     void stopIngest().catch(() => undefined)
   }, [feedStatus, stopIngest])
 

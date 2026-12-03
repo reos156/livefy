@@ -4,7 +4,7 @@ Feature de #90. Rama `fix/ingest-socket-map`, cortada de `https-origin/main` en 
 
 ## Specs
 
-**S1.** Cuando el feed dice que la transmisión terminó —`status: 'ended'`, o `'disconnected'`, que es el `stopped` del riel (`src/lib/live-feed.ts:147`)—, esta ventana suelta la lectura que todavía tiene. Hoy el riel pinta el final y el socket sigue abierto: los únicos cierres locales son el frame `streamEnd`, el close del vendor y el control de encendido. Se detiene **una vez por montaje**, y **no** se marca la transmisión: el final ya está escrito en el feed y marcarla de nuevo inventaría una detención que nadie pidió.
+**S1.** Cuando el feed dice que la transmisión terminó —`status: 'ended'`, o `'disconnected'`, que es el `stopped` del riel (`src/lib/live-feed.ts:147`)—, esta ventana suelta la lectura que todavía tiene. Hoy el riel pinta el final y el socket sigue abierto: los únicos cierres locales son el frame `streamEnd`, el close del vendor y el control de encendido. Se detiene **una vez por transición al final**, no una vez por montaje: el reclamo pertenece al paso al final, así que un panel que arranca sobre un live ya terminado no gasta nada y todavía suelta el live que termine más tarde en ese mismo montaje. Y **no** se marca la transmisión: el final ya está escrito en el feed y marcarla de nuevo inventaría una detención que nadie pidió.
 
 **S2.** Un panel que nunca abrió un live no emite ningún `stop` al main process. El `stop` del bridge sobre una sesión que no existe es un no-op (el puente arranca sin `current`), y ningún canal IPC se llama en vano.
 
