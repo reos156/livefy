@@ -1,0 +1,13 @@
+{
+  "title": "Tooltip del riel bloqueado durante el live",
+  "brief": "El panel aprobado en design/riel-bloqueado-dialogo/01-riel-bloqueado.html, sin cambios, con una sola diferencia: la razón por la que «Productos» no se puede abrir ya no sale del `title` nativo del navegador —una caja blanca del sistema operativo que ignora el tema— sino del ítem de registro shadcn `tooltip`, construido sobre @base-ui/react/tooltip. El globo se ancla al ítem apagado del riel de 56px, abre hacia la derecha 8px después del ítem, queda centrado en vertical y flota por encima del contenido del panel. Su superficie es la invertida por defecto del registro —clara, con texto oscuro— y su única línea es «No disponible durante el live».",
+  "artboards": [
+    {
+      "file": "01-tooltip-en-el-riel.html",
+      "title": "El globo claro del primitivo sobre «Productos», en el riel bloqueado",
+      "tradeoff": "El globo usa la superficie invertida por defecto del registro —`bg-foreground text-background`—, así que sobre este panel oscuro se lee como una ficha clara: es el primitivo real y el operador ve lo que va a ver en la app, pero el globo pesa más que el ítem que explica y su sombra oscura casi no lo separa del panel. Un tinte oscuro puesto en el call-site igualaría el panel y se leería como una nota del lugar, a costa de apartarse del ítem de registro y de necesitar una variante que hoy no existe.",
+      "width": 1440,
+      "height": 900
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { DashboardStats, LiveStatusView } from './lib/shop-api'
 import type { LiveFeed } from './lib/live-feed'
 import type { LineupView, ProductInput, ProductView } from './lib/product-api'
@@ -512,7 +512,11 @@ describe('panel — dashboard chrome', () => {
     expect(within(sidebar).queryByText('Leads')).toBeNull()
     expect(within(sidebar).queryByText('Operación')).toBeNull()
     for (const name of ['Panel', 'Leads', 'Ventas', 'Productos', 'Tienda']) {
-      expect(within(sidebar).getByRole('button', { name })).toBeTruthy()
+      const item = within(sidebar).getByRole('button', { name })
+      expect(item).toBeTruthy()
+      // The icon-only rail still owes each item its name on hover, and it says it with the primitive's
+      // bubble now: no `title` is left to paint an OS box outside the theme.
+      expect(item.getAttribute('title')).toBeNull()
     }
 
     fireEvent.click(within(sidebar).getByRole('button', { name: 'Expandir barra lateral' }))
@@ -1075,6 +1079,29 @@ describe('panel — the draggable distribution', () => {
     ])
   })
 
+  // The grip's hint was the native `title` on the rail; it is the primitive's bubble now, opened from
+  // the rail's own focus stop, and the same sentence stays the rail's description so the keyboard
+  // reaches it without the bubble being the only place it lives.
+  it('explains the grip in a themed bubble instead of a native title', async () => {
+    state.stats = stats
+    render(<Panel onEditStore={() => {}} />)
+
+    const grip = productsRail()
+    const hint = 'Arrastrá o usá las flechas (16 px, Shift 48 px) para ajustar el ancho'
+    expect(grip.getAttribute('title')).toBeNull()
+    expect(describedText(grip)).toBe(hint)
+
+    grip.focus()
+    const bubble = await waitFor(() => {
+      const found = document.querySelector('[data-slot="tooltip-content"]')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+
+    expect(bubble.textContent).toBe(hint)
+    expect(bubble.className).toContain('bg-foreground')
+  })
+
   // The boundary between Live and Products keeps its 10 px track and draws a line, but it is
   // not a control: no role, no focus stop, no resize cursor and no grip to grab.
   it('leaves the live boundary as a static rail with nothing to operate', () => {
@@ -1423,6 +1450,25 @@ describe('panel — the live card regions', () => {
     expect(regions).toHaveLength(2)
     expect(regions[0]).toBe(viewerRegion())
     expect(regions[1]).toBe(commentsRegion())
+  })
+
+  // The retract control's hint repeated its own name in a native `title`; it is the primitive's bubble
+  // now, with nothing described twice, and the expanded state and the click stay the button's own.
+  it('explains the retract control in the primitive’s bubble instead of a native title', async () => {
+    renderWithSurface()
+
+    const toggle = retractButton('Retraer el live')
+    expect(toggle.getAttribute('title')).toBeNull()
+    expect(toggle.getAttribute('aria-expanded')).toBe('true')
+    expect(toggle.getAttribute('aria-describedby')).toBeNull()
+
+    toggle.focus()
+    const bubble = await waitFor(() => {
+      const found = document.querySelector('[data-slot="tooltip-content"]')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    expect(bubble.textContent).toBe('Retraer el live')
   })
 
   it('retracts the viewer, keeps the comments region and restores both', () => {
@@ -2030,8 +2076,30 @@ describe('panel — the live state in the top bar', () => {
     expect(button.textContent?.trim()).toBe('')
     expect(button.querySelector('svg')).toBeTruthy()
     expect(button.getAttribute('aria-label')).toBe('Abrir el live')
-    expect(button.getAttribute('title')).toBe('Abrir el live')
+    expect(button.getAttribute('title')).toBeNull()
     expect(button.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  // The hint the native `title` used to carry is the primitive's bubble now. It says exactly what the
+  // name already says, so it is not wired as a description: the pressed state, the name and the click
+  // path stay the button's own, and hovering or focusing it never takes either away.
+  it('explains the power control in the primitive’s bubble, not in a native title', async () => {
+    renderWithSurface()
+
+    const button = liveAction()
+    expect(button.disabled).toBe(false)
+    expect(button.getAttribute('aria-pressed')).toBe('false')
+    // The control opens the live by its own click: nothing the trigger adds stands in front of it.
+    button.focus()
+    expect(document.activeElement).toBe(button)
+
+    const bubble = await waitFor(() => {
+      const found = document.querySelector('[data-slot="tooltip-content"]')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    expect(bubble.textContent).toBe('Abrir el live')
+    expect(button.getAttribute('aria-describedby')).toBeNull()
   })
 
   it('keeps one action for the live instead of an open button and a close button', async () => {
@@ -2825,6 +2893,25 @@ describe('panel — the products column', () => {
     return document.getElementById(trigger.getAttribute('aria-controls') as string)
   }
 
+  // The row trigger's native `title` said «Editar», which only repeated the verb of its own name. The
+  // primitive's bubble carries that short sentence now, and nothing is wired as a description: the whole
+  // accessible name stays what the platform reads.
+  it('explains the row trigger in the primitive’s bubble instead of a native title', async () => {
+    await readingPanel(catalogue())
+
+    const trigger = within(otherProducts()).getByRole('button', { name: 'Editar Blusa oversize en lino' }) as HTMLButtonElement
+    expect(trigger.getAttribute('title')).toBeNull()
+    expect(trigger.getAttribute('aria-describedby')).toBeNull()
+
+    trigger.focus()
+    const bubble = await waitFor(() => {
+      const found = document.querySelector('[data-slot="tooltip-content"]')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    expect(bubble.textContent).toBe('Editar')
+  })
+
   // S2 (L7), the human's correction: «Quiero que se despliegue hacia abajo del producto los campos a
   // editar y cuando le de guardar se retraiga y listo sin perder foco sin tapar nada». The fields unfold
   // inside the row, with the copy of the approved artboard, and nothing covers the panel.
@@ -3027,9 +3114,11 @@ describe('panel — the rail is locked while a live reads', () => {
       expect(item.getAttribute('tabindex')).toBeNull()
       item.focus()
       expect(document.activeElement).toBe(item)
-      // S4: the reason travels in the name and in the tooltip — the same sentence in both.
-      expect(item.getAttribute('title')).toBe(LOCKED)
-      expect(item.getAttribute('aria-label')).toBe(`${label}, ${LOCKED}`)
+      // S4: the name names the destination and the reason is the item's description, so a screen
+      // reader says «Productos, no disponible durante el live» once. No native `title` is left.
+      expect(item.getAttribute('title')).toBeNull()
+      expect(item.getAttribute('aria-label')).toBe(label)
+      expect(describedText(item)).toBe(LOCKED)
       // The glyph is what is attenuated, not the button: a dimmed button dims its focus ring too.
       expect(item.className).not.toContain('opacity-55')
       expect(item.querySelector('svg')?.getAttribute('class')).toContain('opacity-55')
@@ -3051,6 +3140,34 @@ describe('panel — the rail is locked while a live reads', () => {
     fireEvent.click(navItem('Tienda'))
     expect(onOpenProducts).not.toHaveBeenCalled()
     expect(onEditStore).not.toHaveBeenCalled()
+  })
+
+  // S4: the reason is the bubble's one line for the sighted operator, and the item's description for the
+  // platform. Both carry the same sentence and the name still names only the destination, so the phrase
+  // is said once and not twice.
+  // Operator's call, after seeing the bubbles clipped behind the live: a locked destination draws no
+  // bubble at all. The pointer already turns into a `not-allowed` cursor over it and the click is
+  // refused, so a bubble repeated what the cursor says — and it was the only bubble that could never
+  // paint, because it opened over the live's native view. Assistive tech still gets the reason, as the
+  // item's description.
+  it('draws no bubble for a locked destination and states the reason only as its description', async () => {
+    await readingRail()
+
+    const item = navItem('Productos')
+    item.focus()
+    expect(document.activeElement).toBe(item)
+    await act(async () => {})
+
+    // Focused or not, the primitive never mounts a bubble for a locked destination.
+    expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull()
+
+    // Nothing native either: the reason is not sold twice through a `title`.
+    expect(item.getAttribute('title')).toBeNull()
+    expect(item.getAttribute('aria-label')).toBe('Productos')
+    expect(describedText(item)).toBe(LOCKED)
+    // What the operator reads instead of a bubble: the pointer.
+    expect(item.className).toContain('cursor-not-allowed')
+    expect(item.getAttribute('aria-disabled')).toBe('true')
   })
 
   // T1.2: the retraction is derived, and the guest is positioned from a column that just moved without
@@ -3086,6 +3203,7 @@ describe('panel — the rail is locked while a live reads', () => {
       expect(item.disabled).toBe(false)
       expect(item.getAttribute('aria-disabled')).toBeNull()
       expect(item.getAttribute('title')).toBeNull()
+      expect(item.getAttribute('aria-describedby')).toBeNull()
       expect(item.getAttribute('aria-label')).toBeNull()
     }
     fireEvent.click(within(rail()).getByRole('button', { name: 'Productos' }))
@@ -3114,7 +3232,11 @@ describe('panel — the rail is locked while a live reads', () => {
 
     // The escape hatch itself is untouched: the live stays open and its power control keeps working.
     expect((screen.getByRole('button', { name: 'Cerrar el live' }) as HTMLButtonElement).disabled).toBe(false)
-    expect(screen.queryByText(/No disponible durante el live/)).toBeNull()
+    // The reason is wired to the rail's three destinations and to nothing else: the escape hatch, the
+    // rail control, the theme and the account menu never explain themselves with the lock.
+    const described = [...document.querySelectorAll('[aria-describedby]')]
+      .filter(element => document.getElementById(element.getAttribute('aria-describedby') as string)?.textContent === LOCKED)
+    expect(described.map(element => element.getAttribute('aria-label'))).toEqual(['Panel', 'Productos', 'Tienda'])
   })
 
   // The `soon` contract, unchanged (S4): the destinations with no screen keep their copy, their disabled

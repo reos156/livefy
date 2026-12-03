@@ -10,6 +10,7 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/c
 import { InputGroup, InputGroupAddon, InputGroupInput, InputGroupText } from '@/components/ui/input-group'
 import { Input } from '@/components/ui/input'
 import { Spinner } from '@/components/ui/spinner'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { Column } from './column'
 // S6 (issue #75): the column reads the live the panel already owns instead of keeping a second idea of
 // what a live is. The import is a type only, so nothing of `live.tsx` is loaded by this module.
@@ -515,20 +516,24 @@ function ProductRow({ product, reading, busy, saving, currency, editing, trigger
         <span className="min-w-0 flex-1 truncate text-[0.8125rem]">{product.name}</span>
         <span className="shrink-0 text-[0.8125rem] tabular-nums">{priceText(product.priceMinor, product.currency)}</span>
       </label>
-      <Button
-        ref={triggerRef}
-        variant="ghost"
-        size="icon-sm"
-        aria-expanded={editing}
-        aria-controls={editorId}
-        aria-label={editing ? `Contraer la edición de ${product.name}` : `Editar ${product.name}`}
-        title={editing ? 'Contraer' : 'Editar'}
-        disabled={busy}
-        onClick={() => onToggle(product)}
-        className={cn(editing && 'bg-muted text-foreground')}
-      >
-        {editing ? <ChevronUpIcon aria-hidden="true" /> : <PencilIcon aria-hidden="true" />}
-      </Button>
+      <Tooltip>
+        <TooltipTrigger render={<Button
+          ref={triggerRef}
+          variant="ghost"
+          size="icon-sm"
+          aria-expanded={editing}
+          aria-controls={editorId}
+          aria-label={editing ? `Contraer la edición de ${product.name}` : `Editar ${product.name}`}
+          disabled={busy}
+          onClick={() => onToggle(product)}
+          className={cn(editing && 'bg-muted text-foreground')}
+        />}>
+          {editing ? <ChevronUpIcon aria-hidden="true" /> : <PencilIcon aria-hidden="true" />}
+        </TooltipTrigger>
+        {/* The short verb the native `title` used to carry, in the registry's bubble. It repeats what
+            the name already says, so nothing is wired as a description. */}
+        <TooltipContent side="top" sideOffset={8}>{editing ? 'Contraer' : 'Editar'}</TooltipContent>
+      </Tooltip>
     </div>
 
     {/* S2 (L7): the fields unfold below the name/price line, inside this row and at its width. Nothing
