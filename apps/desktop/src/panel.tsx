@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useAction, useQuery } from 'convex/react'
 import { cn } from 'cn'
 import {
@@ -20,6 +20,7 @@ import { Button } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Table, TableBody, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { LogoutButton, useLogout } from './lib/session'
 import { configFunctions, dashboardFunctions, liveFunctions, recheckFunctions, reconnectNotice, shopFunctions, type LiveConnection } from './lib/shop-api'
 import { liveFeedFunctions } from './lib/live-feed'
@@ -43,9 +44,12 @@ function useThemeToggle() {
 }
 
 // S1/S4: the reason a destination carries while a live is being read. It is the whole sentence the
-// operator reads, in the item's `title` and in its `aria-label`, because the rail is retracted during
-// a live and the icon is the only thing left to name it.
+// operator reads — in the tooltip's one line, and in the item's description — because the rail is
+// retracted during a live and the icon is the only thing left to name it.
 const LIVE_LOCKED = 'No disponible durante el live'
+
+// The grip's hint, verbatim from the native `title` this rail used to carry.
+const RESIZE_HINT = 'Arrastrá o usá las flechas (16 px, Shift 48 px) para ajustar el ancho'
 
 // Sidebar structure, not a control: semantic HTML over the project's own tokens. The
 // unreachable destinations stay visible and honestly disabled (no screen exists yet),
@@ -57,6 +61,15 @@ const LIVE_LOCKED = 'No disponible durante el live'
 // has a screen and cannot be reached during a live stays focusable — nothing takes its tab stop away —
 // so the reason in its name is reachable from the keyboard, and no click reaches the host. Only the
 // glyph is attenuated for the locked case: a dimmed button would dim its focus ring with it.
+//
+// The primitive's bubble explains the control instead of the native `title`, which the operator saw as
+// a white OS box outside the theme. It opens on hover and on focus, which is the case that matters for
+// a control that answers the keyboard while it refuses the pointer. `hint` is the one sentence a
+// control owes when it explains itself: the reason it cannot be reached, or its own name while the rail
+// is icon-only. Only the reason is also the description (`aria-describedby`), so the name names the
+// destination and a screen reader says «Productos, no disponible durante el live» once; the bubble is
+// the sighted surface of that same sentence. A `soon` item keeps no hint: its control is natively
+// `disabled`, so no hover trigger could ever fire on it, and the «pronto» it paints states its reason.
 function NavItem({ label, icon: Icon, current = false, soon = false, locked = false, collapsed = false, onClick }: {
   label: string
   icon: LucideIcon
@@ -66,26 +79,37 @@ function NavItem({ label, icon: Icon, current = false, soon = false, locked = fa
   collapsed?: boolean
   onClick?: () => void
 }) {
+  const hintId = useId()
+  const hint = locked ? LIVE_LOCKED : collapsed && !soon ? label : undefined
+  const content = <>
+    <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', locked && 'opacity-55')} />
+    {!collapsed && <span>{label}</span>}
+    {soon && !collapsed && <span className="ml-auto text-[0.6rem] tracking-[0.04em] uppercase">pronto</span>}
+  </>
+  const item = <button
+    type="button"
+    aria-current={current ? 'page' : undefined}
+    aria-disabled={soon || locked ? true : undefined}
+    aria-label={collapsed || locked ? label : undefined}
+    aria-describedby={locked ? hintId : undefined}
+    disabled={soon}
+    onClick={locked ? undefined : onClick}
+    className={cn(
+      'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+      collapsed && 'justify-center px-0 py-2',
+      current ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground',
+      soon ? 'cursor-not-allowed opacity-55' : locked ? 'cursor-not-allowed' : 'hover:bg-muted hover:text-foreground',
+    )}
+  >{content}</button>
+
   return <li>
-    <button
-      type="button"
-      aria-current={current ? 'page' : undefined}
-      aria-disabled={soon || locked ? true : undefined}
-      aria-label={locked ? `${label}, ${LIVE_LOCKED}` : collapsed ? label : undefined}
-      title={locked ? LIVE_LOCKED : collapsed ? label : undefined}
-      disabled={soon}
-      onClick={locked ? undefined : onClick}
-      className={cn(
-        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
-        collapsed && 'justify-center px-0 py-2',
-        current ? 'bg-muted font-semibold text-foreground' : 'text-muted-foreground',
-        soon ? 'cursor-not-allowed opacity-55' : locked ? 'cursor-not-allowed' : 'hover:bg-muted hover:text-foreground',
-      )}
-    >
-      <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', locked && 'opacity-55')} />
-      {!collapsed && <span>{label}</span>}
-      {soon && !collapsed && <span className="ml-auto text-[0.6rem] tracking-[0.04em] uppercase">pronto</span>}
-    </button>
+    {hint
+      ? <Tooltip>
+        <TooltipTrigger render={item} />
+        <TooltipContent side="right" sideOffset={8}>{hint}</TooltipContent>
+      </Tooltip>
+      : item}
+    {locked && <span id={hintId} className="sr-only">{LIVE_LOCKED}</span>}
   </li>
 }
 
@@ -110,6 +134,9 @@ export function Sidebar({ collapsed, onToggleCollapsed, current, locked = false,
   onOpenStore: () => void
   onOpenProducts?: () => void
 }) {
+  // The rail control names itself in its `aria-label` and in the bubble the registry item draws: the
+  // noun of the action is the sentence, and no native `title` states it outside the theme.
+  const toggleLabel = collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral'
   return <aside
     id="panel-sidebar"
     aria-label="Principal"
@@ -118,18 +145,20 @@ export function Sidebar({ collapsed, onToggleCollapsed, current, locked = false,
     <div className={cn('flex items-center gap-2 pb-2', collapsed ? 'flex-col' : 'px-2')}>
       {!collapsed && <span className="visual-mark" aria-hidden="true">L</span>}
       {!collapsed && <strong className="text-sm font-semibold">Livefy</strong>}
-      <Button
-        variant="ghost"
-        size="icon-xs"
-        className={cn(!collapsed && 'ml-auto')}
-        onClick={onToggleCollapsed}
-        aria-expanded={!collapsed}
-        aria-controls="panel-sidebar"
-        aria-label={collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral'}
-        title={collapsed ? 'Expandir barra lateral' : 'Contraer barra lateral'}
-      >
-        {collapsed ? <ChevronsRightIcon aria-hidden="true" /> : <ChevronsLeftIcon aria-hidden="true" />}
-      </Button>
+      <Tooltip>
+        <TooltipTrigger render={<Button
+          variant="ghost"
+          size="icon-xs"
+          className={cn(!collapsed && 'ml-auto')}
+          onClick={onToggleCollapsed}
+          aria-expanded={!collapsed}
+          aria-controls="panel-sidebar"
+          aria-label={toggleLabel}
+        />}>
+          {collapsed ? <ChevronsRightIcon aria-hidden="true" /> : <ChevronsLeftIcon aria-hidden="true" />}
+        </TooltipTrigger>
+        <TooltipContent side="right" sideOffset={8}>{toggleLabel}</TooltipContent>
+      </Tooltip>
     </div>
     <nav aria-label="Operación" className="flex flex-col gap-1">
       {!collapsed && <p className="px-2 text-[0.625rem] tracking-[0.06em] text-muted-foreground uppercase">Operación</p>}
@@ -426,49 +455,57 @@ function ColumnSeparator({ index, label, width, min, max, onResize }: {
 }) {
   const rail = useRef<HTMLDivElement | null>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
+  const hintId = useId()
 
-  return <div
-    ref={rail}
-    role="separator"
-    tabIndex={0}
-    aria-orientation="vertical"
-    aria-label={label}
-    aria-valuemin={min}
-    aria-valuemax={Math.max(min, max)}
-    aria-valuenow={width}
-    aria-valuetext={`${width} píxeles`}
-    title="Arrastrá o usá las flechas (16 px, Shift 48 px) para ajustar el ancho"
-    className="group/separator relative flex w-2.5 touch-none cursor-col-resize items-center justify-center outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-    onKeyDown={event => {
-      const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP
-      if (event.key === 'ArrowLeft') {
+  // The grip said what it does in a native `title`; it says it in the primitive's bubble now, opened
+  // from the rail's own focus stop as well as from the pointer. The sentence is also the rail's
+  // description, so the keyboard reaches it without the bubble being the only place it lives.
+  return <Tooltip>
+    <TooltipTrigger render={<div
+      ref={rail}
+      role="separator"
+      tabIndex={0}
+      aria-orientation="vertical"
+      aria-label={label}
+      aria-valuemin={min}
+      aria-valuemax={Math.max(min, max)}
+      aria-valuenow={width}
+      aria-valuetext={`${width} píxeles`}
+      aria-describedby={hintId}
+      className="group/separator relative flex w-2.5 touch-none cursor-col-resize items-center justify-center outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+      onKeyDown={event => {
+        const step = event.shiftKey ? KEY_STEP_LARGE : KEY_STEP
+        if (event.key === 'ArrowLeft') {
+          event.preventDefault()
+          onResize(index, width - step)
+        } else if (event.key === 'ArrowRight') {
+          event.preventDefault()
+          onResize(index, width + step)
+        }
+      }}
+      onPointerDown={event => {
+        drag.current = { x: event.clientX, width }
+        rail.current?.setPointerCapture?.(event.pointerId)
         event.preventDefault()
-        onResize(index, width - step)
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault()
-        onResize(index, width + step)
-      }
-    }}
-    onPointerDown={event => {
-      drag.current = { x: event.clientX, width }
-      rail.current?.setPointerCapture?.(event.pointerId)
-      event.preventDefault()
-    }}
-    onPointerMove={event => {
-      const start = drag.current
-      if (!start) return
-      onResize(index, start.width + (event.clientX - start.x))
-    }}
-    onPointerUp={() => { drag.current = null }}
-    onPointerCancel={() => { drag.current = null }}
-  >
-    <Separator orientation="vertical" aria-hidden="true" className="absolute inset-y-1 left-1/2 -translate-x-1/2" />
-    <span aria-hidden="true" className="relative flex h-11 w-4 flex-col items-center justify-center gap-1 rounded-full border border-border bg-card text-muted-foreground group-hover/separator:bg-muted">
-      <span className="size-0.5 rounded-full bg-current" />
-      <span className="size-0.5 rounded-full bg-current" />
-      <span className="size-0.5 rounded-full bg-current" />
-    </span>
-  </div>
+      }}
+      onPointerMove={event => {
+        const start = drag.current
+        if (!start) return
+        onResize(index, start.width + (event.clientX - start.x))
+      }}
+      onPointerUp={() => { drag.current = null }}
+      onPointerCancel={() => { drag.current = null }}
+    >
+      <Separator orientation="vertical" aria-hidden="true" className="absolute inset-y-1 left-1/2 -translate-x-1/2" />
+      <span aria-hidden="true" className="relative flex h-11 w-4 flex-col items-center justify-center gap-1 rounded-full border border-border bg-card text-muted-foreground group-hover/separator:bg-muted">
+        <span className="size-0.5 rounded-full bg-current" />
+        <span className="size-0.5 rounded-full bg-current" />
+        <span className="size-0.5 rounded-full bg-current" />
+      </span>
+      <span id={hintId} className="sr-only">{RESIZE_HINT}</span>
+    </div>} />
+    <TooltipContent side="right" sideOffset={8}>{RESIZE_HINT}</TooltipContent>
+  </Tooltip>
 }
 
 function Workspace({ shopName, leadCount, narrow, live, liveConnection, onOpenProducts }: {
@@ -607,69 +644,77 @@ export function Panel({ onEditStore, onOpenProducts }: { onEditStore: () => void
   const liveDot = liveState === 'Conectado'
     ? 'bg-primary'
     : liveState === 'Desconectado' || liveState === 'Error' ? 'bg-destructive' : 'bg-muted-foreground'
-  return <div className={cn(
-    'grid bg-background text-foreground',
-    railCollapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
-    // The workspace is exactly the viewport when it is side by side: that is what gives
-    // the live column a bounded height for its viewer. Stacked, the page scrolls instead.
-    narrow ? 'min-h-svh' : 'h-svh overflow-hidden',
-  )}>
-    <Sidebar
-      collapsed={railCollapsed}
-      onToggleCollapsed={() => setCollapsed(current => !current)}
-      current="panel"
-      locked={reading}
-      onOpenStore={onEditStore}
-      onOpenProducts={onOpenProducts}
-    />
-    <div className="flex min-h-0 min-w-0 flex-col">
-      {/* One type size for the whole bar: the shop name, the handle, the state and the actions
-          all read at `text-sm` and the same weight, instead of a `text-xs` badge and an arroba
-          left at the root size. */}
-      <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2 text-sm">
-        <ShopIdentity name={stats.shopName} />
-        <Separator orientation="vertical" aria-hidden="true" />
-        {/* The channel the shop declares, read at the same weight as the rest of the bar. It
-            states what the live will open and never offers a field: that is what keeps the
-            live of one shop out of another shop's panel. The column below keeps the surface it
-            opens. */}
-        <LiveChannelBar live={live} />
-        {/* T10: TikTok stopped accepting the verified account, so the power control next to this
-            notice is closed (the human's call after seeing the flag live: a channel the panel can no
-            longer vouch for is not a live it should open). The notice says who fixes it and where. */}
-        {shop?.tiktokReconnectRequired === true && <p
-          data-slot="channel-reconnect"
-          className="min-w-0 text-xs text-pretty text-destructive"
-        >
-          <strong className="font-semibold">{reconnectNotice('panel').title}</strong>{'. '}{reconnectNotice('panel').body}
-        </p>}
-        <span className="flex-1" />
-        {/* Frameless on purpose: the state is a label, not a control, so it sits in the bar like
-            the shop name instead of reading as one more button. */}
-        <Badge variant="ghost" className="h-6 gap-1.5 px-1 text-sm hover:bg-transparent hover:text-foreground">
-          <span aria-hidden="true" className={cn('size-2 rounded-full', liveDot)} />
-          {liveState}
-        </Badge>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-pressed={dark}
-          aria-label={dark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-          title={dark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'}
-          onClick={toggleTheme}
-        >
-          {dark ? <SunIcon aria-hidden="true" /> : <MoonIcon aria-hidden="true" />}
-        </Button>
-        <UserMenu onToggleTheme={toggleTheme} />
-      </header>
-      <Workspace
-        shopName={stats.shopName}
-        leadCount={stats.lives.length}
-        narrow={narrow}
-        live={live}
-        liveConnection={liveConnection}
+  const themeLabel = dark ? 'Cambiar a tema claro' : 'Cambiar a tema oscuro'
+  // One provider over the panel's tooltips: the rail's items, the rail control, the theme and the
+  // products rail all draw the same registry bubble, and the group is what makes moving from one to
+  // the next instant instead of waiting out the primitive's delay again.
+  return <TooltipProvider>
+    <div className={cn(
+      'grid bg-background text-foreground',
+      railCollapsed ? 'grid-cols-[3.5rem_1fr]' : 'grid-cols-[13.75rem_1fr]',
+      // The workspace is exactly the viewport when it is side by side: that is what gives
+      // the live column a bounded height for its viewer. Stacked, the page scrolls instead.
+      narrow ? 'min-h-svh' : 'h-svh overflow-hidden',
+    )}>
+      <Sidebar
+        collapsed={railCollapsed}
+        onToggleCollapsed={() => setCollapsed(current => !current)}
+        current="panel"
+        locked={reading}
+        onOpenStore={onEditStore}
         onOpenProducts={onOpenProducts}
       />
+      <div className="flex min-h-0 min-w-0 flex-col">
+        {/* One type size for the whole bar: the shop name, the handle, the state and the actions
+            all read at `text-sm` and the same weight, instead of a `text-xs` badge and an arroba
+            left at the root size. */}
+        <header className="flex flex-wrap items-center gap-2.5 border-b border-border bg-card px-4 py-2 text-sm">
+          <ShopIdentity name={stats.shopName} />
+          <Separator orientation="vertical" aria-hidden="true" />
+          {/* The channel the shop declares, read at the same weight as the rest of the bar. It
+              states what the live will open and never offers a field: that is what keeps the
+              live of one shop out of another shop's panel. The column below keeps the surface it
+              opens. */}
+          <LiveChannelBar live={live} />
+          {/* T10: TikTok stopped accepting the verified account, so the power control next to this
+              notice is closed (the human's call after seeing the flag live: a channel the panel can no
+              longer vouch for is not a live it should open). The notice says who fixes it and where. */}
+          {shop?.tiktokReconnectRequired === true && <p
+            data-slot="channel-reconnect"
+            className="min-w-0 text-xs text-pretty text-destructive"
+          >
+            <strong className="font-semibold">{reconnectNotice('panel').title}</strong>{'. '}{reconnectNotice('panel').body}
+          </p>}
+          <span className="flex-1" />
+          {/* Frameless on purpose: the state is a label, not a control, so it sits in the bar like
+              the shop name instead of reading as one more button. */}
+          <Badge variant="ghost" className="h-6 gap-1.5 px-1 text-sm hover:bg-transparent hover:text-foreground">
+            <span aria-hidden="true" className={cn('size-2 rounded-full', liveDot)} />
+            {liveState}
+          </Badge>
+          <Tooltip>
+            <TooltipTrigger render={<Button
+              variant="ghost"
+              size="icon"
+              aria-pressed={dark}
+              aria-label={themeLabel}
+              onClick={toggleTheme}
+            />}>
+              {dark ? <SunIcon aria-hidden="true" /> : <MoonIcon aria-hidden="true" />}
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={8}>{themeLabel}</TooltipContent>
+          </Tooltip>
+          <UserMenu onToggleTheme={toggleTheme} />
+        </header>
+        <Workspace
+          shopName={stats.shopName}
+          leadCount={stats.lives.length}
+          narrow={narrow}
+          live={live}
+          liveConnection={liveConnection}
+          onOpenProducts={onOpenProducts}
+        />
+      </div>
     </div>
-  </div>
+  </TooltipProvider>
 }

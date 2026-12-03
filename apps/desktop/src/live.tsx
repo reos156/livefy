@@ -5,6 +5,7 @@ import { useAction, useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLiveIngest, type LiveIngest } from './lib/ingest-client'
 import { clockOf, initialOf, liveFeedFunctions, nameOf, railStateOf, timelineRows, type RailRow, type RailUser } from './lib/live-feed'
 import { useLiveSurface } from './lib/live-surface'
@@ -197,6 +198,10 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
   // The channel that is open, or the one the shop declares while there is none. Both are the
   // shop's; the bar only ever reads it.
   const channel = live.requested ?? live.handle
+  // The power control's hint is the primitive's bubble, never a native `title`: the OS box ignored the
+  // theme. It repeats the name the button already carries, so it is not wired as a description — the
+  // pressed state, the name and the click path stay the button's own.
+  const powerLabel = live.status.mounted ? 'Cerrar el live' : 'Abrir el live'
   return <div className="flex min-w-0 flex-wrap items-center gap-2">
     {/* A shop with no channel has nothing to state here: the column carries the reason and the
         power control points at it, so the bar does not paint an empty arroba. */}
@@ -211,19 +216,21 @@ export function LiveChannelBar({ live }: { live: LiveControl }) {
     {/* A power glyph instead of a label: it carries the same action in both states and the
         button reports which one it is doing. The name and the pressed state are what assistive
         technology reads, so the icon is never the only signal. */}
-    <Button
-      variant={live.status.mounted ? 'default' : 'outline'}
-      size="icon"
-      onClick={() => { void live.toggle() }}
-      // Open needs a usable handle; closing never needs one.
-      disabled={live.status.mounted ? false : !live.canOpen}
-      aria-pressed={live.status.mounted}
-      aria-label={live.status.mounted ? 'Cerrar el live' : 'Abrir el live'}
-      title={live.status.mounted ? 'Cerrar el live' : 'Abrir el live'}
-      aria-describedby={reasonId}
-    >
-      <PowerIcon aria-hidden="true" />
-    </Button>
+    <Tooltip>
+      <TooltipTrigger render={<Button
+        variant={live.status.mounted ? 'default' : 'outline'}
+        size="icon"
+        onClick={() => { void live.toggle() }}
+        // Open needs a usable handle; closing never needs one.
+        disabled={live.status.mounted ? false : !live.canOpen}
+        aria-pressed={live.status.mounted}
+        aria-label={powerLabel}
+        aria-describedby={reasonId}
+      />}>
+        <PowerIcon aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipContent side="bottom" sideOffset={8}>{powerLabel}</TooltipContent>
+    </Tooltip>
   </div>
 }
 
@@ -238,6 +245,9 @@ export function LiveColumn({ live, liveConnection }: {
   // Session state, not persisted: the operator retracts the surface for the session, and a
   // reopened panel starts with the live visible again.
   const [retracted, setRetracted] = useState(false)
+  // The retract control's hint is the bubble the registry item draws, not the native `title` it used to
+  // carry; it repeats the name, so nothing is described twice.
+  const retractLabel = retracted ? 'Mostrar el live' : 'Retraer el live'
   // The informational answer lives in the empty viewer while the viewer is empty. Once it mounts
   // there is no empty state to hold it, so it moves to the strip rather than disappearing.
   const idleNotice = status.state === 'idle' ? null : live.notice
@@ -261,17 +271,19 @@ export function LiveColumn({ live, liveConnection }: {
         <h2 id="column-live" className="text-[0.7rem] font-medium tracking-[0.05em] text-muted-foreground uppercase">Live de TikTok</h2>
         {liveConnection !== null && <span className="text-xs text-muted-foreground">{connectionCopy[liveConnection]}</span>}
         <span className="flex-1" />
-        <Button
-          variant="ghost"
-          size="icon-xs"
-          aria-expanded={!retracted}
-          aria-controls={LIVE_VIEWER_ID}
-          aria-label={retracted ? 'Mostrar el live' : 'Retraer el live'}
-          title={retracted ? 'Mostrar el live' : 'Retraer el live'}
-          onClick={() => setRetracted(current => !current)}
-        >
-          {retracted ? <ChevronsUpIcon aria-hidden="true" /> : <ChevronsDownIcon aria-hidden="true" />}
-        </Button>
+        <Tooltip>
+          <TooltipTrigger render={<Button
+            variant="ghost"
+            size="icon-xs"
+            aria-expanded={!retracted}
+            aria-controls={LIVE_VIEWER_ID}
+            aria-label={retractLabel}
+            onClick={() => setRetracted(current => !current)}
+          />}>
+            {retracted ? <ChevronsUpIcon aria-hidden="true" /> : <ChevronsDownIcon aria-hidden="true" />}
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={8}>{retractLabel}</TooltipContent>
+        </Tooltip>
       </div>
       {/* Retracted, this region leaves the layout through the `hidden` attribute. The guest
           itself stays mounted and is taken off screen by main, not shrunk to nothing. The

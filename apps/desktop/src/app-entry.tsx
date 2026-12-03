@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { Outlet, useNavigate, useSearch } from '@tanstack/react-router'
 import { WaitingScreen } from './components/waiting-screen'
+import { TooltipProvider } from './components/ui/tooltip'
 import { ShopWizard, type WizardStep } from './shop-wizard'
 import { LogoutButton } from './lib/session'
 import {
@@ -134,7 +135,13 @@ export function AppEntry() {
   if (screen.shop === null) return <StoreForm screen={screen} initial={null} footer={<LogoutButton />} />
   // S12/D2: a configured shop lands on the routed surface. The choice of panel or form
   // lives in the URL, so a transient remount re-reads it instead of a lost `useState`.
-  return <Outlet />
+  // The whole authenticated app draws the registry bubble, not only the panel: the catalogue mounts
+  // the same product rows and the same rail, and without a provider here those triggers fall back to
+  // the primitive's own hover delay, so one control would answer at two speeds depending on the
+  // screen. The panel keeps its own provider because it is also mounted on its own in tests.
+  return <TooltipProvider>
+    <Outlet />
+  </TooltipProvider>
 }
 
 // The store form has its own path under the panel. Entering it is what says the operator is

@@ -1,0 +1,341 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tooltip del riel bloqueado — el panel durante el live</title>
+<style>
+  /* Tokens verbatim del panel real (design/lateral-productos-tienda/01-lateral-compacto.html).
+     Ningún color nuevo: las únicas excepciones son la superficie casi negra del visor y los
+     tintes negros con alfa (overlay, sombra, etiqueta del visor), marcadas donde aparecen.
+     Este tablero reusa el panel de design/riel-bloqueado-dialogo/01-riel-bloqueado.html byte
+     por byte; lo único que cambia es cómo se muestra la razón del bloqueo. */
+  :root{
+    --background: oklch(0.2679 0.0036 106.6427);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --card-foreground: oklch(0.9818 0.0054 95.0986);
+    --popover: oklch(0.3085 0.0035 106.6039);
+    --muted: oklch(0.2213 0.0038 106.7070);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --input: oklch(0.4336 0.0113 100.2195);
+    --sidebar: oklch(0.2357 0.0024 67.7077);
+    --sidebar-foreground: oklch(0.8074 0.0142 93.0137);
+    --sidebar-accent: oklch(0.1680 0.0020 106.6177);
+    --destructive: oklch(0.6368 0.2078 25.3313);
+    --radius-xl: 1.4rem;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    width:1440px;height:900px;overflow:hidden;
+    background:var(--background);color:var(--foreground);
+    font-family:'Geist Variable',ui-sans-serif,sans-serif,system-ui;
+    font-size:14px;line-height:1.45;-webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  h1,h2,h3{font-size:inherit;font-weight:500}
+  ul{list-style:none}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  :focus-visible{outline:2px solid var(--foreground);outline-offset:2px}
+  @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+
+  /* ---------- riel (56px) ---------- */
+  .app{display:grid;grid-template-columns:3.5rem minmax(0,1fr);height:900px}
+  .sidebar{
+    background:var(--sidebar);border-right:1px solid var(--border);
+    padding:14px 0 12px;display:flex;flex-direction:column;align-items:center;gap:14px;
+  }
+  .mark{
+    display:grid;place-items:center;width:44px;height:44px;border-radius:.6rem;
+    background:var(--primary);color:var(--primary-foreground);font-size:20px;font-weight:700;
+  }
+  .nav{display:flex;flex-direction:column;align-items:center;gap:2px}
+  .nav-item{
+    display:grid;place-items:center;width:44px;height:44px;border-radius:.8rem;
+    color:var(--sidebar-foreground);transition:background-color .12s,color .12s;
+  }
+  .nav-item:not([aria-disabled="true"]):hover{background:var(--sidebar-accent);color:var(--foreground)}
+  .nav-item[aria-current="page"]{background:var(--sidebar-accent);color:var(--foreground)}
+  /* En un live no se navega: el ítem se queda enfocable y su glifo es lo que baja a .55,
+     así el anillo de foco conserva todo su contraste mientras el ítem se lee apagado. */
+  .nav-item[aria-disabled="true"]{cursor:not-allowed}
+  .nav-item[aria-disabled="true"]>svg{opacity:.55}
+  .group-rule{width:32px;height:1px;background:var(--border)}
+  .rail-foot{margin-top:auto;width:44px;border-top:1px solid var(--border);padding-top:10px;display:grid;place-items:center}
+  .signout{
+    display:grid;place-items:center;width:44px;height:44px;border-radius:.8rem;
+    color:var(--muted-foreground);transition:background-color .12s,color .12s;
+  }
+  .signout:hover{background:var(--sidebar-accent);color:var(--foreground)}
+
+  /* La razón del bloqueo, en el ítem que la sufre: el TooltipContent del ítem de registro
+     shadcn (construido sobre @base-ui/react/tooltip), no un popover propio.
+     Superficie invertida por defecto —`bg-foreground text-background`—, sin flecha, sin
+     borde. En este tema oscuro eso significa globo claro con texto oscuro: así se ve el
+     primitivo, no una versión retocada. */
+  .tip-host{position:relative;display:grid;place-items:center;z-index:3}
+  .tooltip{
+    position:absolute;left:calc(100% + 8px);top:50%;transform:translateY(-50%);
+    /* bg-foreground / text-background del registro */
+    background:var(--foreground);color:var(--background);
+    /* px-3 py-1.5 text-xs rounded-md con los tokens de este panel:
+       12px de padding horizontal, 6px vertical, .75rem, --radius-md = .8rem */
+    padding:6px 12px;font-size:.75rem;line-height:1rem;border-radius:.8rem;
+    /* w-fit del registro: el popup real va portalado al body, así que su ancho no lo
+       limita el ítem de 44px que lo ancla; max-content reproduce ese mismo ancho. */
+    width:max-content;max-width:20rem;text-wrap:balance;
+    /* --shadow-md del tema oscuro, tal cual: dos capas, sin borde que las sustituya */
+    box-shadow:0px 10px 28px 0px hsl(0 0% 0% / .24), 0px 2px 4px -1px hsl(0 0% 0% / .24);
+  }
+
+  /* ---------- panel ---------- */
+  .main{display:flex;flex-direction:column;min-width:0}
+  .topbar{
+    display:flex;align-items:center;gap:10px;height:48px;flex:none;padding:0 16px;
+    background:var(--card);border-bottom:1px solid var(--border);
+  }
+  .shop{font-weight:500}
+  .channel{color:var(--muted-foreground)}
+  .spacer{flex:1}
+  .live-badge{display:inline-flex;align-items:center;gap:6px;font-size:.8125rem;font-weight:500}
+  .dot{width:8px;height:8px;border-radius:999px;background:var(--primary);flex:none}
+  .sep-v{width:1px;height:20px;background:var(--border)}
+  .icon{
+    display:grid;place-items:center;width:32px;height:32px;border-radius:.8rem;
+    color:var(--muted-foreground);transition:background-color .12s,color .12s;
+  }
+  .icon:hover{background:var(--muted);color:var(--foreground)}
+
+  .workspace{display:grid;grid-template-columns:356px 1px 304px 1px minmax(0,1fr);flex:1;min-height:0;padding:20px 16px 16px}
+  .rule{width:1px;background:var(--border)}
+  .col{min-width:0;display:flex;flex-direction:column;gap:12px}
+  .col-head{display:flex;align-items:baseline;justify-content:space-between;font-weight:500}
+  .count{color:var(--muted-foreground);font-weight:400;font-variant-numeric:tabular-nums}
+
+  .viewer{
+    position:relative;aspect-ratio:16/9;border-radius:var(--radius-xl);overflow:hidden;
+    border:1px solid var(--border);
+    /* excepción permitida: superficie casi negra para el video, no un token del sistema */
+    background:oklch(0.16 0.004 106);
+    display:grid;place-items:center;
+  }
+  .viewer-tag{
+    position:absolute;top:10px;left:10px;font-size:12px;color:var(--muted-foreground);
+    /* tinte negro con alfa, permitido */
+    background:oklch(0 0 0 / .45);padding:2px 8px;border-radius:999px;
+  }
+  .viewer-mid{color:var(--muted-foreground);font-size:12px}
+  .live-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .live-state{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;
+    border-radius:.8rem;border:1px solid transparent;font-size:.875rem;font-weight:500;
+    transition:background-color .12s,color .12s;
+  }
+  .btn-outline{border-color:var(--border);background:var(--card);color:var(--foreground)}
+  .btn-outline:hover{background:var(--muted)}
+
+  .rail{
+    border:1px solid var(--border);border-radius:var(--radius-xl);background:var(--card);
+    padding:12px;display:flex;flex-direction:column;gap:10px;flex:1;min-height:0;overflow:hidden;
+  }
+  .rail-head{display:flex;align-items:baseline;justify-content:space-between;color:var(--muted-foreground);font-size:12px}
+  .rail-list{display:flex;flex-direction:column;gap:8px;font-size:13px}
+  .rail-list b{font-weight:500;color:var(--foreground)}
+  .rail-list span{color:var(--muted-foreground)}
+
+  /* La ficha del que se está ofreciendo: una acción, la que lo saca del aire. Editar no vive acá. */
+  .offer{
+    background:var(--card);border:1px solid var(--border);border-radius:var(--radius-xl);
+    padding:12px;display:flex;flex-direction:column;gap:6px;
+  }
+  .chip{display:inline-flex;align-items:center;height:20px;padding:0 8px;border-radius:999px;font-size:.6875rem;font-weight:500;width:fit-content}
+  .chip-live{background:var(--primary);color:var(--primary-foreground)}
+  .offer-name{font-size:1rem;font-weight:500;line-height:1.3}
+  .offer-price{font-size:1.25rem;font-weight:500;font-variant-numeric:tabular-nums}
+  .muted{color:var(--muted-foreground);font-size:.8125rem}
+  .offer-actions{display:flex;gap:6px;padding-top:2px}
+
+  .others{display:flex;flex-direction:column;gap:2px;min-height:0}
+  .others-head{display:flex;align-items:baseline;justify-content:space-between;color:var(--muted-foreground);font-size:.8125rem;padding-bottom:4px}
+  .others-head h3{font-weight:400}
+  .plist{display:flex;flex-direction:column;border-top:1px solid var(--border)}
+  .plist li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:8px;padding:6px 2px;border-bottom:1px solid var(--border)}
+  .p-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .p-price{color:var(--muted-foreground);font-size:.8125rem;font-variant-numeric:tabular-nums}
+  /* La única edición posible durante el live: filas que no están al aire. */
+  .p-edit{
+    display:grid;place-items:center;width:28px;height:28px;border-radius:.6rem;
+    color:var(--muted-foreground);transition:background-color .12s,color .12s;
+  }
+  .p-edit:hover{background:var(--muted);color:var(--foreground)}
+
+  .leads{display:flex;flex-direction:column;gap:6px}
+  .leads li{
+    display:flex;justify-content:space-between;gap:8px;padding:8px 10px;
+    border:1px solid var(--border);border-radius:.8rem;background:var(--card);font-size:.8125rem;
+  }
+</style>
+</head>
+<body>
+
+<div class="app">
+  <aside class="sidebar" aria-label="Principal">
+    <span class="mark" aria-hidden="true">L</span>
+
+    <nav aria-label="Operación">
+      <ul class="nav">
+        <li>
+          <button class="nav-item" type="button" tabindex="0" aria-current="page" aria-disabled="true"
+            aria-label="Panel, no disponible durante el live" title="No disponible durante el live">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          </button>
+        </li>
+        <li>
+          <button class="nav-item" type="button" disabled aria-label="Leads, próximamente" title="Próximamente">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+          </button>
+        </li>
+        <li>
+          <button class="nav-item" type="button" disabled aria-label="Ventas, próximamente" title="Próximamente">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l3-2 3 2 3-2 3 2 3-2V2l-3 2-3-2-3 2-3-2Z"/><path d="M8 8h8"/><path d="M8 12h8"/></svg>
+          </button>
+        </li>
+      </ul>
+    </nav>
+
+    <div class="group-rule" aria-hidden="true"></div>
+
+    <nav aria-label="Catálogo">
+      <ul class="nav">
+        <li class="tip-host">
+          <button class="nav-item" type="button" tabindex="0" aria-disabled="true"
+            aria-label="Productos, no disponible durante el live"
+            aria-describedby="tip-productos">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73Z"/><path d="M12 22V12"/><path d="m3.3 7 7.7 4.5a2 2 0 0 0 2 0L20.7 7"/></svg>
+          </button>
+          <span class="tooltip" role="tooltip" id="tip-productos">No disponible durante el live</span>
+        </li>
+        <li>
+          <button class="nav-item" type="button" tabindex="0" aria-disabled="true"
+            aria-label="Tienda, no disponible durante el live" title="No disponible durante el live">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9l1.5-5h15L21 9"/><path d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-6h6v6"/></svg>
+          </button>
+        </li>
+      </ul>
+    </nav>
+
+    <div class="rail-foot">
+      <button class="signout" type="button" aria-label="Cerrar sesión" title="Cerrar sesión">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <span class="shop">Boutique Aurora</span>
+      <span class="sep-v" aria-hidden="true"></span>
+      <span class="channel">@boutiqueaurora</span>
+      <span class="spacer"></span>
+      <span class="live-badge"><span class="dot" aria-hidden="true"></span>Conectado</span>
+      <button class="icon" type="button" aria-label="Cambiar tema" title="Cambiar tema">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="m4.9 19.1 1.4-1.4"/><path d="m17.7 6.3 1.4-1.4"/></svg>
+      </button>
+    </header>
+
+    <main class="workspace">
+      <h1 class="sr-only">Panel</h1>
+
+      <section class="col" aria-labelledby="live-title">
+        <h2 class="sr-only" id="live-title">Live</h2>
+        <div class="viewer">
+          <span class="viewer-tag">TikTok · en vivo</span>
+          <span class="viewer-mid">@boutiqueaurora</span>
+        </div>
+        <div class="live-row">
+          <span class="live-state"><span class="dot" aria-hidden="true"></span>Conectado</span>
+          <button class="btn btn-outline" type="button">Detener lectura</button>
+        </div>
+        <div class="rail">
+          <div class="rail-head"><h3>Comentarios</h3><span>18 leídos</span></div>
+          <ul class="rail-list">
+            <li><b>maria.l</b> <span>¿queda el peluche fresa?</span></li>
+            <li><b>camilo.r</b> <span>precio del squishy queso</span></li>
+            <li><b>andre_98</b> <span>lo quiero en grande</span></li>
+            <li><b>sofi.p</b> <span>¿envían a Medellín?</span></li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="rule" aria-hidden="true"></div>
+
+      <section class="col" aria-labelledby="products-title">
+        <div class="col-head"><h2 id="products-title">Productos</h2><span class="count">5</span></div>
+
+        <div class="offer" role="group" aria-label="Producto que se está ofreciendo">
+          <span class="chip chip-live">En vivo</span>
+          <span class="offer-name">Peluche Sencillo</span>
+          <span class="offer-price">$ 35.000 COP</span>
+          <span class="muted">En stock: 0 unidades</span>
+          <span class="muted">Peluche</span>
+          <div class="offer-actions">
+            <button class="btn btn-outline" type="button">Dejar de ofrecer</button>
+          </div>
+        </div>
+
+        <div class="others">
+          <div class="others-head"><h3>Otros productos</h3><span class="count">4</span></div>
+          <ul class="plist">
+            <li>
+              <span class="p-name">Squishy Queso</span>
+              <span class="p-price">$ 25.000</span>
+              <button class="p-edit" type="button" aria-label="Editar Squishy Queso" title="Editar">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+            </li>
+            <li>
+              <span class="p-name">Peluche Fresa</span>
+              <span class="p-price">$ 32.000</span>
+              <button class="p-edit" type="button" aria-label="Editar Peluche Fresa" title="Editar">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+            </li>
+            <li>
+              <span class="p-name">Squishy Panda</span>
+              <span class="p-price">$ 28.000</span>
+              <button class="p-edit" type="button" aria-label="Editar Squishy Panda" title="Editar">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+            </li>
+            <li>
+              <span class="p-name">Peluche Capibara</span>
+              <span class="p-price">$ 42.000</span>
+              <button class="p-edit" type="button" aria-label="Editar Peluche Capibara" title="Editar">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+              </button>
+            </li>
+          </ul>
+        </div>
+      </section>
+
+      <div class="rule" aria-hidden="true"></div>
+
+      <section class="col" aria-labelledby="leads-title">
+        <div class="col-head"><h2 id="leads-title">Leads</h2><span class="count">3</span></div>
+        <ul class="leads">
+          <li><span>maria.l</span><span class="muted">Peluche Sencillo</span></li>
+          <li><span>camilo.r</span><span class="muted">Squishy Queso</span></li>
+          <li><span>andre_98</span><span class="muted">Peluche Sencillo</span></li>
+        </ul>
+      </section>
+    </main>
+  </div>
+</div>
+
+</body>
+</html>

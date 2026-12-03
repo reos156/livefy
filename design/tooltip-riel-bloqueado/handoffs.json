@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "chosen": "01-tooltip-en-el-riel.html",
+  "handoffs": {
+    "01-tooltip-en-el-riel.html": {
+      "status": "in_progress",
+      "queued": false,
+      "sentAt": "2026-12-02T23:48:21.564Z",
+      "startedAt": "2026-12-02T23:48:34.459Z",
+      "implementedAt": null,
+      "note": "Aprobado con el globo invertido del primitivo. Arranco cuando B2 libere el worktree: instalar el item tooltip del registry, migrar los tres items bloqueados y el separador, y registrar la regla en AGENTS.md."
+    }
+  }
+}
