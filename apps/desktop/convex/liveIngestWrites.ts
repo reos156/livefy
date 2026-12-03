@@ -5,7 +5,7 @@ import type { MutationCtx } from './_generated/server'
 import { counterFor, type LiveCounters } from './lib/liveIngest'
 import { isOver, isReading as readingState, liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
-import { adoptPreparedLineup, clearLineup, clearOffer } from './lib/products'
+import { adoptPreparedLineup, clearLineup, clearOffer, preparedLineupOf } from './lib/products'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
 // has no `ctx.db`, so everything it read off the socket arrives here in batches through
@@ -17,6 +17,11 @@ import { adoptPreparedLineup, clearLineup, clearOffer } from './lib/products'
 //     second copy is a counted no-op — never an error and never an overwrite (S3);
 //   - `sequence` is the identity of an event, because the vendor's message id is not unique across
 //     event types and the wire offers no other order.
+
+// G1 (issue #84), S3: the code the birth of a transmission is refused with while the live's list is
+// empty. It is spelled here, where the rule is enforced, and `src/lib/product-api.ts` translates it
+// into the one sentence the operator reads.
+const LIVE_WITHOUT_PRODUCTS_CODE = 'live-without-products'
 
 // One normalized comment, exactly as `lib/liveIngest.ts` produced it. The shop and the
 // transmission are not part of it: they are the batch's, so a comment cannot be filed under
@@ -384,6 +389,18 @@ export const openTransmission = internalMutation({
     }
 
     if (existing === undefined) {
+      // G1 (issue #84), S3: a live is born only with products in its list. The row is created before
+      // `writeBatch` adopts the prepared list, so what this birth reads is the shop's **prepared** list —
+      // the one the catalogue assembles before a transmission, and the same answer `lineup:current`
+      // gives with `liveId: null`. The refusal comes before the insert, so a refused start leaves no row
+      // that could read as a live in progress.
+      //
+      // S4: the rule is of the opening and not of the permanence, so it lives in this branch alone. A
+      // reopen below never asks about the list: emptying it with the live on air must not cut the
+      // reconnection or the second window.
+      const prepared = await preparedLineupOf(ctx, opened.shopId)
+      if (prepared.length === 0) throw new ConvexError({ code: LIVE_WITHOUT_PRODUCTS_CODE })
+
       // `reconnecting`, not `connected`: the socket has not said anything yet, and claiming a live
       // is being read before the handshake is the exact confusion S5 forbids ("could not read"
       // must not look like "no comments"). It is a reading being attempted; the first batch that

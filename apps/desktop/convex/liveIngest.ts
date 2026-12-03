@@ -55,6 +55,11 @@ async function shopOf(ctx: MutationCtx) {
  * It answers the transmission's id, and it is idempotent for the same room — reopening is what
  * `openTransmission` already does, so a remounted renderer continues the same live instead of
  * starting a second one.
+ *
+ * G1 (issue #84), S3: a start is refused with `live-without-products` while the shop's prepared list is
+ * empty, and the refusal is `openTransmission`'s — it travels as this call's rejection, so the
+ * renderer maps it like the rest of the refusals instead of reading a server sentence. A live that
+ * already exists reopens untouched (S4): the safeguard is of the opening, never of the permanence.
  */
 export const open = mutation({
   args: { roomId: v.string() },

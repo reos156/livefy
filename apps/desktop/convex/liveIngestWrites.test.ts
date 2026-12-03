@@ -487,9 +487,12 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
 })
 
 describe('openTransmission — the birth of a transmission', () => {
+  // G1 (issue #84), S3: a transmission is born only with products in the shop's prepared list, so the
+  // cases below that birth one prepare it first. The rule has its own test at the end of the block.
   it('creates one transmission for the shop and the room, not yet claiming to be connected', async () => {
     const t = convexTest(schema, modules)
     const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    await prepared(t, shopId)
 
     const liveId = await t.mutation(openTransmission, {
       shopId,
@@ -517,6 +520,7 @@ describe('openTransmission — the birth of a transmission', () => {
   it('is idempotent: two windows racing for the same shop and room share one transmission', async () => {
     const t = convexTest(schema, modules)
     const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    await prepared(t, shopId)
     const args = { shopId, channelHandle: 'synthetic_user_1', roomId: ROOM_ID, now: 1_796_000_000_000 }
 
     const first = await t.mutation(openTransmission, args)
@@ -575,6 +579,8 @@ describe('openTransmission — the birth of a transmission', () => {
     const t = convexTest(schema, modules)
     const first = await t.run(async ctx => ctx.db.insert('shops', shopRow))
     const second = await t.run(async ctx => ctx.db.insert('shops', { ...shopRow, name: 'Tienda Dos' }))
+    await prepared(t, first)
+    await prepared(t, second)
     const base = { channelHandle: 'synthetic_user_1', roomId: ROOM_ID, now: 1_796_000_000_000 }
 
     const firstLive = await t.mutation(openTransmission, { ...base, shopId: first })
@@ -586,6 +592,44 @@ describe('openTransmission — the birth of a transmission', () => {
     expect(await t.mutation(openTransmission, { ...base, shopId: first })).toBe(firstLive)
     expect(await t.mutation(openTransmission, { ...base, shopId: second })).toBe(secondLive)
     expect((await liveOf(t, secondLive))?.shopId).toBe(second)
+  })
+
+  // G1 (issue #84), S3: el nacimiento se rechaza cuando la lista preparada de la tienda está vacía.
+  // El rechazo es un código estable y llega antes del insert, así que no queda fila que parezca un
+  // live leyendo.
+  it('refuses the birth when the shop’s prepared list is empty, and writes no row', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+
+    await expect(
+      t.mutation(openTransmission, {
+        shopId,
+        channelHandle: 'synthetic_user_1',
+        roomId: ROOM_ID,
+        now: 1_796_000_000_000,
+      }),
+    ).rejects.toThrow()
+
+    expect(await livesOf(t)).toHaveLength(0)
+    expect((await t.run(async ctx => ctx.db.query('liveComments').collect())).length).toBe(0)
+  })
+
+  // S4: la salvaguarda es de apertura, no de permanencia. Un live ya en curso se reabre igual aunque
+  // la lista esté vacía — la reconexión y la segunda ventana no se rompen.
+  it('reopens a transmission that already exists with an empty prepared list', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
+    const previous = await t.run(async ctx => ctx.db.insert('lives', endedLiveRow(shopId)))
+
+    const reopened = await t.mutation(openTransmission, {
+      shopId,
+      channelHandle: 'synthetic_user_1',
+      roomId: ROOM_ID,
+      now: 1_796_000_000_000,
+    })
+
+    expect(reopened).toBe(previous)
+    expect((await liveOf(t, previous))?.status).toBe('reconnecting')
   })
 })
 
@@ -1077,12 +1121,18 @@ describe('a live starting adopts the shop’s prepared list (S8)', () => {
 
   it('adopts the prepared rows after the ones the transmission already holds', async () => {
     const { t, shopId } = await seeded()
-    const liveId = await t.mutation(openTransmission, {
-      shopId,
-      channelHandle: 'synthetic_user_1',
-      roomId: '7799999999999999901',
-      now: 1_796_000_000_000,
-    })
+    // G1 (issue #84), S4: the transmission already exists, so it is reopened and not born — the case
+    // needs an empty prepared list at that moment, and a reopen is never refused. `reconnecting` is
+    // the state of a reading being attempted, which this batch turns into `connected`.
+    const liveId = await t.run(async ctx =>
+      ctx.db.insert('lives', {
+        shopId,
+        roomId: '7799999999999999901',
+        channelHandle: 'synthetic_user_1',
+        status: 'reconnecting' as const,
+        startedAt: 1_796_000_000_000,
+      }),
+    )
     // A live being read again keeps what it already listed; the prepared row goes after it, never
     // on the position it held in the prepared list.
     const already = await listed(t, shopId, liveId, 'Camisa de lino')

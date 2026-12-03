@@ -163,6 +163,29 @@ const eventsOf = (t: Test, liveId: Id<'lives'>) =>
 
 const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
 
+/**
+ * One product of the shop, prepared in its list (G1, issue #84): what a transmission needs before it
+ * can be born, because `openTransmission` refuses a start with an empty list.
+ */
+async function preparedProduct(t: Test, shopId: Id<'shops'>, name = 'Camisa de lino') {
+  const productId = await t.run(async ctx =>
+    ctx.db.insert('products', {
+      shopId,
+      name,
+      description: '',
+      priceMinor: 8_990_000,
+      currency: 'COP',
+      quantity: 3,
+      active: false,
+      order: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  )
+  await t.run(async ctx => ctx.db.insert('lineupItems', { shopId, productId, order: 0 }))
+  return productId
+}
+
 // The code the screen paints: a refusal is a rejection with a payload, never a silent answer.
 async function rejection(run: () => Promise<unknown>) {
   try {
@@ -234,6 +257,8 @@ describe('liveIngest.open — the transmission belongs to the caller', () => {
   // transmission with its own channel, because `openTransmission` filters by shop.
   it('gives two shops watching the same room two transmissions', async () => {
     const { t, firstShop, secondShop, liveId } = await seeded()
+    // G1 (issue #84): la segunda tienda nace una transmisión, así que necesita su lista preparada.
+    await preparedProduct(t, secondShop)
 
     const firstLive = await t.withIdentity(first).mutation(open, { roomId: ROOM })
     const secondLive = await t.withIdentity(second).mutation(open, { roomId: ROOM })
@@ -249,6 +274,46 @@ describe('liveIngest.open — the transmission belongs to the caller', () => {
     expect((await liveOf(t, secondLive))?.channelHandle).toBe('otra.cuenta')
     // Both are the same room, and that is not what tells them apart (S3).
     expect((await liveOf(t, secondLive))?.roomId).toBe(ROOM)
+  })
+
+  // G1 (issue #84), S3: la salvaguarda del servidor. Un live no nace sin ítems en la lista, y el
+  // rechazo es un código estable que el renderer traduce como los demás — nunca un error genérico.
+  // No queda fila: se rechaza antes del insert, así que no hay ningún live «como si estuviera leyendo».
+  it('refuses the birth of a transmission with an empty list, and creates no row', async () => {
+    const t = convexTest(schema, modules)
+    await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+
+    expect(await rejection(() => t.withIdentity(first).mutation(open, { roomId: ROOM }))).toEqual({
+      code: 'live-without-products',
+    })
+    expect(await livesOf(t)).toHaveLength(0)
+  })
+
+  // S3: y con la lista preparada el nacimiento sigue siendo el de siempre, así que el rechazo de
+  // arriba no es una puerta cerrada.
+  it('opens the transmission when the prepared list has a product', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow(first.tokenIdentifier, 'balespi.import1')))
+    await preparedProduct(t, shopId)
+
+    const liveId = await t.withIdentity(first).mutation(open, { roomId: ROOM })
+
+    expect((await liveOf(t, liveId))?.shopId).toBe(shopId)
+    expect((await liveOf(t, liveId))?.status).toBe('reconnecting')
+    expect(await livesOf(t)).toHaveLength(1)
+  })
+
+  // S4: la salvaguarda es de apertura y no de permanencia. Un live ya en curso se reabre igual aunque
+  // la lista preparada esté vacía: vaciarla con el live abierto no puede cortar la reconexión ni la
+  // segunda ventana.
+  it('reopens a live already in progress with an empty prepared list', async () => {
+    const { t, liveId } = await seeded()
+    expect(await t.run(async ctx => ctx.db.query('lineupItems').collect())).toEqual([])
+
+    expect(await t.withIdentity(first).mutation(open, { roomId: ROOM })).toBe(liveId)
+
+    expect(await livesOf(t)).toHaveLength(1)
+    expect((await liveOf(t, liveId))?.status).toBe('reconnecting')
   })
 })
 

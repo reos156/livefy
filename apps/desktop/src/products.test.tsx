@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import {
   catalogueFailure,
   formatPrice,
+  LIVE_WITHOUT_PRODUCTS,
+  liveStartRefusal,
   priceText,
   formatQuantity,
   lineupMessage,
@@ -161,6 +163,31 @@ describe('products — the refusals of the live’s list', () => {
   it('tells a refused offer of a product outside the list with that sentence', () => {
     const cause = Object.assign(new Error('rejected'), { data: { code: 'product-not-in-lineup' } })
     expect(productFailure(cause)).toBe(lineupMessage('product-not-in-lineup'))
+  })
+
+  // G1 (issue #84), S3: the start of the reading is refused when the live's list is empty, and the
+  // code travels like every other refusal. The sentence is exported and shared (S5): the viewer's
+  // alert and this map paint one sentence, never two copies of it.
+  it('maps the refusal of a live with an empty list to the sentence the viewer paints', () => {
+    const cause = Object.assign(new Error('rejected'), { data: { code: 'live-without-products' } })
+    expect(productMessage('live-without-products')).toBe(LIVE_WITHOUT_PRODUCTS)
+    expect(productFailure(cause)).toBe(LIVE_WITHOUT_PRODUCTS)
+    // S5: the sentence names the step that fixes it, and says the catalogue is not that step.
+    expect(LIVE_WITHOUT_PRODUCTS).toMatch(/sumá al menos un producto a la lista del live/i)
+    expect(LIVE_WITHOUT_PRODUCTS).toMatch(/catálogo no cuentan/i)
+  })
+
+  // S3: the reading's own seam — `liveIngest:open` — maps only this refusal. Every other cause is the
+  // error it always was, so a missing channel or a broken deployment never reads as an empty list.
+  it('maps only the empty-list refusal at the reading’s seam', () => {
+    expect(liveStartRefusal({ data: { code: 'live-without-products' } })).toBe(LIVE_WITHOUT_PRODUCTS)
+    for (const other of [
+      { data: { code: 'shop-channel-missing' } },
+      { data: { code: 'live-not-found' } },
+      new Error('the deployment could not answer'),
+      null,
+      undefined,
+    ]) expect(liveStartRefusal(other)).toBeNull()
   })
 
   // S8 (L12): adding to the list stopped refusing for having no live, and the code that said so left
