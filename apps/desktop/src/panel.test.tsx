@@ -1869,6 +1869,48 @@ describe('panel — the live card regions', () => {
     expect(state.stopReads).toBe(0)
     // Nothing was asked: a transmission nobody is running is not the heal's business.
     expect(ingest.api.readers).not.toHaveBeenCalled()
+    // B3 (S2): a panel that never opened a live owns no session, so releasing one is not even a
+    // call to the main process. The rule for a live that is over is `stop`, not a blind close.
+    expect(ingest.api.stop).not.toHaveBeenCalled()
+  })
+
+  // B3 (S1): the live ends somewhere else — another Electron window on the same shop, another
+  // machine against the same Convex — and the feed says so while this window's socket keeps
+  // reading. The rail already paints the end; what was missing is this window letting go.
+  it('stops the reading this window still holds when the live ended elsewhere', async () => {
+    state.stopReads = 0
+    const { ingest, view } = renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(ingest.api.start).toHaveBeenCalledTimes(1)
+
+    state.feed = readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+
+    expect(ingest.api.stop).toHaveBeenCalledTimes(1)
+    // The transmission is not marked again: the end is already written in the feed, and marking
+    // it would invent a stop nobody asked for.
+    expect(state.stopReads).toBe(0)
+  })
+
+  // B3 (S1): `disconnected` is the rail's «stopped» — the reading was cut and did not come back.
+  // The same rule, without inventing a seventh state.
+  it('stops the reading when the transmission was disconnected elsewhere', async () => {
+    state.stopReads = 0
+    const { ingest, view } = renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(ingest.api.start).toHaveBeenCalledTimes(1)
+
+    state.feed = readingFeed({ live: liveOf({ status: 'disconnected' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+
+    expect(ingest.api.stop).toHaveBeenCalledTimes(1)
+    expect(state.stopReads).toBe(0)
   })
 
   // Issue #60: the reading starts with the power control and nowhere else. A panel that merely

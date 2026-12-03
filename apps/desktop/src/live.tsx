@@ -496,6 +496,26 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   const healed = useRef(false)
   const feedStatus = feed?.live?.status
   const readersOf = ingest.readers
+
+  // B3 (S1): the live ends somewhere else — another window on the same shop, another machine
+  // against the same Convex — and the feed says so while this window's socket keeps reading it.
+  // The rail already paints the end; what was missing is this window letting go of the socket it
+  // still holds, which nothing else closes: the reader only ends itself on a `streamEnd` frame, on
+  // the vendor's close, or on the power control. `disconnected` is the rail's «stopped» — the
+  // reading was cut and did not come back — so the same rule covers both without a seventh state.
+  //
+  // The transmission is deliberately left alone: its end is already written in the feed, and
+  // marking it again would invent a stop nobody asked for. A bridge that was remounted after the
+  // reading started owns no session, so this is a no-op there instead of a blind close.
+  const over = useRef(false)
+  const stopIngest = ingest.stop
+  useEffect(() => {
+    if (over.current) return
+    if (feedStatus !== 'ended' && feedStatus !== 'disconnected') return
+    over.current = true
+    void stopIngest().catch(() => undefined)
+  }, [feedStatus, stopIngest])
+
   useEffect(() => {
     if (healed.current) return
     if (feedStatus !== 'connected' && feedStatus !== 'reconnecting') return
