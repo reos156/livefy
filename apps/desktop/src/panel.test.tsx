@@ -47,7 +47,9 @@ const state = vi.hoisted(() => ({
   // S7 (T4): what `livefyIngest.readers()` answers. A session main is reading with is the only
   // proof that the transmission still has a reader; an empty list is the only thing that
   // licenses the stale-reading heal.
-  readers: [] as { session: string; liveId: string | null }[],
+  // B4 (S1): `mine` is main saying the entry belongs to the window that asked, which is the whole
+  // licence a remounted panel has to adopt it.
+  readers: [] as { session: string; liveId: string | null; mine: boolean }[],
   // The reader query failing, which is an unknown answer and never «nobody is reading».
   readersReject: false,
   // An answer that is not a list at all: also unknown, never an empty list.
@@ -271,7 +273,7 @@ afterEach(() => {
     shopReconnectRequired: false,
     shopCurrency: 'COP',
     stopReads: 0,
-    readers: [] as { session: string; liveId: string | null }[],
+    readers: [] as { session: string; liveId: string | null; mine: boolean }[],
     readersReject: false,
     readersGarbage: false,
     holdReaders: null as Promise<void> | null,
@@ -383,10 +385,10 @@ function ingestStub() {
     sessions: vi.fn(async (): Promise<{ session: string; liveId?: string; count: number }[]> => []),
     // S7 (T4): the sessions main is actually reading with. Read from `state` when asked, so a test
     // can change the answer between a mount and a remount, the way a reader that never stopped is.
-    readers: vi.fn(async (): Promise<{ session: string; liveId: string | null }[]> => {
+    readers: vi.fn(async (): Promise<{ session: string; liveId: string | null; mine: boolean }[]> => {
       if (state.holdReaders) await state.holdReaders
       if (state.readersReject) throw new Error('Denied')
-      if (state.readersGarbage) return undefined as unknown as { session: string; liveId: string | null }[]
+      if (state.readersGarbage) return undefined as unknown as { session: string; liveId: string | null; mine: boolean }[]
       return state.readers
     }),
     onEvent: (next: Listener) => {
@@ -1441,6 +1443,20 @@ describe('panel — the live card regions', () => {
     return screen.getByRole('region', { name: 'Comentarios' })
   }
 
+  /**
+   * One batch of one chat frame, as main hands it over: session `s1`, ordinal 1. The frame is the
+   * shape the writer validates and the rail draws, so a written batch is readable in `state`.
+   */
+  async function emitOneBatch(ingest: ReturnType<typeof ingestStub>): Promise<void> {
+    const frame = JSON.stringify({
+      event: 'chat',
+      data: { messageUuid: 'm1', comment: 'hola', user: { id: '1', uniqueId: 'yuli', nickname: 'Yuli' } },
+    })
+    await act(async () => {
+      ingest.emit({ channel: 'batch', session: 's1', n: 1, at: 1, frames: [frame] })
+    })
+  }
+
   it('splits the live column into exactly the viewer and the comments regions', () => {
     renderWithSurface()
 
@@ -1761,7 +1777,7 @@ describe('panel — the live card regions', () => {
     expect(first.ingest.api.start).toHaveBeenCalledTimes(1)
 
     // The reading survives the unmount: main still answers with the session it is reading with.
-    state.readers = [{ session: 's1', liveId: '7711752005601594113' }]
+    state.readers = [{ session: 's1', liveId: '7711752005601594113', mine: true }]
     first.view.unmount()
 
     const second = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
@@ -1801,7 +1817,7 @@ describe('panel — the live card regions', () => {
   // on another live is still a reader, and closing this transmission is not the heal's call.
   it('leaves the transmission alone when the only reader is on another live', async () => {
     state.stopReads = 0
-    state.readers = [{ session: 's9', liveId: 'another-live' }]
+    state.readers = [{ session: 's9', liveId: 'another-live', mine: true }]
     const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
 
     await act(async () => {})
@@ -1867,7 +1883,9 @@ describe('panel — the live card regions', () => {
     await act(async () => {})
 
     expect(state.stopReads).toBe(0)
-    // Nothing was asked: a transmission nobody is running is not the heal's business.
+    // Nothing was asked: a transmission nobody is running is not the heal's business, and a live the
+    // feed already calls over is not one S7 lets a mounting panel adopt either — so not even the
+    // adoption asks main for its readings.
     expect(ingest.api.readers).not.toHaveBeenCalled()
     // B3 (S2): a panel that never opened a live owns no session, so releasing one is not even a
     // call to the main process. The rule for a live that is over is `stop`, not a blind close.
@@ -1917,11 +1935,15 @@ describe('panel — the live card regions', () => {
   // mounted on a live that was already over has spent nothing: the live the operator opens later
   // in that same mount still has to be let go when it ends.
   //
-  // Main reports a reading of its own, so the stale-reading heal (S3) stays out of the way: this
-  // test is about the release, and `state.stopReads` would otherwise count the heal's own write.
+  // Main reports a reading, so the stale-reading heal (S3) stays out of the way: this test is about
+  // the release, and `state.stopReads` would otherwise count the heal's own write. It is another
+  // window's reading (`mine: false`) on purpose (B4/S7): a panel that mounted on an ended live owns
+  // nothing to adopt and nothing to let go, which is exactly the claim here — the release belongs to
+  // the transition into the end, and the live opened later in this same mount is still let go when
+  // it ends.
   it('stops a live that ends after the mount began on an older one', async () => {
     state.stopReads = 0
-    state.readers = [{ session: 's1', liveId: 'live_1' }]
+    state.readers = [{ session: 's1', liveId: 'live_1', mine: false }]
     const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
     await act(async () => {})
     expect(ingest.api.stop).not.toHaveBeenCalled()
@@ -1952,6 +1974,177 @@ describe('panel — the live card regions', () => {
     expect(ingest.api.start).not.toHaveBeenCalled()
     // The only rail action left is the stop: the surface asks for nothing else on mount.
     expect(state.stopReads).toBe(0)
+  })
+
+  // B4 (S2): the reproduction from the feature document. The panel unmounted while main kept
+  // reading — `private-access.tsx` unmounts it on `isRefreshing`, with no click at all — so the
+  // session lives on in main with its outbox, and the batch main handed over is still waiting for
+  // an acknowledgement. A remounted panel adopts that reading, and the replay is what writes the
+  // row main has on disk and acknowledges it, which is what unblocks main's own `deliver`.
+  it('adopts the one reading main kept alive, and writes the batch it was waiting for', async () => {
+    state.appends = []
+    const first = renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    expect(first.ingest.api.start).toHaveBeenCalledTimes(1)
+    // The unmount does not stop the reading: main keeps the socket and its outbox.
+    first.view.unmount()
+
+    // Main answers with the one session this window owns, which is the only licence to adopt, and
+    // the feed names a live that is happening — the two conditions S3 and S7 ask for.
+    state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
+    const second = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(second.ingest)
+
+    await vi.waitFor(() => expect(second.ingest.api.ack).toHaveBeenCalledWith({ session: 's1', through: 1 }))
+    expect(state.appends).toHaveLength(1)
+    expect(state.appends[0]).toMatchObject({ liveId: 'live_1', n: 1 })
+    // Adopting a reading is not opening one: no second socket was asked for.
+    expect(second.ingest.api.start).not.toHaveBeenCalled()
+  })
+
+  // S3 (B4): an entry that is not `mine` belongs to another window's reading. It is not adopted,
+  // and a batch for it is dropped exactly as before this change: nothing written, nothing
+  // acknowledged.
+  it('does not adopt a reading another window owns, and drops its batch', async () => {
+    state.appends = []
+    state.readers = [{ session: 's1', liveId: 'live_1', mine: false }]
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+  })
+
+  // S3 (B4): between several sessions of this window nothing is chosen blindly. Two own readings
+  // are two possibilities, and guessing one would attach this panel to the wrong live.
+  it('adopts nothing when main reports more than one own reading', async () => {
+    state.appends = []
+    state.readers = [
+      { session: 's1', liveId: 'live_1', mine: true },
+      { session: 's2', liveId: 'live_2', mine: true },
+    ]
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+  })
+
+  // S3 (B4): `null` is «no sé», never «ninguna» — a preload older than this renderer, a missing
+  // shell or a call that failed all answer something that is not a list, and nothing is adopted.
+  it('adopts nothing when the reader answer is not a list', async () => {
+    state.appends = []
+    state.readersGarbage = true
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+  })
+
+  // S7 (B4): a mount over a live the feed already calls over adopts nothing. The reading main kept
+  // is not picked up just because it is `mine`: the batch main delivers for it is dropped, nothing
+  // is written and nothing is acknowledged. Nothing has to be stopped on its behalf either — the
+  // bridge owns no session, so a stop here was never the mechanism — and the rail does not even ask
+  // main for the readings, because the feed does not name a live that is happening.
+  it('does not adopt the reading main kept when the feed already says the live is over', async () => {
+    state.appends = []
+    state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+    expect(ingest.api.readers).not.toHaveBeenCalled()
+  })
+
+  // S7 (B4) / B1: the rule is «the feed names a live that is happening», never «the feed is not at
+  // the end», and this is why. Opening a live publishes `connecting` at once while the feed only
+  // catches up after the handshake and the attach, so a feed one step behind would read as «the
+  // live is over» and the panel would kill the reading the operator had just opened. That is the
+  // defect B1 fixed; it must not come back.
+  it('does not stop a reading the operator opens while the feed is one step behind', async () => {
+    state.stopReads = 0
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    await act(async () => {})
+
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+
+    expect(ingest.api.start).toHaveBeenCalledTimes(1)
+    expect(ingest.api.stop).not.toHaveBeenCalled()
+  })
+
+  // S3 (B4): a main process older than this build does not send `mine` at all, and an entry that
+  // does not say it belongs to this window is not adopted. The check is strict — `mine === true` —
+  // so an older main is never read as «mine»: the batch stays unwritten and unacknowledged.
+  it('does not adopt an entry whose main process is too old to say it is mine', async () => {
+    state.appends = []
+    // No `mine` at all, the shape a preload from before B4 hands over.
+    state.readers = [{ session: 's1', liveId: 'live_1' }] as unknown as typeof state.readers
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+  })
+
+  // S7 (B4): the gate's other half. `disconnected` is the rail's «stopped», the sibling of `ended`,
+  // so a mount over it adopts nothing and does not even ask main for its readings.
+  it('does not adopt on a feed that says the live was disconnected', async () => {
+    state.appends = []
+    state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
+    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'disconnected' }) }) })
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+    expect(ingest.api.readers).not.toHaveBeenCalled()
+  })
+
+  // S7 (B4): a feed that has not answered is «undecided», not «no» — the gate keeps its claim and
+  // re-evaluates, instead of spending the one adoption of the mount on a question nobody answered
+  // yet. The first batch is dropped; once the feed says `reconnecting` the reading is adopted once
+  // and the next batch is written and acknowledged.
+  it('adopts once the undecided feed names a live that is happening', async () => {
+    state.appends = []
+    state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
+    // `NO_LIVE` has no live in it, so the rail reads no status at all: undecided.
+    const { ingest, view } = renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
+    expect(ingest.api.readers).not.toHaveBeenCalled()
+
+    await emitOneBatch(ingest)
+    expect(state.appends).toEqual([])
+    expect(ingest.api.ack).not.toHaveBeenCalled()
+
+    // The feed answers, naming a live that is happening: the same mount adopts, once.
+    state.feed = readingFeed({ live: liveOf({ status: 'reconnecting' }) })
+    view.rerender(<Panel onEditStore={() => {}} />)
+    await act(async () => {})
+
+    await emitOneBatch(ingest)
+    await vi.waitFor(() => expect(ingest.api.ack).toHaveBeenCalledWith({ session: 's1', through: 1 }))
+    expect(state.appends).toHaveLength(1)
+    expect(state.appends[0]).toMatchObject({ liveId: 'live_1', n: 1 })
+    // Asked once for the whole mount: the adoption and the heal share the one answer.
+    expect(ingest.api.readers).toHaveBeenCalledTimes(1)
   })
 
   // T6 (issue #60): what main hands over is normalised by the renderer, written through the public

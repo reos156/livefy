@@ -430,6 +430,70 @@ describe('ingest bridge — the session main hands back', () => {
     expect(transport.stopped).toEqual(['s1'])
   })
 })
+describe('ingest bridge — the reading a remounted panel adopts', () => {
+  // B4 (S2): main kept reading after the panel unmounted, and the batch it handed over is still
+  // on disk waiting for an acknowledgement. Adoption replays that outbox, so the row is written
+  // now and its `ack` is what unblocks the `deliver` main is stuck on.
+  it('writes and acknowledges the pending batch of the session main kept reading', async () => {
+    const transport = fakeTransport()
+    transport.setPending([{ n: 1, at: NOW, frames: [chat('m1', 'hola')] }])
+    const { bridge, appends } = build({ transport })
+
+    await bridge.resume('s1', 'live_1')
+
+    expect(appends).toHaveLength(1)
+    expect(appends[0]).toMatchObject({ liveId: 'live_1', n: 1 })
+    expect(transport.acked).toEqual([{ session: 's1', through: 1 }])
+    // Adoption is not a start: the ticket is not minted again and the socket is the one main kept.
+    expect(transport.started).toEqual([])
+    expect(transport.order).toEqual(['pending', 'append:1', 'ack:1'])
+  })
+
+  // S2: the replay is the whole mechanism, and it does not need a batch event to run. This is the
+  // road that unblocks main's `deliver`: adoption names the live, reads the outbox it already has and
+  // writes each row in ordinal order, acknowledging through that row's own number — nothing else.
+  it('replays and acknowledges the outbox with no batch event delivered', async () => {
+    const transport = fakeTransport()
+    transport.setPending([
+      { n: 1, at: NOW, frames: [chat('m1', 'primero')] },
+      { n: 2, at: NOW, frames: [chat('m2', 'segundo')] },
+    ])
+    const { bridge, appends } = build({ transport })
+
+    await bridge.resume('s1', 'live_1')
+
+    // Every pending row reached the live main named, in outbox order, each acknowledged in turn.
+    expect(appends.map(written => written.n)).toEqual([1, 2])
+    expect(appends.map(written => written.liveId)).toEqual(['live_1', 'live_1'])
+    expect(transport.acked).toEqual([
+      { session: 's1', through: 1 },
+      { session: 's1', through: 2 },
+    ])
+    // And nothing else was written, minted, attached or asked for: no batch was delivered here.
+    expect(appends).toHaveLength(2)
+    expect(transport.started).toEqual([])
+    expect(transport.attached).toEqual([])
+    expect(transport.order).toEqual(['pending', 'append:1', 'ack:1', 'append:2', 'ack:2'])
+  })
+
+  // S4: opening a live still starts its own reading. A bridge that owns a session adopts nothing,
+  // so a panel that already opened one never attaches itself to somebody else's reading.
+  it('does nothing when the bridge already has a session of its own', async () => {
+    const transport = fakeTransport()
+    transport.setPending([{ n: 1, at: NOW, frames: [chat('m1', 'hola')] }])
+    const { bridge, appends, statuses } = build({ transport })
+
+    await bridge.start()
+    const published = statuses.length
+    await bridge.resume('s7', 'live_9')
+
+    expect(appends).toEqual([])
+    // Nothing was asked of the transport for the stranger: no pending read, no attach, no ticket.
+    expect(transport.order).toEqual(['start'])
+    // Not even the status moved: nothing about the reading this bridge owns was touched.
+    expect(statuses).toHaveLength(published)
+  })
+})
 describe('ingest bridge — a comment the platform withdrew', () => {
   // R3.7 (issue #69). The frame in these tests is constructed from the documented shape and is not
   // a capture (see `deletion` above). The order is the rule: the comments are stored and the batch

@@ -37,12 +37,19 @@ const ingestFunctions = {
 }
 
 /** The readings main is actually reading with (S7, T4). `null` is «unknown», never «none». */
-export type IngestReaders = { session: string; liveId: string | null }[]
+export type IngestReaders = { session: string; liveId: string | null; mine: boolean }[]
 
 /** What the power control drives, and what a surface may paint about the reading. */
 export type LiveIngest = {
   start: () => Promise<void>
   stop: () => Promise<void>
+  /**
+   * S2 (B4): adopt the reading main kept for this window after a remount — write what its outbox
+   * holds and acknowledge it, which is what unblocks the `deliver` main is stopped on. The hook
+   * exposes it and does not decide when: whether a live is happening is the feed's answer, so the
+   * surface that can see both asks (`LiveComments`, `live.tsx`, S7).
+   */
+  resume: (session: string, liveId: string | null) => Promise<void>
   status: IngestStatus
   /**
    * The readings main is reading with right now, or `null` when this renderer cannot tell: no
@@ -91,6 +98,38 @@ export function useLiveIngest(): LiveIngest {
     // Built once per panel: the transport is the shell's object and the ref above is stable.
   }, [transport])
 
+  // The answer to «who is reading now» has two consumers at a mount — the rail's heal and the
+  // adoption it asks for (`live.tsx`, S2) — and one call answers both. Sharing the call in flight is
+  // not an optimisation: two answers to the same question could disagree, and a panel could adopt a
+  // reading while the heal was closing that same transmission from the other reply.
+  const asking = useRef<Promise<IngestReaders | null> | null>(null)
+  const readers = useCallback(async (): Promise<IngestReaders | null> => {
+    if (asking.current !== null) return await asking.current
+    const shell = transport
+    const ask = shell?.readers
+    // No shell, or a preload older than this renderer: the answer is unknown, not empty. An empty
+    // answer licenses closing a transmission, and guessing it here would close the shop's live from
+    // a browser tab that cannot see main at all (S7).
+    if (shell === undefined || typeof ask !== 'function') return null
+    const call = (async (): Promise<IngestReaders | null> => {
+      try {
+        const answer = await ask.call(shell)
+        return Array.isArray(answer) ? answer : null
+      } catch {
+        // A call that failed is unknown too: nothing here may throw, and nothing may pretend to
+        // know.
+        return null
+      }
+    })()
+    asking.current = call
+    try {
+      return await call
+    } finally {
+      // Cleared once it answered: a later question is a new one, about a reading that may have moved.
+      if (asking.current === call) asking.current = null
+    }
+  }, [transport])
+
   // The panel's lifetime is the subscription's lifetime. The listener is handed every batch, every
   // state change and every request for a new ticket, and the bridge decides what to do with each.
   useEffect(() => {
@@ -110,21 +149,13 @@ export function useLiveIngest(): LiveIngest {
     await bridge.stop()
   }, [bridge])
 
-  const readers = useCallback(async (): Promise<IngestReaders | null> => {
-    const bridge = transport
-    const ask = bridge?.readers
-    // No shell, or a preload older than this renderer: the answer is unknown, not empty. An empty
-    // answer licenses closing a transmission, and guessing it here would close the shop's live from
-    // a browser tab that cannot see main at all (S7).
-    if (bridge === undefined || typeof ask !== 'function') return null
-    try {
-      const answer = await ask.call(bridge)
-      return Array.isArray(answer) ? answer : null
-    } catch {
-      // A call that failed is unknown too: nothing here may throw, and nothing may pretend to know.
-      return null
-    }
-  }, [transport])
+  // S2 (B4): the adoption itself, with no opinion about when it is due. The trigger lives where the
+  // feed can be read (S7): this hook cannot tell a live that is happening from one that is over, and
+  // guessing it here is what would make a stale feed stop the reading the operator just opened.
+  const resume = useCallback(async (session: string, liveId: string | null) => {
+    if (bridge === null) return
+    await bridge.resume(session, liveId)
+  }, [bridge])
 
-  return { start, stop, status, readers }
+  return { start, stop, resume, status, readers }
 }
