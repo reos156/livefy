@@ -51,6 +51,17 @@ interface Window {
     status(): Promise<LiveSurfaceStatus>
     onStatus(listener: (status: LiveSurfaceStatus) => void): () => void
   }
+  // S1 (T3): the one address of the overlay page, built by main and never chosen here. It is a
+  // read of what main is serving, so the bridge carries no host, port or route of its own.
+  livefyOverlay?: {
+    url(): Promise<string>
+  }
+  // S1 (T6): the copy of that address. The panel's permission handler grants the renderer nothing, so
+  // the write is main's (it owns the OS clipboard) and this bridge carries one address and no other
+  // text: main refuses anything that is not the page it serves.
+  livefyOverlayCopy?: {
+    write(url: string): Promise<void>
+  }
   // The reading, present only in the Electron shell. `start` takes the scoped ticket the server
   // minted for this shop's channel and hands nothing back but a session id: the token is spent here
   // and never reaches a screen, a log or a stored row.

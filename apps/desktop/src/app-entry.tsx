@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { Outlet, useNavigate, useSearch } from '@tanstack/react-router'
 import { WaitingScreen } from './components/waiting-screen'
@@ -7,6 +7,7 @@ import { ShopWizard, type WizardStep } from './shop-wizard'
 import { LogoutButton } from './lib/session'
 import {
   catalogFunctions,
+  overlayFunctions,
   shopErrorMessage,
   shopFunctions,
   tiktokConnectionFailure,
@@ -19,6 +20,8 @@ import {
   type ShopView,
   type WizardInput,
 } from './lib/shop-api'
+import type { OverlayAnchor } from './lib/overlay-anchors'
+import { overlayLinkUrl, readOverlayBaseUrl, type OverlayLink } from './lib/overlay-url'
 
 type ShopScreen = {
   // `null` is a first-run operator: no shop exists yet, and the wizard is the screen.
@@ -63,6 +66,28 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
   footer?: ReactNode
 }) {
   const completeWizard = useMutation(shopFunctions.completeWizard)
+  // S7/T2: the overlay's position is the shop's setting and its own write. It is read here, next to
+  // the shop, so the screen paints the stored value instead of a default it invented — and an absent
+  // anchor still reads as «al pie», which is what the backend and the overlay page read too.
+  const overlayAnchor = useQuery(overlayFunctions.anchor)
+  const setOverlayAnchor = useMutation(overlayFunctions.setAnchor)
+  // S1/T6: the address of the overlay page is the shell's loopback route plus the shop's token. The
+  // token is issued on first read and rotated only on request, so the address the operator pasted
+  // into the encoder keeps answering until they decide otherwise. Both live here, in the surface that
+  // owns the backend, and the row paints the composed string it is handed.
+  const issueOverlayToken = useMutation(overlayFunctions.token)
+  const rotateOverlayToken = useMutation(overlayFunctions.rotateToken)
+  const [overlayLink, setOverlayLink] = useState<OverlayLink>({ state: 'loading' })
+  // The two calls are re-read from refs, so the read happens once per shop instead of once per render:
+  // the hook hands back a new function identity on every one of them.
+  const issueToken = useRef(issueOverlayToken)
+  issueToken.current = issueOverlayToken
+  const rotateToken = useRef(rotateOverlayToken)
+  rotateToken.current = rotateOverlayToken
+  // The route main is serving. It is kept beside the composed address because a rotation has to
+  // rebuild the address without asking the shell again.
+  const overlayBaseUrl = useRef<string | null>(null)
+  const shopId = initial?.shopId
   // H2 (S3): the QR lives on the backend, and the two actions are the whole conversation with
   // it. Neither the access token nor the `open_id` comes back here, and no argument names a
   // user, a shop or a handle: the caller and the channel come from the session and the stored
@@ -108,6 +133,43 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
     }
   }
 
+  // The position is written the moment the operator chooses it, because it is not part of the shop's
+  // save. A refused write is left to throw: the wizard owns the sentence, and the position it paints
+  // goes back to the stored one.
+  async function saveOverlayAnchor(anchor: OverlayAnchor) {
+    await setOverlayAnchor({ anchor })
+  }
+
+  // The address is asked for only when a shop exists: a first run has no overlay to serve, and the
+  // token cannot even be issued without one, so asking would paint a failure on the screen that
+  // creates the shop. A read that fails leaves the row saying so instead of an empty field.
+  useEffect(() => {
+    if (shopId === undefined) return
+    let live = true
+    void (async () => {
+      try {
+        const baseUrl = await readOverlayBaseUrl()
+        const { token } = await issueToken.current({})
+        if (!live) return
+        overlayBaseUrl.current = baseUrl
+        setOverlayLink({ state: 'ready', url: overlayLinkUrl(baseUrl, token) })
+      } catch {
+        if (live) setOverlayLink({ state: 'failed' })
+      }
+    })()
+    return () => { live = false }
+  }, [shopId])
+
+  // A new address, on request only: rotating is how the previous one stops working, so it belongs to
+  // the confirmation the row owns and never to a saved form. A refused rotation is left to throw, so
+  // the screen can keep the address that still answers and say why.
+  async function rotateOverlayLink(): Promise<string> {
+    const baseUrl = overlayBaseUrl.current
+    if (baseUrl === null) throw new Error('overlay-url-unavailable')
+    const { token } = await rotateToken.current({})
+    return overlayLinkUrl(baseUrl, token)
+  }
+
   return <ShopWizard
     initial={initial}
     categories={screen.categories}
@@ -121,6 +183,14 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
     onSubmit={submit}
     startChannelConnection={startChannelConnection}
     checkChannelConnection={checkChannelConnection}
+    overlayAnchor={overlayAnchor?.anchor}
+    // A first run has no shop yet, so there is no overlay position to declare: the section is only
+    // offered once the shop exists to hold the setting.
+    onOverlayAnchorChange={initial ? saveOverlayAnchor : undefined}
+    // Same rule for the address: it exists because a shop exists. Without one the row is not painted
+    // at all, which is what a first run gets.
+    overlayLink={initial ? overlayLink : undefined}
+    onRotateOverlayLink={initial ? rotateOverlayLink : undefined}
     footer={footer}
   />
 }

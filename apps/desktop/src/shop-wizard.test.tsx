@@ -12,6 +12,7 @@ import {
   type ShopView,
   type TiktokCode,
 } from './lib/shop-api'
+import type { OverlayAnchor } from './lib/overlay-anchors'
 
 // The session control the operator sees belongs to the surface that hosts the wizard, so
 // "the form paints no sign-out" is only observable through the screen the app renders.
@@ -20,6 +21,8 @@ const screenData = vi.hoisted(() => ({
   categories: [] as unknown,
   paymentMethods: [] as unknown,
   dialCodes: [] as unknown,
+  // S7: the anchor is its own read, so the host screen answers it separately from the shop.
+  anchor: { anchor: 'footer' } as unknown,
 }))
 vi.mock('convex/react', async () => {
   // The renderer subscribes with real function references; the name inside one is the only
@@ -33,6 +36,7 @@ vi.mock('convex/react', async () => {
     'catalog:categories': () => screenData.categories,
     'catalog:paymentMethods': () => screenData.paymentMethods,
     'catalog:dialCodes': () => screenData.dialCodes,
+    'overlay:anchor': () => screenData.anchor,
   }
   return {
     useQuery: (ref: object) => answers[referenced(ref)]?.(),
@@ -1349,5 +1353,364 @@ describe('shop wizard — la cuenta que hay que reconectar', () => {
     expect(notice()).toBeNull()
     expect(within(account()).getByText('Verificado')).toBeTruthy()
     expect(within(account()).getByText(VERIFIED)).toBeTruthy()
+  })
+})
+
+// T2 (issue #98, S7, S9): where the overlay piece sits is the shop's setting, and the screen that
+// edits it shows a picture of the live with the piece drawn in place. The picture and the real overlay
+// come from one component, so the assertions read the piece through the screen the operator sees.
+describe('shop wizard — posición del overlay', () => {
+  const SECTION = 'Posición del overlay'
+  const DESCRIPTION = 'Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.'
+  const FOOTER_NOTE = 'El overlay se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
+  // The four anchors S7 approves, in the order the menu offers them, each naming where it sits.
+  const OPTIONS: Array<[OverlayAnchor, string, string]> = [
+    ['footer', 'Al pie', 'Cerca del pulgar, lejos de la cabecera.'],
+    ['top-center', 'Arriba al centro', 'Franja alta, sin tapar producto ni cara.'],
+    ['top-left', 'Arriba a la izquierda', 'Alineada con el bloque de quien transmite.'],
+    ['top-right', 'Arriba a la derecha', 'La zona de fondo más limpia del live.'],
+  ]
+
+  function section() {
+    return document.querySelector('[data-slot="overlay-anchor-section"]') as HTMLElement | null
+  }
+
+  function preview() {
+    const found = section()?.querySelector('[data-slot="overlay-anchor-preview"]') as HTMLElement | null
+    if (!found) throw new Error('la sección de posición no pinta la vista grande')
+    return found
+  }
+
+  function radio(name: string) {
+    return screen.getByRole('radio', { name }) as HTMLElement
+  }
+
+  // The operator clicks the row, and the row is a label: the browser forwards that click to the
+  // primitive's own input. Clicking the radio itself would also be a user path, but its handler
+  // dispatches a PointerEvent and jsdom does not implement that constructor — the row is what the
+  // screen offers and what this suite exercises.
+  function choose(name: string) {
+    fireEvent.click(radio(name).closest('label') as HTMLElement)
+  }
+
+  function checked() {
+    return screen.getAllByRole('radio').filter(item => item.getAttribute('aria-checked') === 'true')
+  }
+
+  // The host owns the backend, so the save is the closed answer this suite answers with. It also
+  // holds what was stored, which is what a re-read of the screen reads back.
+  function renderPosition(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
+    const stored: { anchor: OverlayAnchor } = { anchor: props.overlayAnchor ?? 'footer' }
+    const save = vi.fn(async (anchor: OverlayAnchor) => { stored.anchor = anchor })
+    const rendered = render(
+      <ShopWizard
+        initial={shop}
+        categories={categories}
+        paymentMethods={paymentMethods}
+        dialCodes={dialCodes}
+        onSubmit={vi.fn()}
+        overlayAnchor={stored.anchor}
+        onOverlayAnchorChange={save}
+        {...props}
+      />,
+    )
+    return { save, stored, ...rendered }
+  }
+
+  it('paints the section with the four approved positions and no other', () => {
+    renderPosition()
+
+    const group = section() as HTMLElement
+    expect(within(group).getByText(SECTION)).toBeTruthy()
+    expect(within(group).getByText(DESCRIPTION)).toBeTruthy()
+    // Each row names the position and where it sits: the row is not a colour swatch. The radio is
+    // announced by the position alone, with that sentence as its description.
+    for (const [, name, where] of OPTIONS) {
+      expect(within(group).getByText(name)).toBeTruthy()
+      expect(within(group).getByText(where)).toBeTruthy()
+      const item = radio(name)
+      expect(document.getElementById(item.getAttribute('aria-describedby') ?? '')?.textContent).toBe(where)
+    }
+    // S7 closes the list: a fifth anchor is not offered anywhere.
+    expect(within(group).getAllByRole('radio')).toHaveLength(4)
+    expect(within(group).getByText(FOOTER_NOTE)).toBeTruthy()
+  })
+
+  it('reads an absent anchor as «Al pie», which is the position the piece was drawn in first', () => {
+    renderPosition({ overlayAnchor: undefined })
+
+    expect(radio('Al pie').getAttribute('aria-checked')).toBe('true')
+    expect(checked()).toHaveLength(1)
+    expect(preview().getAttribute('data-anchor')).toBe('footer')
+  })
+
+  it('persists the chosen position and survives a re-read of the screen', async () => {
+    const { save, stored, unmount } = renderPosition()
+
+    expect(radio('Al pie').getAttribute('aria-checked')).toBe('true')
+    choose('Arriba al centro')
+    await act(async () => { await Promise.resolve() })
+
+    // The choice is what the mutation receives, and the picture follows it immediately.
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith('top-center')
+    expect(stored.anchor).toBe('top-center')
+    expect(preview().getAttribute('data-anchor')).toBe('top-center')
+
+    // Re-reading the screen reads what was stored, not the state the last mount kept.
+    unmount()
+    renderPosition({ overlayAnchor: stored.anchor })
+
+    expect(radio('Arriba al centro').getAttribute('aria-checked')).toBe('true')
+    expect(radio('Al pie').getAttribute('aria-checked')).toBe('false')
+    expect(preview().getAttribute('data-anchor')).toBe('top-center')
+  })
+
+  it('round-trips the four anchors, one at a time', async () => {
+    const { save, stored } = renderPosition()
+
+    // «Al pie» is where a shop starts, so the round trip visits it last: every step is a change.
+    for (const [anchor, name] of [...OPTIONS.slice(1), OPTIONS[0]]) {
+      choose(name)
+      await act(async () => { await Promise.resolve() })
+
+      expect(stored.anchor).toBe(anchor)
+      expect(save).toHaveBeenLastCalledWith(anchor)
+      expect(radio(name).getAttribute('aria-checked')).toBe('true')
+      // One selection, always: the four rows are one closed choice, not four switches.
+      expect(checked()).toHaveLength(1)
+      expect(preview().getAttribute('data-anchor')).toBe(anchor)
+    }
+    expect(save).toHaveBeenCalledTimes(OPTIONS.length)
+
+    // Choosing the position that is already stored is not a write: it changed nothing.
+    choose(OPTIONS[0][1])
+    await act(async () => { await Promise.resolve() })
+    expect(save).toHaveBeenCalledTimes(OPTIONS.length)
+  })
+
+  it('draws the big picture and the row thumbnails from the same piece, at the same geometry', () => {
+    renderPosition({ overlayAnchor: 'top-right' })
+
+    // The row that is chosen, the big view and the micro-thumbnail are the same drawing: the stage is
+    // the 1080 × 1920 canvas in all of them, scaled by the frame that holds it.
+    const big = preview().querySelector('[data-slot="overlay-piece"]') as HTMLElement
+    const rowThumb = section()?.querySelector('[data-anchor="top-right"] [data-slot="overlay-anchor-thumb"] [data-slot="overlay-piece"]') as HTMLElement
+    expect(big.getAttribute('data-anchor')).toBe('top-right')
+    expect(rowThumb.getAttribute('data-anchor')).toBe('top-right')
+    expect(big.textContent).toContain('Ofreciendo ahora')
+    expect(rowThumb.textContent).toContain('Ofreciendo ahora')
+
+    const stage = (piece: HTMLElement) => piece.closest('[data-slot="overlay-stage"]') as HTMLElement
+    for (const piece of [big, rowThumb]) {
+      expect(stage(piece).style.width).toBe('1080px')
+      expect(stage(piece).style.height).toBe('1920px')
+    }
+  })
+
+  it('paints the reason when the position cannot be saved, and keeps the one that was stored', async () => {
+    const save = vi.fn(async () => { throw new Error('offline') })
+    render(
+      <ShopWizard
+        initial={shop}
+        categories={categories}
+        paymentMethods={paymentMethods}
+        dialCodes={dialCodes}
+        onSubmit={vi.fn()}
+        overlayAnchor="footer"
+        onOverlayAnchorChange={save}
+      />,
+    )
+
+    choose('Arriba a la izquierda')
+    await act(async () => { await Promise.resolve() })
+
+    expect(within(section() as HTMLElement).getByRole('alert')).toBeTruthy()
+    expect(screen.getByText('No pudimos guardar la posición del overlay. Seguí con la que estaba: probá de nuevo.')).toBeTruthy()
+    // Nothing was stored, so the screen stops claiming the position that failed.
+    expect(radio('Al pie').getAttribute('aria-checked')).toBe('true')
+    expect(preview().getAttribute('data-anchor')).toBe('footer')
+  })
+
+  it('keeps the position out of the shop save: leaving the step never depends on it', () => {
+    const save = vi.fn(async () => {})
+    const onSubmit = renderWizard({ initial: shop, overlayAnchor: 'footer', onOverlayAnchorChange: save })
+
+    // The setting is its own write, so the wizard's save is what it was before: the position is not a
+    // requirement of any step, choosing none never blocks advancing, and it never travels in the
+    // shop's payload.
+    next()
+    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    next()
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(save).not.toHaveBeenCalled()
+    expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'overlayAnchor')).toBe(false)
+  })
+})
+
+// T6 (issue #98, S1): the address of the overlay is the one thing the operator carries out of the
+// app — it is pasted into the encoder, which composes the page over the video. It carries the shop's
+// token, so the screen that shows it says what it is, the copy goes through the shell (the panel
+// grants the renderer no permission), and a new address is generated only after a confirmation,
+// because rotating it silently breaks the source already pasted.
+describe('shop wizard — dirección del overlay', () => {
+  const BASE = 'http://127.0.0.1:4391/overlay'
+  const TOKEN = '9f2c4b6a'.repeat(8)
+  const ADDRESS = `${BASE}?token=${TOKEN}`
+  const ROTATED = 'a71e0d53'.repeat(8)
+  const SECTION = 'Dirección del overlay'
+  const DESCRIPTION = 'Pegá esta dirección como fuente en el programa con el que transmitís el live.'
+  const WARNING = 'Es una llave: quien tenga esta dirección ve lo que ofrece esta tienda en el live. No la compartas ni la muestres en pantalla.'
+  const READ_ERROR = 'No pudimos leer la dirección del overlay. Cerrá y volvé a abrir la configuración para intentarlo de nuevo.'
+  const COPY_ERROR = 'No pudimos copiar la dirección. Copiala a mano: seleccioná el texto y pegala en el codificador.'
+  const ROTATE_ERROR = 'No pudimos generar una dirección nueva. La que ya tenías sigue siendo la que funciona.'
+  const CONFIRM_TITLE = '¿Generar una dirección nueva?'
+  const CONFIRM_BODY = 'La dirección que ya pegaste en el codificador deja de funcionar y el overlay se queda sin producto hasta que pegues la nueva.'
+
+  function section() {
+    return document.querySelector('[data-slot="overlay-link-section"]') as HTMLElement | null
+  }
+
+  // The address itself, as the operator reads it: the whole string, token included, because the
+  // encoder is pasted exactly that.
+  function addressField() {
+    return screen.queryByLabelText('Dirección para el codificador') as HTMLInputElement | null
+  }
+
+  // The shell's clipboard, which is the path the packaged app has: the panel's permission handler
+  // refuses `navigator.clipboard`, so the write crosses the bridge instead.
+  function stubClipboard(write = vi.fn(async () => {})) {
+    window.livefyOverlayCopy = { write }
+    return write
+  }
+
+  afterEach(() => { delete window.livefyOverlayCopy })
+
+  function renderLink(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
+    const rotate = vi.fn(async () => `${BASE}?token=${ROTATED}`)
+    render(<ShopWizard
+      initial={shop}
+      categories={categories}
+      paymentMethods={paymentMethods}
+      dialCodes={dialCodes}
+      onSubmit={vi.fn()}
+      overlayLink={{ state: 'ready', url: ADDRESS }}
+      onRotateOverlayLink={rotate}
+      {...props}
+    />)
+    return { rotate }
+  }
+
+  it('shows the address with its token, says what it is, and copies exactly that', async () => {
+    const write = stubClipboard()
+    renderLink()
+
+    const group = section() as HTMLElement
+    expect(within(group).getByText(SECTION)).toBeTruthy()
+    expect(within(group).getByText(DESCRIPTION)).toBeTruthy()
+    expect(addressField()?.value).toBe(ADDRESS)
+    // It is a credential, and the row says so before it is pasted anywhere.
+    expect(within(group).getByText(WARNING)).toBeTruthy()
+
+    fireEvent.click(within(group).getByRole('button', { name: 'Copiar' }))
+    await act(async () => { await Promise.resolve() })
+
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledWith(ADDRESS)
+    // The copy is confirmed where the operator looked, so nobody pastes an empty clipboard.
+    expect(within(group).getByRole('status').textContent).toBe('Copiada')
+  })
+
+  it('says the copy failed instead of claiming a copy that did not happen', async () => {
+    stubClipboard(vi.fn(async () => { throw new Error('denied') }))
+    renderLink()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar' }))
+    await act(async () => { await Promise.resolve() })
+
+    expect(screen.getByText(COPY_ERROR)).toBeTruthy()
+    expect(screen.queryByText('Copiada')).toBeNull()
+    // The address is still on screen to copy by hand: the failure never removes the only copy.
+    expect(addressField()?.value).toBe(ADDRESS)
+  })
+
+  it('says the read failed instead of painting an empty field', () => {
+    renderLink({ overlayLink: { state: 'failed' } })
+
+    const group = section() as HTMLElement
+    expect(within(group).getByText(READ_ERROR)).toBeTruthy()
+    expect(addressField()).toBeNull()
+    expect(within(group).queryByRole('button', { name: 'Copiar' })).toBeNull()
+  })
+
+  it('says it is reading the address while the bridge has not answered yet', () => {
+    renderLink({ overlayLink: { state: 'loading' } })
+
+    expect(within(section() as HTMLElement).getByRole('status').textContent).toBe('Leyendo la dirección…')
+    expect(addressField()).toBeNull()
+  })
+
+  it('asks before regenerating, and shows the new address only once it is confirmed', async () => {
+    const write = stubClipboard()
+    const { rotate } = renderLink()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generar una dirección nueva' }))
+
+    // The confirmation is the whole point: a rotated key breaks the source already pasted.
+    expect(screen.getByText(CONFIRM_TITLE)).toBeTruthy()
+    expect(screen.getByText(CONFIRM_BODY)).toBeTruthy()
+    expect(rotate).not.toHaveBeenCalled()
+    expect(addressField()?.value).toBe(ADDRESS)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, generar' }))
+    await act(async () => { await Promise.resolve() })
+
+    expect(rotate).toHaveBeenCalledTimes(1)
+    expect(addressField()?.value).toBe(`${BASE}?token=${ROTATED}`)
+    expect(screen.queryByText(CONFIRM_TITLE)).toBeNull()
+    // Nothing is copied behind the operator's back: the new address is on screen to copy.
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('leaves the address alone when the regeneration is declined', () => {
+    const { rotate } = renderLink()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generar una dirección nueva' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dejarla como está' }))
+
+    expect(rotate).not.toHaveBeenCalled()
+    expect(addressField()?.value).toBe(ADDRESS)
+    expect(screen.queryByText(CONFIRM_TITLE)).toBeNull()
+  })
+
+  it('keeps the address that works when the rotation fails, and says why', async () => {
+    const rotate = vi.fn(async () => { throw new Error('offline') })
+    renderLink({ onRotateOverlayLink: rotate })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Generar una dirección nueva' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sí, generar' }))
+    await act(async () => { await Promise.resolve() })
+
+    expect(rotate).toHaveBeenCalledTimes(1)
+    expect(screen.getByText(ROTATE_ERROR)).toBeTruthy()
+    // The old address is the one that still answers, so it is the one on screen.
+    expect(addressField()?.value).toBe(ADDRESS)
+  })
+
+  it('offers no address for a shop that does not exist yet', async () => {
+    // The row is a fact of a shop: a first run has no overlay to copy, and asking the backend for a
+    // token it cannot issue would paint a failure on the screen that creates the shop.
+    renderWizard({ initial: null })
+
+    expect(section()).toBeNull()
+  })
+
+  it('keeps the first run of the app free of the row', async () => {
+    render(<AppEntry />)
+
+    await screen.findByRole('heading', { name: 'Configurá tu tienda' })
+    expect(section()).toBeNull()
   })
 })
