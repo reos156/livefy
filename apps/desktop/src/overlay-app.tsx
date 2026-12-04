@@ -4,6 +4,7 @@ import { useEffect, useMemo, type ReactNode } from 'react'
 import { OverlayPiece, OVERLAY_HEIGHT, OVERLAY_WIDTH, type OverlayProduct } from './components/overlay-piece'
 import { Alert, AlertDescription, AlertTitle } from './components/ui/alert'
 import type { OverlayAnchor } from './lib/overlay-anchors'
+import { overlaySlots } from './lib/overlay-regions'
 
 // O1 (issue #98), T4: the page the streamer's encoder composes over the video — TikTok LIVE Studio's
 // Link source, OBS's Browser source. It is loaded anonymously from its own loopback origin
@@ -12,7 +13,7 @@ import type { OverlayAnchor } from './lib/overlay-anchors'
 // is the only reader of that query.
 //
 // It draws four states, and they are not the same thing (S2, S4):
-//   * a product on offer   → `OverlayPiece`, at the anchor the shop saved (S7, S9);
+//   * a product on offer   → `OverlayPiece`, in the slot the shop's anchor names (S7, S9, S11);
 //   * nothing on offer     → nothing at all: no piece, no frame, no placeholder, not even a canvas.
 //                            That is the ordinary state between offers and after the live ends.
 //   * a missing token      → an explicit refusal, because that URL cannot ever show anything;
@@ -105,6 +106,10 @@ export function overlayRefusalReason(error: unknown): OverlayRefusalReason {
  * scaled by the page. It is transparent — the streamer's video is underneath, and only what the piece
  * paints has a surface — which is also why this is not `OverlayStage`: the scene under the piece is the
  * configuration screen's stand-in for a video frame, and there is a real video here.
+ *
+ * It is a container of slots all the same (S11): it draws no widget, it takes them as children, and
+ * each widget places itself through the slot its anchor names (`lib/overlay-regions.ts`). The piece is
+ * the one widget drawn on it today.
  */
 function OverlayCanvas({ children }: { children: ReactNode }) {
   return <div
@@ -129,6 +134,10 @@ function OverlayCanvas({ children }: { children: ReactNode }) {
  * and 1px, which would be unreadable at source size.
  *
  * `data-reason` is what tells the three wrong setups apart for whoever is looking at the encoder.
+ *
+ * The box is the top slot of the stage (S11): a refusal has no anchor — there is no shop to read one
+ * from — so it is painted in the band that is always free of TikTok's own chrome, taken from the same
+ * map every widget uses instead of repeating the four numbers here.
  */
 function OverlayRefusal({ reason }: { reason: OverlayRefusalReason }) {
   const { title, detail } = OVERLAY_REFUSAL_COPY[reason]
@@ -136,7 +145,7 @@ function OverlayRefusal({ reason }: { reason: OverlayRefusalReason }) {
     data-reason={reason}
     variant="destructive"
     className="absolute gap-5 rounded-3xl border-2 px-10 py-9"
-    style={{ left: 48, top: 264, width: 984, boxShadow: '0 20px 48px rgba(0,0,0,.5)' }}
+    style={{ ...overlaySlots.top, boxShadow: '0 20px 48px rgba(0,0,0,.5)' }}
   >
     <AlertTitle className="text-[38px] leading-[1.2]">{title}</AlertTitle>
     <AlertDescription className="text-[24px] leading-[1.45]">{detail}</AlertDescription>

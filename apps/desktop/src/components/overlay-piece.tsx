@@ -1,19 +1,23 @@
-import type { CSSProperties } from 'react'
+import type { ReactNode } from 'react'
 import { cn } from 'cn'
 import { type OverlayAnchor } from '../lib/overlay-anchors'
+import { OVERLAY_HEIGHT, OVERLAY_WIDTH, overlayAnchorBox } from '../lib/overlay-regions'
 import { pesosText } from '../lib/product-api'
 
-// O1 (issue #98), S9 + S7: the piece the live shows and the scene it sits on, drawn once.
+// O1 (issue #98), S9 + S7 + S11: the piece the live shows and the stage it sits on, drawn once.
 //
 // The configuration screen shows a miniature of the live with the piece in place (T2), and the overlay
-// page the encoder composes will draw the real thing (T4). Both must come from here: a miniature drawn
-// by a second implementation starts lying the moment either drawing changes, which is why the stage is
-// the real 1080 × 1920 canvas and every preview is that canvas scaled by a CSS transform, never a
-// smaller redraw.
+// page the encoder composes draws the real thing (T4). Both must come from here: a miniature drawn by a
+// second implementation starts lying the moment either drawing changes, which is why the stage is the
+// real 1080 × 1920 canvas and every preview is that canvas scaled by a CSS transform, never a smaller
+// redraw.
+//
+// S11: the page is a stage with slots. The stage draws the canvas and holds its widgets as children;
+// each widget knows the slot it takes, and the slots are rectangles of the canvas declared once in
+// `lib/overlay-regions.ts`. The piece below is the first widget and the only one drawn today.
 
 /** The canvas the encoder composes (S8): the page is this size and the streamer only fits the source to it. */
-export const OVERLAY_WIDTH = 1080
-export const OVERLAY_HEIGHT = 1920
+export { OVERLAY_HEIGHT, OVERLAY_WIDTH }
 
 /**
  * The three facts the piece draws — the name as context, the price in minor units and the currency to
@@ -39,19 +43,6 @@ export const OVERLAY_SAMPLE_PRODUCT: OverlayProduct = {
 const PIECE_WIDTH = 720
 
 /**
- * Where the piece sits, as the drift of the drawing and not a freedom of positioning (S7): the bottom
- * anchor clears the comment bar, and the three top anchors start at 264 px because 0–210 px is TikTok's
- * own header. The left and right anchors are symmetric inside the 1080 px canvas, which is why
- * `left: 312` leaves the same 48 px margin `left: 48` does on the other side.
- */
-const ANCHOR_BOX: Record<OverlayAnchor, CSSProperties> = {
-  footer: { left: 48, bottom: 372 },
-  'top-center': { left: 180, top: 264 },
-  'top-left': { left: 48, top: 264 },
-  'top-right': { left: 312, top: 264 },
-}
-
-/**
  * S9, the chosen direction: one row of 720 px — the price in a full `--primary` block, the name as
  * context under the «Ofreciendo ahora» label. The colours are the semantic tokens, which is also why
  * the stage below is always the dark theme: the overlay page is a dark document (`<html class="dark">`),
@@ -60,6 +51,11 @@ const ANCHOR_BOX: Record<OverlayAnchor, CSSProperties> = {
  * The type sizes are the drawing's 1080-space sizes, copied from the direction: at this scale the
  * system's 0.875rem body size would be a price nobody can read. Spacing and radius are the system's
  * tokens (`--spacing`, `--radius` × 2.2).
+ *
+ * The position is the piece taking its slot (S7, S11): `anchor` is still the shop's setting and still
+ * the four persisted values, but it is read as a rectangle of the canvas and where inside it the piece
+ * sits, never as a coordinate written here. The drawing is unchanged — the same box per anchor — which
+ * is what `src/overlay-page.test.tsx` and `src/lib/overlay-regions.test.ts` pin from both levels.
  */
 export function OverlayPiece({ anchor, product = OVERLAY_SAMPLE_PRODUCT }: {
   anchor: OverlayAnchor
@@ -74,7 +70,7 @@ export function OverlayPiece({ anchor, product = OVERLAY_SAMPLE_PRODUCT }: {
     aria-label="Producto en oferta"
     className="absolute flex overflow-hidden rounded-3xl border border-border bg-card"
     // The shadow is the direction's, drawn over a video frame rather than on an app surface.
-    style={{ width: PIECE_WIDTH, boxShadow: '0 20px 48px rgba(0,0,0,.5)', ...ANCHOR_BOX[anchor] }}
+    style={{ ...overlayAnchorBox(anchor, PIECE_WIDTH), boxShadow: '0 20px 48px rgba(0,0,0,.5)' }}
   >
     <div className="flex flex-col justify-center gap-1 bg-primary px-7 py-6 text-primary-foreground tabular-nums">
       <span className="text-[62px] leading-none font-bold tracking-[-0.03em]">{pesosText(product.priceMinor)}</span>
@@ -155,18 +151,22 @@ function OverlayScene() {
 }
 
 /**
- * The whole canvas: the scene under the piece. It is the real geometry (1080 × 1920), so a preview is
- * this element scaled and never a second drawing; `dark` is applied here because the overlay document
- * is dark, and the miniature has to resolve the same token values the real page will.
+ * The whole canvas, as a container of slots (S11): the scene under the widgets and the real geometry
+ * (1080 × 1920), so a preview is this element scaled and never a second drawing. It draws no widget of
+ * its own — it takes them as children, and each one takes the slot it knows — which is what lets a
+ * second family of widgets hang here without the stage being restructured.
+ *
+ * `dark` is applied here because the overlay document is dark, and the miniature has to resolve the
+ * same token values the real page will.
  */
-export function OverlayStage({ anchor, product }: { anchor: OverlayAnchor; product?: OverlayProduct }) {
+export function OverlayStage({ children }: { children?: ReactNode }) {
   return <div
     className="dark relative overflow-hidden bg-[#161311]"
     style={{ width: OVERLAY_WIDTH, height: OVERLAY_HEIGHT }}
     data-slot="overlay-stage"
   >
     <OverlayScene />
-    <OverlayPiece anchor={anchor} product={product} />
+    {children}
   </div>
 }
 
@@ -202,7 +202,7 @@ export function OverlayPreview({ anchor, width, height, product, frame = 'view',
       // 200 / 1080 = 0.18519 and 44 / 1080 = 0.04074: the frame's width is the scale.
       style={{ transform: `scale(${width / OVERLAY_WIDTH})` }}
     >
-      <OverlayStage anchor={anchor} product={product} />
+      <OverlayStage><OverlayPiece anchor={anchor} product={product} /></OverlayStage>
     </div>
   </div>
 }
