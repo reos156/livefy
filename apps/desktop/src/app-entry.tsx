@@ -66,10 +66,17 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
   footer?: ReactNode
 }) {
   const completeWizard = useMutation(shopFunctions.completeWizard)
+  // The shop the screen is about: `undefined` is the alta, where no row exists yet.
+  const shopId = initial?.shopId
   // S7/T2: the overlay's position is the shop's setting and its own write. It is read here, next to
   // the shop, so the screen paints the stored value instead of a default it invented — and an absent
   // anchor still reads as «al pie», which is what the backend and the overlay page read too.
-  const overlayAnchor = useQuery(overlayFunctions.anchor)
+  //
+  // S10: the read is skipped while there is no shop. The setting belongs to a shop, and the backend
+  // answers that question for an owner without one with a refusal — which `useQuery` throws, inside the
+  // very screen that creates the shop. In the alta the position is chosen and travels in the save, so
+  // there is nothing to read.
+  const overlayAnchor = useQuery(overlayFunctions.anchor, shopId === undefined ? 'skip' : {})
   const setOverlayAnchor = useMutation(overlayFunctions.setAnchor)
   // S1/T6: the address of the overlay page is the shell's loopback route plus the shop's token. The
   // token is issued on first read and rotated only on request, so the address the operator pasted
@@ -87,7 +94,6 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
   // The route main is serving. It is kept beside the composed address because a rotation has to
   // rebuild the address without asking the shell again.
   const overlayBaseUrl = useRef<string | null>(null)
-  const shopId = initial?.shopId
   // H2 (S3): the QR lives on the backend, and the two actions are the whole conversation with
   // it. Neither the access token nor the `open_id` comes back here, and no argument names a
   // user, a shop or a handle: the caller and the channel come from the session and the stored
@@ -184,11 +190,11 @@ function StoreForm({ screen, initial, step, onStepChange, onCancel, onSaved, foo
     startChannelConnection={startChannelConnection}
     checkChannelConnection={checkChannelConnection}
     overlayAnchor={overlayAnchor?.anchor}
-    // A first run has no shop yet, so there is no overlay position to declare: the section is only
-    // offered once the shop exists to hold the setting.
+    // A first run has no shop yet, so the position has no write of its own: the section is painted all the
+    // same and the choice travels in the save that creates the shop (S10).
     onOverlayAnchorChange={initial ? saveOverlayAnchor : undefined}
-    // Same rule for the address: it exists because a shop exists. Without one the row is not painted
-    // at all, which is what a first run gets.
+    // The address exists because a shop exists: without one there is no token to read, so the section
+    // is painted with the sentence that says when it will be generated instead of an empty field.
     overlayLink={initial ? overlayLink : undefined}
     onRotateOverlayLink={initial ? rotateOverlayLink : undefined}
     footer={footer}

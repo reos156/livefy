@@ -351,13 +351,26 @@ sobre él.
 
 ### Cómo se pone en el aire
 
-1. En **Configuración · Tienda**, sección «Dirección del overlay», copiar la dirección. Lleva la
-   llave de la tienda en la query; el servidor la ignora y nunca la registra.
+Las dos secciones del live son el **paso 4** de la configuración de la tienda, «Cómo se ve tu live»,
+después de Contacto (S10). El paso no tiene campos obligatorios: se puede guardar sin elegir nada y el
+ancla queda al pie, así que es también el paso que lleva «Guardar tienda».
+
+En el **alta** las dos secciones se ven igual que al editar, con una diferencia de dónde se guarda cada
+una: la posición se elige en el mismo paso y viaja en la escritura que crea la tienda
+(`shops:completeWizard` acepta `overlayAnchor`, validado con la misma unión cerrada de las cuatro); la
+dirección todavía no existe, porque necesita una tienda. Por eso el alta dice que se genera al guardar.
+Sin elección, la tienda se crea con el ancla al pie, que es lo mismo que el backend lee para una tienda
+que nunca declaró ninguna.
+
+1. En **Configuración · Tienda**, paso 4, sección «Dirección para conectar tu programa», copiar la
+   dirección. Lleva la llave de la tienda en la query; el servidor la ignora y nunca la registra. En el
+   alta la tienda todavía no existe, así que el bloque dice que la dirección se genera al guardar en
+   vez de mostrar una dirección vacía.
 2. **TikTok LIVE Studio**: *Add source* → **Link**, pegar la dirección y ajustarla al canvas
    (1080 × 1920). La fuente **Cast** permite además castear la pantalla del celular a la PC, así
    que un live con el teléfono como cámara también recibe el overlay.
 3. **OBS**: fuente **Browser**, 1080 × 1920, pegar la dirección.
-4. Elegir la posición en «Posición del overlay»: al pie, arriba al centro, arriba a la izquierda o
+4. Elegir la posición en «Producto en pantalla»: al pie, arriba al centro, arriba a la izquierda o
    arriba a la derecha. Las tres de arriba arrancan a 264 px porque la franja 0–210 la ocupa la
    interfaz de TikTok.
 
@@ -403,8 +416,9 @@ Pendiente de la firma del operador. Los tests prueban comportamiento, no aparien
 
 | Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
 | --- | --- | --- | --- | --- |
-| Configuración · Tienda, «Posición del overlay» con las cuatro anclas | claro / oscuro | no registrado | Electron dev | pendiente |
-| Configuración · Tienda, «Dirección del overlay»: copiar y generar una nueva | claro / oscuro | no registrado | Electron dev | pendiente |
+| Configuración · Tienda, paso 4 «Cómo se ve tu live»: «Producto en pantalla» con las cuatro anclas | claro / oscuro | no registrado | Electron dev | pendiente |
+| Configuración · Tienda, paso 4, «Dirección para conectar tu programa»: copiar y generar una nueva | claro / oscuro | no registrado | Electron dev | pendiente |
+| Configuración · Tienda, paso 4 en el alta: las dos secciones, con la posición elegible y la dirección generada al guardar | claro / oscuro | no registrado | Electron dev | pendiente |
 | Overlay compuesto por LIVE Studio (Link, ajustado al canvas) | oscuro | 1080 × 1920 | encoder real | pendiente |
 | Overlay compuesto por OBS (Browser, 1080 × 1920) | oscuro | 1080 × 1920 | encoder real | pendiente |
 | Overlay sin producto ofrecido | oscuro | 1080 × 1920 | encoder real | pendiente |

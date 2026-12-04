@@ -161,7 +161,7 @@ describe('shop wizard — step 1 · Tu tienda', () => {
     expect(verdict(screen.getByLabelText('Nombre de la tienda'), 'Ingresá el nombre de la tienda.')).toBeTruthy()
     expect(screen.getByText('Ingresá una descripción.')).toBeTruthy()
     expect(screen.getByText('Elegí al menos una categoría.')).toBeTruthy()
-    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 1 de 4')).toBeTruthy()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -237,6 +237,8 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     fireEvent.change(screen.getByLabelText(CHANNEL), { target: { value: '  @balespi.import1  ' } })
     next()
     next()
+    // S10: the save lives on the last step now, which is the fourth.
+    next()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
 
     expect(onSubmit).toHaveBeenCalledTimes(1)
@@ -254,11 +256,12 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     // The channel is mandatory, so emptying the field of a shop that had one is refused
     // with the reason instead of being stored as "this shop has no channel".
     expect(verdict(input, REQUIRED)).toBeTruthy()
-    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 1 de 4')).toBeTruthy()
     expect(onSubmit).not.toHaveBeenCalled()
 
     // Changing the channel means replacing it: the replacement is what travels.
     fireEvent.change(input, { target: { value: '@otra_cuenta' } })
+    next()
     next()
     next()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
@@ -279,7 +282,7 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     expect(hintText(REQUIRED)).toBeTruthy()
     expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(input.closest('[data-slot="field"]')?.getAttribute('data-invalid')).toBe('true')
-    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 1 de 4')).toBeTruthy()
     expect(onSubmit).not.toHaveBeenCalled()
 
     // Declaring it is what opens the step, and the message goes away with the value it
@@ -288,7 +291,7 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     expect(screen.queryByText(REQUIRED)).toBeNull()
     expect(input.getAttribute('aria-invalid')).toBeNull()
     next()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
   })
 
   it('refuses an invalid channel with the reason and never advances', () => {
@@ -302,7 +305,7 @@ describe('shop wizard — canal de TikTok de la tienda', () => {
     expect(verdict(input, INVALID)).toBeTruthy()
     expect(input.getAttribute('aria-invalid')).toBe('true')
     expect(input.closest('[data-slot="field"]')?.getAttribute('data-invalid')).toBe('true')
-    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 1 de 4')).toBeTruthy()
     expect(onSubmit).not.toHaveBeenCalled()
 
     // Correcting the value takes the verdict away: it described the value that failed.
@@ -802,7 +805,7 @@ describe('shop wizard — la cuenta de TikTok y su verificación', () => {
 
     next()
 
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 })
@@ -851,7 +854,7 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     next()
 
     expect(verdict(screen.getByRole('button', { name: /nequi/i }), 'Elegí al menos un medio de pago.')).toBeTruthy()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
     // One instruction, read once: the step lead says it and the group does not repeat it.
     expect(screen.getAllByText('Marcá los medios que aceptás y cargá el dato de cada uno. Al menos uno.')).toHaveLength(1)
     expect(onSubmit).not.toHaveBeenCalled()
@@ -891,7 +894,7 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '3005089676' } })
     next()
 
-    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
   })
 
   it('blocks step 2 while a selected method has no datum', () => {
@@ -903,7 +906,7 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     next()
 
     expect(verdict(screen.getByLabelText('Tu Nequi'), 'Ingresá el dato de Nequi.')).toBeTruthy()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
   })
 
   it('reveals the Bre-B key and refuses to advance without it', () => {
@@ -916,7 +919,7 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     next()
 
     expect(verdict(screen.getByLabelText('Tu llave Bre-B'), 'Ingresá el dato de Llave Bre-B.')).toBeTruthy()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
   })
 
   it('rejects a Bre-B key shorter than three characters and accepts the boundary', () => {
@@ -929,12 +932,12 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     next()
 
     expect(verdict(screen.getByLabelText('Tu llave Bre-B'), 'Revisá la llave: usá entre 3 y 40 caracteres, sin espacios.')).toBeTruthy()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Tu llave Bre-B'), { target: { value: 'abc' } })
     next()
 
-    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
   })
 
   it('rejects a phone datum outside its digit range and accepts the boundary', () => {
@@ -947,12 +950,12 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     next()
 
     expect(verdict(screen.getByLabelText('Tu Nequi'), 'Usá entre 7 y 15 dígitos.')).toBeTruthy()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '1234567' } })
     next()
 
-    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
   })
 
   it('rejects an account datum outside its length and accepts the boundary', () => {
@@ -965,17 +968,17 @@ describe('shop wizard — step 2 · Cómo te pagan', () => {
     next()
 
     expect(verdict(screen.getByLabelText('Tu cuenta'), 'Revisá la cuenta: usá entre 5 y 60 caracteres con letras, números, espacios y ".-#".')).toBeTruthy()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Tu cuenta'), { target: { value: '12345' } })
     next()
 
-    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
   })
 })
 
 describe('shop wizard — step 3 · Contacto', () => {
-  it('blocks saving without a valid WhatsApp number', () => {
+  it('blocks the way to the save without a valid WhatsApp number', () => {
     const onSubmit = renderWizard()
     fillStoreStep()
     next()
@@ -983,13 +986,17 @@ describe('shop wizard — step 3 · Contacto', () => {
     fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '3005089676' } })
     next()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+    // S10: the save is on the last step, so Contacto is what guards the way to it. A number this step
+    // refuses never reaches the step that saves.
+    expect(screen.queryByRole('button', { name: 'Guardar tienda' })).toBeNull()
+    next()
     expect(verdict(screen.getByLabelText('Número de WhatsApp'), 'Ingresá un WhatsApp de contacto: entre 7 y 15 dígitos.')).toBeTruthy()
 
     fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '123' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+    next()
 
     expect(verdict(screen.getByLabelText('Número de WhatsApp'), 'Ingresá un WhatsApp de contacto: entre 7 y 15 dígitos.')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
     expect(onSubmit).not.toHaveBeenCalled()
   })
 
@@ -1011,6 +1018,8 @@ describe('shop wizard — step 3 · Contacto', () => {
     expect(screen.getByLabelText('Indicativo').textContent).toContain('+54')
 
     fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '11 4000-0001' } })
+    // The last step is the one that saves (S10).
+    next()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
 
     expect(onSubmit).toHaveBeenCalledTimes(1)
@@ -1022,6 +1031,9 @@ describe('shop wizard — step 3 · Contacto', () => {
       paymentData: [{ slug: 'llave-bre-b', value: 'valentina.lopez' }],
       whatsapp: { dialCode: '+54', number: '1140000001' },
       tiktokBotHandle: STEP_ONE_CHANNEL,
+      // S10: this screen is the alta, so the position it never touched travels with the shop it creates:
+      // «al pie», the same value the backend reads for a shop that declared none.
+      overlayAnchor: 'footer',
     })
     expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'breBKey')).toBe(false)
   })
@@ -1038,6 +1050,8 @@ describe('shop wizard — step 3 · Contacto', () => {
     next()
 
     fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '3001234567' } })
+    // The last step is the one that saves (S10).
+    next()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
 
     expect(onSubmit).toHaveBeenCalledTimes(1)
@@ -1052,6 +1066,7 @@ describe('shop wizard — step 3 · Contacto', () => {
       ],
       whatsapp: { dialCode: '+57', number: '3001234567' },
       tiktokBotHandle: STEP_ONE_CHANNEL,
+      overlayAnchor: 'footer',
     })
     expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'breBKey')).toBe(false)
   })
@@ -1073,13 +1088,18 @@ describe('shop wizard — step 3 · Contacto', () => {
     next()
     next()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+    // The step guards the way to the save, and it says why it does not open.
+    next()
     expect(verdict(screen.getByLabelText('Número de WhatsApp'), 'Ingresá un WhatsApp de contacto: entre 7 y 15 dígitos.')).toBeTruthy()
 
     // The message describes the value that failed; a corrected number must not keep it.
     fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '3005089676' } })
     expect(screen.queryByText('Ingresá un WhatsApp de contacto: entre 7 y 15 dígitos.')).toBeNull()
     expect(screen.getByLabelText('Número de WhatsApp').getAttribute('aria-invalid')).toBeNull()
+
+    // Corrected, the way to the last step opens.
+    next()
+    expect(screen.getByText('Paso 4 de 4')).toBeTruthy()
   })
 
   it('shows no platform-owned bot identifier: the channel is the owner’s and the WhatsApp bot number is not on this screen', () => {
@@ -1101,8 +1121,263 @@ describe('shop wizard — step 3 · Contacto', () => {
     // configures, so it never appears on any step.
     next()
     next()
-    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
     expect(screen.queryByText(/300 400 0001/)).toBeNull()
+  })
+})
+
+// S10 (issue #98, T9): the two sections of the live left step 1 and became a step of their own — the
+// fourth, after Contacto. The indicator counts the array's steps, the save travels to the last step, and
+// the step declares no field, so it never blocks: an untouched step is a saved shop at the foot.
+describe('shop wizard — paso 4 · Cómo se ve tu live', () => {
+  const LEGEND = 'Cómo se ve tu live'
+  const LEAD = 'Qué ve el seguidor mientras ofrecés un producto. Se puede cambiar cuando quieras; nada de esto es obligatorio.'
+  const PRODUCTO = 'Producto en pantalla'
+  const DIRECCION = 'Dirección para conectar tu programa'
+  const GENERATED = 'La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.'
+
+  function anchorSection() {
+    return document.querySelector('[data-slot="overlay-anchor-section"]') as HTMLElement | null
+  }
+
+  function linkSection() {
+    return document.querySelector('[data-slot="overlay-link-section"]') as HTMLElement | null
+  }
+
+  // A shop that already exists: the position it stored, its address, and the two writes the host owns.
+  // The store is held here so "untouched" can be read as the value that stayed in it.
+  function renderExisting(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
+    const stored: { anchor: OverlayAnchor } = { anchor: 'footer' }
+    const save = vi.fn(async (anchor: OverlayAnchor) => { stored.anchor = anchor })
+    const onSubmit = renderWizard({
+      initial: shop,
+      overlayAnchor: stored.anchor,
+      onOverlayAnchorChange: save,
+      overlayLink: { state: 'ready', url: 'http://127.0.0.1:4391/overlay?token=9f2c' },
+      onRotateOverlayLink: vi.fn(async () => 'http://127.0.0.1:4391/overlay?token=a71e'),
+      ...props,
+    })
+    return { onSubmit, save, stored }
+  }
+
+  // The count is the array's, never a literal: the sentence, the bar and the label list all read it from
+  // the same place, so a fifth step cannot leave «de 4» behind in one of them.
+  it('counts the steps it offers in every place that says how many there are', () => {
+    renderWizard()
+
+    expect(screen.getByText('Paso 1 de 4')).toBeTruthy()
+    const bar = screen.getByRole('progressbar')
+    expect(bar.getAttribute('aria-valuemax')).toBe('4')
+    expect(bar.getAttribute('aria-valuetext')).toBe('Paso 1 de 4 · Tu tienda')
+    const labels = screen.getByRole('list', { name: 'Pasos de la configuración' }).querySelectorAll('li')
+    expect([...labels].map(item => item.textContent)).toEqual([
+      '1 · Tu tienda',
+      '2 · Cómo te pagan',
+      '3 · Contacto',
+      '4 · Cómo se ve tu live',
+    ])
+  })
+
+  it('paints both sections on step 4 and neither of them on step 1', () => {
+    renderExisting()
+
+    // Step 1 is what it was before the move: the shop's identity, none of the live's settings.
+    expect(anchorSection()).toBeNull()
+    expect(linkSection()).toBeNull()
+
+    next()
+    next()
+    next()
+
+    expect(screen.getByText('Paso 4 de 4')).toBeTruthy()
+    expect(screen.getByRole('heading', { level: 2, name: LEGEND })).toBeTruthy()
+    expect(screen.getByText(LEAD)).toBeTruthy()
+    // The two sections are the step's own legends, named the way the operator reads them.
+    expect(anchorSection()?.querySelector('[data-slot="field-legend"]')?.textContent).toBe(PRODUCTO)
+    expect(linkSection()?.querySelector('[data-slot="field-legend"]')?.textContent).toBe(DIRECCION)
+  })
+
+  it('advances from Contacto and saves from step 4, which is now the last one', () => {
+    const { onSubmit } = renderExisting()
+
+    // The save is not on any earlier step: Contacto hands the last step the decision.
+    for (const position of ['Paso 1 de 4', 'Paso 2 de 4', 'Paso 3 de 4']) {
+      expect(screen.getByText(position)).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Guardar tienda' })).toBeNull()
+      next()
+    }
+
+    expect(screen.getByText('Paso 4 de 4')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Atrás' })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ name: 'Tienda Uno', tiktokBotHandle: 'livefy_tienda_uno' })
+  })
+
+  it('never blocks the save, and a step left untouched keeps the position at the foot', () => {
+    const { onSubmit, save, stored } = renderExisting()
+    next()
+    next()
+    next()
+
+    // Nothing on this step is required: the hint reassures instead of naming a requirement, and the
+    // position opens on the one the backend reads when a shop declared none.
+    expect(hintText('Podés editarlo después.')).toBeTruthy()
+    expect(screen.getByRole('radio', { name: 'Al pie' }).getAttribute('aria-checked')).toBe('true')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    // The save is the shop's, not the position's: an untouched step writes no setting and stays at the
+    // foot, which is what the overlay page reads for a shop that never declared one.
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(save).not.toHaveBeenCalled()
+    expect(stored.anchor).toBe('footer')
+    expect(Object.hasOwn(onSubmit.mock.calls[0][0], 'overlayAnchor')).toBe(false)
+    expect(screen.getByText('Paso 4 de 4')).toBeTruthy()
+  })
+
+  // The name the sections carry in code and in the README is the technical identifier; it is not copy.
+  it('never says «overlay» in the copy the operator reads', () => {
+    renderExisting()
+    next()
+    next()
+    next()
+
+    for (const section of [anchorSection(), linkSection()]) {
+      expect((section as HTMLElement).textContent ?? '').not.toMatch(/overlay/i)
+    }
+    // The address itself carries the word in its path — it is a URL, not a sentence.
+    expect((document.querySelector('form') as HTMLElement).textContent ?? '').not.toMatch(/overlay/i)
+  })
+
+  // The alta: the shop does not exist yet, so the last step has no token and no address to copy.
+  it('says the address is generated on save in the alta, instead of painting an empty field', () => {
+    renderWizard({ initial: null })
+    fillStoreStep()
+    next()
+    choosePayment(/nequi/i)
+    fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '3005089676' } })
+    next()
+    fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '3001234567' } })
+    next()
+
+    const group = linkSection() as HTMLElement
+    expect(within(group).getByRole('status').textContent).toBe(GENERATED)
+    expect(screen.queryByLabelText('Dirección para el codificador')).toBeNull()
+    expect(within(group).queryByRole('button', { name: 'Copiar' })).toBeNull()
+    // The step still saves: the address is a fact of the shop the save is about to create.
+    expect(screen.getByRole('button', { name: 'Guardar tienda' })).toBeTruthy()
+  })
+})
+
+// S10 (issue #98, T9): in the alta the shop does not exist yet, so the position cannot be written the
+// moment it is chosen — it is held by the screen and travels in the save that creates the shop. The
+// section, the four rows, the picture and the copy are the ones the edit path paints: what changes is
+// only who stores the choice.
+describe('shop wizard — el alta elige la posición que la tienda guarda', () => {
+  const DESCRIPTION = 'Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.'
+  const NOTE = 'El producto en pantalla se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
+  const OPTIONS = ['Al pie', 'Arriba al centro', 'Arriba a la izquierda', 'Arriba a la derecha']
+
+  function section() {
+    const found = document.querySelector('[data-slot="overlay-anchor-section"]') as HTMLElement | null
+    if (!found) throw new Error('el alta no pinta la sección «Producto en pantalla»')
+    return found
+  }
+
+  function preview() {
+    return section().querySelector('[data-slot="overlay-anchor-preview"]') as HTMLElement
+  }
+
+  function radio(name: string) {
+    return screen.getByRole('radio', { name }) as HTMLElement
+  }
+
+  // The row is a label and the browser forwards its click to the primitive's own input, which is the
+  // user path this suite exercises for the edit screen too.
+  function choose(name: string) {
+    fireEvent.click(radio(name).closest('label') as HTMLElement)
+  }
+
+  // A first run, walked the way an operator walks it: the shop does not exist until the last step saves.
+  function renderAlta() {
+    const onSubmit = vi.fn()
+    render(<ShopWizard
+      initial={null}
+      categories={categories}
+      paymentMethods={paymentMethods}
+      dialCodes={dialCodes}
+      onSubmit={onSubmit}
+    />)
+    fillStoreStep()
+    next()
+    choosePayment(/nequi/i)
+    fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '3005089676' } })
+    next()
+    fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '3001234567' } })
+    next()
+    return onSubmit
+  }
+
+  it('paints «Producto en pantalla» exactly as the edit path does, with the four positions', () => {
+    renderAlta()
+
+    expect(screen.getByText('Paso 4 de 4')).toBeTruthy()
+    const group = section()
+    expect(within(group).getByText('Producto en pantalla')).toBeTruthy()
+    expect(within(group).getByText(DESCRIPTION)).toBeTruthy()
+    expect(within(group).getByText(NOTE)).toBeTruthy()
+    for (const name of OPTIONS) expect(within(group).getByText(name)).toBeTruthy()
+    expect(within(group).getAllByRole('radio')).toHaveLength(4)
+    // Nothing is chosen yet, so the picture sits where a shop that declared no anchor is read: at the foot.
+    expect(radio('Al pie').getAttribute('aria-checked')).toBe('true')
+    expect(preview().getAttribute('data-anchor')).toBe('footer')
+  })
+
+  it('sends the position the alta chose in the save that creates the shop', () => {
+    const onSubmit = renderAlta()
+
+    choose('Arriba a la izquierda')
+
+    // There is no shop to hold the setting, so nothing is written yet and nothing claims to be: the
+    // choice is the screen's until the save exists.
+    expect(radio('Arriba a la izquierda').getAttribute('aria-checked')).toBe('true')
+    expect(preview().getAttribute('data-anchor')).toBe('top-left')
+    expect(within(section()).queryByRole('status')).toBeNull()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ overlayAnchor: 'top-left' })
+  })
+
+  it('sends «al pie» when the alta touches nothing, so the new shop is stored at the foot', () => {
+    const onSubmit = renderAlta()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
+
+    // An untouched step is still a choice: the alta says which position it is creating the shop with,
+    // instead of leaving the backend to interpret a silence the operator never expressed.
+    expect(onSubmit).toHaveBeenCalledTimes(1)
+    expect(onSubmit.mock.calls[0][0]).toMatchObject({ overlayAnchor: 'footer' })
+  })
+
+  it('keeps the address sentence of the alta while the position is chosen', () => {
+    renderAlta()
+
+    // Both sections are on the step, and the missing half is still only the address: the position was
+    // just chosen and saved with the shop.
+    const link = document.querySelector('[data-slot="overlay-link-section"]') as HTMLElement
+    expect(within(link).getByRole('status').textContent)
+      .toBe('La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.')
+    expect(screen.queryByLabelText('Dirección para el codificador')).toBeNull()
+
+    choose('Arriba al centro')
+
+    expect(within(link).getByRole('status').textContent)
+      .toBe('La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.')
+    expect(screen.queryByLabelText('Dirección para el codificador')).toBeNull()
   })
 })
 
@@ -1111,12 +1386,12 @@ describe('shop wizard — progress', () => {
     renderWizard()
     fillStoreStep()
 
-    expect(screen.getByText('Paso 1 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 1 de 4')).toBeTruthy()
     expect(screen.getByText('1 · Tu tienda').closest('li')?.getAttribute('aria-current')).toBe('step')
 
     next()
 
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
     expect(screen.getByText('2 · Cómo te pagan').closest('li')?.getAttribute('aria-current')).toBe('step')
     expect(screen.getByText('1 · Tu tienda').closest('li')?.getAttribute('aria-current')).toBeNull()
 
@@ -1124,14 +1399,23 @@ describe('shop wizard — progress', () => {
     fireEvent.change(screen.getByLabelText('Tu Nequi'), { target: { value: '3005089676' } })
     next()
 
-    expect(screen.getByText('Paso 3 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 3 de 4')).toBeTruthy()
     expect(screen.getByText('3 · Contacto').closest('li')?.getAttribute('aria-current')).toBe('step')
+
+    fireEvent.change(screen.getByLabelText('Número de WhatsApp'), { target: { value: '3001234567' } })
+    next()
+
+    // The last step is the fourth, and the label list names it.
+    expect(screen.getByText('Paso 4 de 4')).toBeTruthy()
+    expect(screen.getByText('4 · Cómo se ve tu live').closest('li')?.getAttribute('aria-current')).toBe('step')
+    expect(screen.getByText('3 · Contacto').closest('li')?.getAttribute('aria-current')).toBeNull()
   })
 })
 
 describe('shop wizard — pending submission', () => {
   it('disables the save control and paints the ring while the mutation runs', () => {
     const onSubmit = renderWizard({ initial: shop, pending: true })
+    next()
     next()
     next()
 
@@ -1171,13 +1455,13 @@ describe('shop wizard — progress bar', () => {
     expect(screen.getAllByRole('progressbar')).toHaveLength(1)
     expect(bar.getAttribute('aria-valuenow')).toBe('1')
     expect(bar.getAttribute('aria-valuemin')).toBe('1')
-    expect(bar.getAttribute('aria-valuemax')).toBe('3')
+    expect(bar.getAttribute('aria-valuemax')).toBe('4')
 
     fillStoreStep()
     next()
 
     expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('2')
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
   })
 })
 
@@ -1240,7 +1524,7 @@ describe('the declared channel becomes the account block as soon as the step is 
 
     fireEvent.change(screen.getByLabelText('Canal de TikTok de la tienda'), { target: { value: STEP_ONE_CHANNEL } })
     next()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: 'Atrás' }))
 
@@ -1360,9 +1644,9 @@ describe('shop wizard — la cuenta que hay que reconectar', () => {
 // edits it shows a picture of the live with the piece drawn in place. The picture and the real overlay
 // come from one component, so the assertions read the piece through the screen the operator sees.
 describe('shop wizard — posición del overlay', () => {
-  const SECTION = 'Posición del overlay'
+  const SECTION = 'Producto en pantalla'
   const DESCRIPTION = 'Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.'
-  const FOOTER_NOTE = 'El overlay se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
+  const FOOTER_NOTE = 'El producto en pantalla se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
   // The four anchors S7 approves, in the order the menu offers them, each naming where it sits.
   const OPTIONS: Array<[OverlayAnchor, string, string]> = [
     ['footer', 'Al pie', 'Cerca del pulgar, lejos de la cabecera.'],
@@ -1399,6 +1683,8 @@ describe('shop wizard — posición del overlay', () => {
 
   // The host owns the backend, so the save is the closed answer this suite answers with. It also
   // holds what was stored, which is what a re-read of the screen reads back.
+  // S10: the section lives on the fourth step now, so the surface is mounted on the step it belongs to
+  // instead of walking the first three to reach it.
   function renderPosition(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
     const stored: { anchor: OverlayAnchor } = { anchor: props.overlayAnchor ?? 'footer' }
     const save = vi.fn(async (anchor: OverlayAnchor) => { stored.anchor = anchor })
@@ -1408,6 +1694,7 @@ describe('shop wizard — posición del overlay', () => {
         categories={categories}
         paymentMethods={paymentMethods}
         dialCodes={dialCodes}
+        step={4}
         onSubmit={vi.fn()}
         overlayAnchor={stored.anchor}
         onOverlayAnchorChange={save}
@@ -1516,6 +1803,7 @@ describe('shop wizard — posición del overlay', () => {
         categories={categories}
         paymentMethods={paymentMethods}
         dialCodes={dialCodes}
+        step={4}
         onSubmit={vi.fn()}
         overlayAnchor="footer"
         onOverlayAnchorChange={save}
@@ -1526,7 +1814,7 @@ describe('shop wizard — posición del overlay', () => {
     await act(async () => { await Promise.resolve() })
 
     expect(within(section() as HTMLElement).getByRole('alert')).toBeTruthy()
-    expect(screen.getByText('No pudimos guardar la posición del overlay. Seguí con la que estaba: probá de nuevo.')).toBeTruthy()
+    expect(screen.getByText('No pudimos guardar la posición del producto. Seguí con la que estaba: probá de nuevo.')).toBeTruthy()
     // Nothing was stored, so the screen stops claiming the position that failed.
     expect(radio('Al pie').getAttribute('aria-checked')).toBe('true')
     expect(preview().getAttribute('data-anchor')).toBe('footer')
@@ -1540,7 +1828,8 @@ describe('shop wizard — posición del overlay', () => {
     // requirement of any step, choosing none never blocks advancing, and it never travels in the
     // shop's payload.
     next()
-    expect(screen.getByText('Paso 2 de 3')).toBeTruthy()
+    expect(screen.getByText('Paso 2 de 4')).toBeTruthy()
+    next()
     next()
     fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
 
@@ -1560,14 +1849,14 @@ describe('shop wizard — dirección del overlay', () => {
   const TOKEN = '9f2c4b6a'.repeat(8)
   const ADDRESS = `${BASE}?token=${TOKEN}`
   const ROTATED = 'a71e0d53'.repeat(8)
-  const SECTION = 'Dirección del overlay'
+  const SECTION = 'Dirección para conectar tu programa'
   const DESCRIPTION = 'Pegá esta dirección como fuente en el programa con el que transmitís el live.'
   const WARNING = 'Es una llave: quien tenga esta dirección ve lo que ofrece esta tienda en el live. No la compartas ni la muestres en pantalla.'
-  const READ_ERROR = 'No pudimos leer la dirección del overlay. Cerrá y volvé a abrir la configuración para intentarlo de nuevo.'
+  const READ_ERROR = 'No pudimos leer la dirección. Cerrá y volvé a abrir la configuración para intentarlo de nuevo.'
   const COPY_ERROR = 'No pudimos copiar la dirección. Copiala a mano: seleccioná el texto y pegala en el codificador.'
   const ROTATE_ERROR = 'No pudimos generar una dirección nueva. La que ya tenías sigue siendo la que funciona.'
   const CONFIRM_TITLE = '¿Generar una dirección nueva?'
-  const CONFIRM_BODY = 'La dirección que ya pegaste en el codificador deja de funcionar y el overlay se queda sin producto hasta que pegues la nueva.'
+  const CONFIRM_BODY = 'La dirección que ya pegaste en el codificador deja de funcionar y el producto deja de verse en el live hasta que pegues la nueva.'
 
   function section() {
     return document.querySelector('[data-slot="overlay-link-section"]') as HTMLElement | null
@@ -1595,6 +1884,7 @@ describe('shop wizard — dirección del overlay', () => {
       categories={categories}
       paymentMethods={paymentMethods}
       dialCodes={dialCodes}
+      step={4}
       onSubmit={vi.fn()}
       overlayLink={{ state: 'ready', url: ADDRESS }}
       onRotateOverlayLink={rotate}
@@ -1699,18 +1989,26 @@ describe('shop wizard — dirección del overlay', () => {
     expect(addressField()?.value).toBe(ADDRESS)
   })
 
-  it('offers no address for a shop that does not exist yet', async () => {
+  it('offers no address for a shop that does not exist yet, and says when it will exist', async () => {
     // The row is a fact of a shop: a first run has no overlay to copy, and asking the backend for a
-    // token it cannot issue would paint a failure on the screen that creates the shop.
-    renderWizard({ initial: null })
+    // token it cannot issue would paint a failure on the screen that creates the shop. S10: instead of
+    // an empty field, the block says the address is generated when the shop is saved.
+    renderWizard({ initial: null, step: 4 })
 
-    expect(section()).toBeNull()
+    const group = section() as HTMLElement
+    expect(group).toBeTruthy()
+    expect(within(group).getByRole('status').textContent)
+      .toBe('La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.')
+    expect(addressField()).toBeNull()
+    expect(within(group).queryByRole('button', { name: 'Copiar' })).toBeNull()
+    expect(within(group).queryByRole('button', { name: 'Generar una dirección nueva' })).toBeNull()
   })
 
-  it('keeps the first run of the app free of the row', async () => {
+  it('keeps the first run of the app on its first step, where neither section of the live is painted', async () => {
     render(<AppEntry />)
 
     await screen.findByRole('heading', { name: 'Configurá tu tienda' })
     expect(section()).toBeNull()
+    expect(document.querySelector('[data-slot="overlay-anchor-section"]')).toBeNull()
   })
 })

@@ -80,7 +80,7 @@ const POLL_INTERVAL_MS = 2500
 // S7/T2: the position of the overlay, said the way the chosen direction says it — what the setting is
 // for, and the fact that the streamer fits the source to the canvas instead of dragging the piece.
 const OVERLAY_SECTION_DESCRIPTION = 'Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.'
-const OVERLAY_SECTION_NOTE = 'El overlay se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
+const OVERLAY_SECTION_NOTE = 'El producto en pantalla se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
 // The two frames the miniature is shown in: the big view where the price is judged, and the row's
 // thumbnail, which only locates. Both are the same 1080 × 1920 drawing scaled by the transform.
 const OVERLAY_PREVIEW_SIZE = { width: 200, height: 356 }
@@ -93,7 +93,10 @@ const OVERLAY_LINK_DESCRIPTION = 'Pegá esta dirección como fuente en el progra
 const OVERLAY_LINK_WARNING = 'Es una llave: quien tenga esta dirección ve lo que ofrece esta tienda en el live. No la compartas ni la muestres en pantalla.'
 const OVERLAY_LINK_ROTATE_HINT = 'Generar una dirección nueva es la única forma de anular la que ya compartiste.'
 const OVERLAY_LINK_CONFIRM_TITLE = '¿Generar una dirección nueva?'
-const OVERLAY_LINK_CONFIRM_BODY = 'La dirección que ya pegaste en el codificador deja de funcionar y el overlay se queda sin producto hasta que pegues la nueva.'
+const OVERLAY_LINK_CONFIRM_BODY = 'La dirección que ya pegaste en el codificador deja de funcionar y el producto deja de verse en el live hasta que pegues la nueva.'
+// S10: the alta has no shop, so it has no token and no address. The block says when the address will
+// exist instead of painting a field the operator could not paste anywhere yet.
+const OVERLAY_LINK_FIRST_RUN = 'La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.'
 const OVERLAY_LINK_ROTATE = 'Generar una dirección nueva'
 const OVERLAY_LINK_CONFIRM = 'Sí, generar'
 const OVERLAY_LINK_DECLINE = 'Dejarla como está'
@@ -234,17 +237,36 @@ const STEPS = [
   { number: 1, label: 'Tu tienda' },
   { number: 2, label: 'Cómo te pagan' },
   { number: 3, label: 'Contacto' },
+  // S10: the two settings of the live got a step of their own, after Contacto, because they are not data
+  // of the shop's identity: while the shop exists each one writes itself when it is chosen, and in the alta
+  // both travel in the save. Being the last step is what makes it the one that saves.
+  { number: 4, label: 'Cómo se ve tu live' },
 ] as const
 
 type Step = (typeof STEPS)[number]['number']
+
+// How many steps there are, read from the array in every place that says it: the sentence, the bar's
+// label, its value and its filled share. Spelling the number is how «de 3» survived a fourth step.
+const STEP_COUNT = STEPS.length
+const LAST_STEP: Step = STEPS[STEP_COUNT - 1].number
 // The step is the only piece of wizard navigation a caller can own. When it lives in the
 // URL, a transient remount re-reads it instead of falling back to the first step.
 export type WizardStep = Step
+
+/**
+ * The step a number names, read from the steps themselves. The route keeps the step in the URL, and a
+ * literal list there is the same drift this screen just paid for: the fourth step would fall back to
+ * the first on every remount.
+ */
+export function isWizardStep(value: number): value is WizardStep {
+  return STEPS.some(item => item.number === value)
+}
 
 const STEP_LEADS: Record<Step, string> = {
   1: 'Cómo te van a encontrar. Elegí lo que mejor describe lo que vendés.',
   2: 'Marcá los medios que aceptás y cargá el dato de cada uno. Al menos uno.',
   3: 'Tu WhatsApp de contacto, para coordinar la entrega.',
+  4: 'Qué ve el seguidor mientras ofrecés un producto. Se puede cambiar cuando quieras; nada de esto es obligatorio.',
 }
 
 type Form = {
@@ -273,6 +295,10 @@ const STEP_FIELDS: Record<Step, Exclude<keyof Form, 'paymentData'>[]> = {
   1: ['name', 'description', 'categorySlugs', 'tiktokHandle'],
   2: ['paymentMethodSlugs'],
   3: ['dialCode', 'whatsappNumber'],
+  // The last step declares no field of the shop's form: both of its settings are their own write while a
+  // shop exists, and the only one that travels in the save — the position, in the alta — is never a
+  // requirement, because the default is a position the operator already chose by not choosing.
+  4: [],
 }
 
 function initialForm(initial: ShopView | null | undefined): Form {
@@ -343,7 +369,12 @@ function validateContact(form: Form, dialCodes: CatalogDialCode[]): Errors {
 function validateStep(step: Step, form: Form, paymentMethods: CatalogPaymentMethod[], dialCodes: CatalogDialCode[]): Errors {
   if (step === 1) return validateStore(form)
   if (step === 2) return validatePayments(form, paymentMethods)
-  return validateContact(form, dialCodes)
+  if (step === 3) return validateContact(form, dialCodes)
+  // S10: the step of the live never blocks. Its two settings are never required — in the edit they write
+  // themselves as they are chosen, and in the alta the position travels in the save with the default the
+  // operator left in place — so entering it with nothing chosen is a shop that stays at «al pie», which is
+  // what the backend and the overlay page read too.
+  return {}
 }
 
 const STEP_COMPLETE_HINT = 'Podés editarlo después.'
@@ -356,7 +387,7 @@ function stepHint(step: Step, form: Form, paymentMethods: CatalogPaymentMethod[]
   return blocking[0] ?? STEP_COMPLETE_HINT
 }
 
-function toInput(form: Form, paymentMethods: CatalogPaymentMethod[]): WizardInput {
+function toInput(form: Form, paymentMethods: CatalogPaymentMethod[], overlayAnchor?: OverlayAnchor): WizardInput {
   return {
     name: form.name.trim(),
     description: form.description.trim(),
@@ -372,27 +403,33 @@ function toInput(form: Form, paymentMethods: CatalogPaymentMethod[]): WizardInpu
     // A shop cannot be saved without a channel, so the wizard never sends an empty one:
     // the mutation still accepts it from other callers, that is the backend's contract.
     tiktokBotHandle: declaredHandle(form.tiktokHandle),
+    // S10: only the alta carries the position, because only the alta has no shop to write it to on its
+    // own. The edit path omits the key, so its save cannot overwrite a setting that owns its own write.
+    ...(overlayAnchor === undefined ? {} : { overlayAnchor }),
   }
 }
 
 function StepProgress({ step }: { step: Step }) {
   const current = STEPS[step - 1]
+  // One sentence, read by the announcement and by both of the bar's labels, so the four places that say
+  // how many steps there are cannot disagree.
+  const position = `Paso ${step} de ${STEP_COUNT} · ${current.label}`
   return <div className="flex flex-col gap-3">
     {/* Announced on every change: the bar alone says nothing to a screen reader. */}
-    <p aria-live="polite" className="text-sm text-muted-foreground">{`Paso ${step} de 3`}</p>
-    {/* One continuous bar whose filled share is the step over three. The value travels as
+    <p aria-live="polite" className="text-sm text-muted-foreground">{`Paso ${step} de ${STEP_COUNT}`}</p>
+    {/* One continuous bar whose filled share is the step over the number of steps. The value travels as
         `aria-valuenow`/`aria-valuetext`, so the progress is announced instead of read from
         the colour, and the label carries the completed/current distinction. */}
     <div
       role="progressbar"
-      aria-label={`Paso ${step} de 3 · ${current.label}`}
-      aria-valuetext={`Paso ${step} de 3 · ${current.label}`}
+      aria-label={position}
+      aria-valuetext={position}
       aria-valuemin={1}
-      aria-valuemax={STEPS.length}
+      aria-valuemax={STEP_COUNT}
       aria-valuenow={step}
       className="h-1.5 w-full overflow-hidden rounded-full bg-border"
     >
-      <div aria-hidden="true" className="h-full rounded-full bg-primary" style={{ width: `${(step / STEPS.length) * 100}%` }} />
+      <div aria-hidden="true" className="h-full rounded-full bg-primary" style={{ width: `${(step / STEP_COUNT) * 100}%` }} />
     </div>
     <ol aria-label="Pasos de la configuración" className="flex gap-2">
       {STEPS.map(item => <li
@@ -424,8 +461,8 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   startChannelConnection?: () => Promise<ChannelStart>
   checkChannelConnection?: () => Promise<ChannelCheck>
   // S7/T2: the anchor the shop stored and the write that persists a new one. Same division as the QR
-  // pair — the host owns the backend — and a host without a shop passes no write, because a shop that
-  // does not exist yet has no overlay position to declare.
+  // pair — the host owns the backend — and a host without a shop passes no write, because there is nothing
+  // to write the position on yet; S10 makes that the alta, where the choice travels in the save instead.
   overlayAnchor?: OverlayAnchor
   onOverlayAnchorChange?: (anchor: OverlayAnchor) => Promise<void>
   // S1/T6: the address of the overlay page and the only write that changes it. Same division as the
@@ -590,7 +627,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
     // app: the owner declared the channel, advanced, saved, and the account block only appeared
     // after reopening the configuration, because the field kept the state it mounted with.
     if (step === 1 && channel.length > 0) setEditingChannel(false)
-    if (step < 3) goTo((step + 1) as Step)
+    if (step < LAST_STEP) goTo((step + 1) as Step)
   }
 
   function back() {
@@ -699,8 +736,16 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // Choosing a position is the whole action: it persists at once, without a save button, because it is
   // its own setting and not part of the shop's form. Until the write answers, the group is closed to a
   // second choice, so two writes can never race for the same anchor.
+  //
+  // S10: the alta has no shop, so the host passes no write — there is nothing to store the position on
+  // yet. The choice is then the screen's, kept so the save that creates the shop carries it, and no
+  // pending state is claimed for a write that is not happening.
   async function chooseAnchor(next: OverlayAnchor) {
-    if (!onOverlayAnchorChange || anchorPending || next === anchor) return
+    if (anchorPending || next === anchor) return
+    if (!onOverlayAnchorChange) {
+      setAnchor(next)
+      return
+    }
     const previous = anchor
     setAnchor(next)
     setAnchorError(null)
@@ -747,18 +792,21 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
-    const foundByStep: Record<Step, Errors> = {
-      1: validateStore(form),
-      2: validatePayments(form, paymentMethods),
-      3: validateContact(form, dialCodes),
-    }
+    // Every step's verdict, read from the array: the save lives on the last step but it answers for all
+    // of them, so a step that blocks is the one the operator is sent back to.
+    const foundByStep = Object.fromEntries(
+      STEPS.map(item => [item.number, validateStep(item.number, form, paymentMethods, dialCodes)]),
+    ) as Record<Step, Errors>
     setErrors(Object.assign({}, ...Object.values(foundByStep)))
     const blocking = STEPS.find(item => Object.keys(foundByStep[item.number]).length > 0)
     if (blocking) {
       goTo(blocking.number)
       return
     }
-    onSubmit(toInput(form, paymentMethods))
+    // S10: the alta creates the shop, so the position it chose travels in this same write — untouched,
+    // that is «al pie», the value the backend reads for a shop that declared none. Every host that owns
+    // a shop passes the setting's own write instead, and then the key is absent.
+    onSubmit(toInput(form, paymentMethods, onOverlayAnchorChange ? undefined : anchor))
   }
 
   return <VisualShell title="Configurá tu tienda" wide>
@@ -969,13 +1017,23 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
             {errors.categorySlugs && <FieldError>{errors.categorySlugs}</FieldError>}
           </Field>
         </FieldSet>
+      </FieldGroup>}
+
+      {/* S10/T9: the two settings of the live are a step of their own now — the fourth, after Contacto —
+          because they are not data of the shop's identity: while the shop exists each one writes itself the
+          moment it is chosen, and in the alta the position travels in the save that creates it while only
+          the address is still waiting for a shop. The step therefore declares no field and never blocks;
+          what it does add is the save, because it is now the last one. */}
+      {step === 4 && <FieldGroup>
         {/* S7/T2: where the piece sits, shown as a picture of the live instead of described in words. The
             big view and every row's thumbnail are the same 1080 × 1920 drawing scaled by a transform, and
             the overlay page draws that same component, so the help cannot drift from what the encoder
             composes. The setting is written the moment it is chosen, so it has no control of its own in
             the wizard's footer. */}
-        {onOverlayAnchorChange && <FieldSet data-slot="overlay-anchor-section">
-          <FieldLegend id="overlay-anchor-title">Posición del overlay</FieldLegend>
+        {/* S10: the section is the same in the alta and in the edit. In the alta it has no write of its
+            own — the shop does not exist — so the choice is held and the save carries it. */}
+        <FieldSet data-slot="overlay-anchor-section">
+          <FieldLegend id="overlay-anchor-title">Producto en pantalla</FieldLegend>
           <FieldDescription>{OVERLAY_SECTION_DESCRIPTION}</FieldDescription>
           <div className="flex flex-wrap items-start gap-6">
             <OverlayPreview anchor={anchor} {...OVERLAY_PREVIEW_SIZE} />
@@ -1038,15 +1096,20 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
           </p>}
           {anchorError && <Alert role="alert"><AlertDescription>{anchorError}</AlertDescription></Alert>}
           <p className="border-t pt-4 text-xs leading-normal text-muted-foreground">{OVERLAY_SECTION_NOTE}</p>
-        </FieldSet>}
+        </FieldSet>
         {/* S1/T6: the address the operator carries out of the app, next to the position because both are
             facts of the overlay the shop declares. It is a credential and it is treated as one: the row
             says what it is, the copy is the shell's write, and a new address is generated only behind a
             confirmation, because a rotated token silently breaks the source already pasted. */}
-        {onRotateOverlayLink && <FieldSet data-slot="overlay-link-section">
-          <FieldLegend>Dirección del overlay</FieldLegend>
+        <FieldSet data-slot="overlay-link-section">
+          <FieldLegend>Dirección para conectar tu programa</FieldLegend>
           <FieldDescription>{OVERLAY_LINK_DESCRIPTION}</FieldDescription>
-          {overlayUrl !== null
+          {/* S10: in the alta the shop does not exist yet, so there is no token and no address to paint. The
+              host passes no rotation action until a shop exists, and the block says when the address will
+              exist instead of showing an empty field nobody could paste into the encoder. */}
+          {onRotateOverlayLink === undefined
+            ? <p role="status" data-slot="overlay-link-generated" className="text-sm text-muted-foreground">{OVERLAY_LINK_FIRST_RUN}</p>
+            : overlayUrl !== null
             ? <>
               <Field>
                 <FieldLabel htmlFor="overlay-link-url">Dirección para el codificador</FieldLabel>
@@ -1142,7 +1205,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
                 <Spinner aria-hidden="true" />
                 Leyendo la dirección…
               </p>}
-        </FieldSet>}
+        </FieldSet>
       </FieldGroup>}
 
       {step === 2 && <FieldGroup>
@@ -1255,7 +1318,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
             the `type=button` the operator clicked became the `type=submit` of the last step
             mid-dispatch; the browser then ran that node's activation behaviour and submitted
             the form, saving the shop and bouncing to the panel from step 2. */}
-        {step < 3
+        {step < LAST_STEP
           ? <Button key="advance" type="button" onClick={advance}>Continuar</Button>
           : <Button key="save" type="submit" disabled={pending} data-icon={pending ? 'inline-start' : undefined}>
             {pending && <Spinner data-icon="inline-start" />}

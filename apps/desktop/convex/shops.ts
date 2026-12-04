@@ -8,6 +8,10 @@ import { requireUser } from './lib/requireUser'
 // of the price (S7) — and both modules read it from there instead of keeping two copies that can
 // drift, which is the only way a shop can end up trading in a currency no price can be formatted in.
 import { currencyCode, shopCurrency, type Currency } from './lib/products'
+// S10: the anchor the alta creates the shop with is the same closed union the anchor's own write
+// stores and the overlay page publishes — `convex/lib/overlay.ts` — never a second list that could
+// grow a fifth position the page has no drawing for.
+import { overlayAnchor as overlayAnchorValue } from './lib/overlay'
 
 // Bounds keep one shop document predictable and small. Categories and payment methods
 // are catalogue references now, so the backend checks each slug exists instead of
@@ -260,6 +264,12 @@ export const completeWizard = mutation({
     // Unlike the channel there is no way to clear it — a shop always trades in some currency, so an
     // empty value is refused instead of being read as "none".
     currency: v.optional(v.string()),
+    // S10: the position of the piece is chosen in the same alta that creates the shop, so it travels
+    // in this write instead of needing a shop to exist first and be edited. The validator is the union
+    // of `lib/overlay.ts`: a fifth position is refused before the handler runs, never coerced to the
+    // foot. Omitting it keeps the meaning it always had — silence, read as «al pie» — which is what
+    // lets a later completion of the wizard leave the stored position alone.
+    overlayAnchor: v.optional(overlayAnchorValue),
   },
   returns: shopView,
   handler: async (ctx, args) => {
@@ -318,6 +328,10 @@ export const completeWizard = mutation({
       whatsapp,
       ...(declared === undefined ? {} : { tiktokBotHandle: declared ?? undefined }),
       ...(currency === undefined ? {} : { currency }),
+      // S10: written only when the alta carried it, so the same mutation keeps serving the edit path —
+      // whose screen writes the position with its own mutation the moment it is chosen — without
+      // resetting a stored position to the default. The value arrives already inside the union.
+      ...(args.overlayAnchor === undefined ? {} : { overlayAnchor: args.overlayAnchor }),
       ...clearedAudit,
       updatedAt: now,
     }

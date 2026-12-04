@@ -199,9 +199,13 @@ it('opens the store form from the panel and returns to it when the edit is saved
   expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull()
 
   fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(await screen.findByText('Paso 2 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 2 de 4')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(await screen.findByText('Paso 3 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 3 de 4')).toBeTruthy()
+
+  // S10: the save lives on the last step, so Contacto is one more hop away from it.
+  fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(await screen.findByText('Paso 4 de 4')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Guardar tienda' }))
 
@@ -213,7 +217,7 @@ it('opens the store form from the panel and returns to it when the edit is saved
 
   // The sidebar entry reaches the same surface.
   fireEvent.click(screen.getByRole('button', { name: 'Tienda' }))
-  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 1 de 4')).toBeTruthy()
   expect(router.state.location.pathname).toBe('/app/store')
 
   // Leaving the form without saving also returns to the panel.
@@ -226,28 +230,35 @@ it('opens the store form from the panel and returns to it when the edit is saved
 // The human sees the edit bounce back to the panel on the way from step 2 to step 3, with
 // nothing clicked but `Continuar`. This drives the real router through that exact move so a
 // bounce inside the routed surface fails here instead of only in Electron.
-it('keeps the store form on step 3 when the operator advances from step 2', async () => {
+it('keeps the store form and its step when the operator advances to the last one', async () => {
   withStoredShop()
   const { router } = setup('/app')
 
   fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
-  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 1 de 4')).toBeTruthy()
   expect(router.state.location.href).toBe('/app/store?paso=1')
 
   // Step 1 is prefilled with the stored shop, so the gating is already satisfied.
   fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(await screen.findByText('Paso 2 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 2 de 4')).toBeTruthy()
   expect(router.state.location.href).toBe('/app/store?paso=2')
   // The stored datum answers step 2's gating, so the third step is one click away.
   expect((screen.getByLabelText('Tu Nequi') as HTMLInputElement).value).toBe('3005089676')
 
   fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
-  expect(await screen.findByText('Paso 3 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 3 de 4')).toBeTruthy()
 
   // Still the form, on its own path and its third step; the panel did not take over.
   expect(screen.getByLabelText('Número de WhatsApp')).toBeTruthy()
   expect(screen.queryByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeNull()
   expect(router.state.location.href).toBe('/app/store?paso=3')
+
+  // Contacto opens the last step, and that step survives in the URL like the ones before it: a remount
+  // re-reads it instead of falling back to the first one.
+  fireEvent.click(screen.getByRole('button', { name: 'Continuar' }))
+  expect(await screen.findByText('Paso 4 de 4')).toBeTruthy()
+  expect(router.state.location.href).toBe('/app/store?paso=4')
+  expect(screen.queryByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeNull()
   // Advancing never saves: the save is what returns the operator to the panel.
   expect(data.mutation).not.toHaveBeenCalled()
 })
@@ -258,7 +269,7 @@ it('keeps the store form and its step through a transient backend refresh', asyn
 
   fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Continuar' }))
-  expect(await screen.findByText('Paso 2 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 2 de 4')).toBeTruthy()
   // Changing step never saves: whatever the form loses now was lost to a remount.
   expect(data.mutation).not.toHaveBeenCalled()
 
@@ -277,7 +288,7 @@ it('keeps the store form and its step through a transient backend refresh', asyn
   expect(data.mutation).not.toHaveBeenCalled()
   // The refresh is transient: the surface and the step it was on survive it.
   expect(screen.queryByRole('heading', { level: 2, name: 'Live de TikTok' })).toBeNull()
-  expect(await screen.findByText('Paso 2 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 2 de 4')).toBeTruthy()
   expect(router.state.location.pathname).toBe('/app/store')
   expect(data.mutation).not.toHaveBeenCalled()
 })
@@ -290,7 +301,7 @@ it('opens the shop channel QR through the backend action and never saves the sho
   const { router } = setup('/app')
 
   fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
-  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 1 de 4')).toBeTruthy()
 
   fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
 
@@ -318,7 +329,7 @@ it('paints the backend reason when the QR cannot be opened, and never claims a v
   setup('/app')
 
   fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
-  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 1 de 4')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
 
   const alert = await screen.findByRole('alert')
@@ -336,7 +347,7 @@ it('reports the outage where it happened instead of leaving the screen waiting',
   setup('/app')
 
   fireEvent.click(await screen.findByRole('button', { name: 'Tienda' }))
-  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 1 de 4')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Conectar con TikTok' }))
 
   const alert = await screen.findByRole('alert')
@@ -422,7 +433,7 @@ it('opens the store form from the catalogue and returns to the panel', async () 
   const sidebar = await screen.findByRole('complementary', { name: 'Principal' })
   fireEvent.click(within(sidebar).getByRole('button', { name: 'Tienda' }))
 
-  expect(await screen.findByText('Paso 1 de 3')).toBeTruthy()
+  expect(await screen.findByText('Paso 1 de 4')).toBeTruthy()
   expect(router.state.location.pathname).toBe('/app/store')
 
   fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))

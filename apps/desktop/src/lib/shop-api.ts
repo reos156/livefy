@@ -42,6 +42,10 @@ export type WizardInput = {
   // save a shop without one, so it never sends an empty value, but the mutation still
   // accepts it from other callers as "clear the stored channel".
   tiktokBotHandle: string
+  // S10: the position of the piece, sent by the alta only. The edit path writes it with its own
+  // mutation the moment it is chosen, so its save omits the field and a later completion leaves the
+  // stored position alone. Absent therefore means "this caller did not choose one", never "reset".
+  overlayAnchor?: OverlayAnchor
 }
 
 // Catalogue rows as the backend publishes them: the screen renders whatever the
@@ -289,10 +293,12 @@ export const shopFunctions = {
   completeWizard: makeFunctionReference<'mutation', WizardInput, ShopView>('shops:completeWizard'),
 }
 
-// O1 (issue #98), S7, T2: the position of the overlay is the shop's setting, and it is its own write
-// rather than a field of the shop form — choosing a position persists immediately and never travels in
-// the shop's payload. The read answers `undefined` until the query does, which the screen paints as the
-// default the backend reads too («al pie»).
+// O1 (issue #98), S7, T2: the position of the overlay is the shop's setting, and while the shop exists
+// it is its own write rather than a field of the shop form — choosing a position persists immediately.
+// S10 makes the alta the exception it has to be: with no shop there is nothing to write, so the choice
+// travels in the creation save (`WizardInput.overlayAnchor`) and this pair stays the edit path's. The
+// read answers `undefined` until the query does, which the screen paints as the default the backend
+// reads too («al pie»).
 export type OverlayAnchorView = { anchor: OverlayAnchor }
 // S1/T6: the shop's overlay token, the half of the address that is the shop's own. `token` issues one
 // the first time and answers the same value after, so the address the operator pasted keeps working;
@@ -307,7 +313,7 @@ export const overlayFunctions = {
 
 /** The sentence the screen paints when the position could not be saved, whatever the cause was. */
 export const OVERLAY_ANCHOR_SAVE_ERROR =
-  'No pudimos guardar la posición del overlay. Seguí con la que estaba: probá de nuevo.'
+  'No pudimos guardar la posición del producto. Seguí con la que estaba: probá de nuevo.'
 
 // H2: the two actions of TikTok's own QR flow (decision L33). The arguments are empty on
 // purpose: the caller, the shop and the handle all come from the authenticated identity and

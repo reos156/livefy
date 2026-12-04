@@ -10,7 +10,7 @@
 
 /** The sentence the screen paints when the shell never answered the address of the overlay. */
 export const OVERLAY_LINK_READ_ERROR =
-  'No pudimos leer la dirección del overlay. Cerrá y volvé a abrir la configuración para intentarlo de nuevo.'
+  'No pudimos leer la dirección. Cerrá y volvé a abrir la configuración para intentarlo de nuevo.'
 
 /** The sentence the screen paints when the address could not reach the clipboard. */
 export const OVERLAY_LINK_COPY_ERROR =
