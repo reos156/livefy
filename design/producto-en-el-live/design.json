@@ -1,0 +1,48 @@
+{
+  "title": "Producto en el live — overlay para el encoder",
+  "brief": "Página de overlay que la app sirve en loopback y el encoder del streamer (LIVE Studio con fuente Link, u OBS con Browser source) compone sobre el video de un live de TikTok, para que los seguidores vean qué producto se está ofreciendo. Canvas completo de 1080×1920 con ancla fija: el streamer solo ajusta la fuente al canvas, nunca la arrastra ni la escala. El producto del modelo solo tiene nombre, descripción, precio en unidades menores, moneda, stock y estado de oferta: no hay imagen.",
+  "artboards": [
+    {
+      "file": "01-banda-de-oferta.html",
+      "title": "Banda de oferta al pie",
+      "tradeoff": "Precio a 92 px como protagonista, nombre a dos líneas, resto del video libre. Se lee de un vistazo en un teléfono y no tapa la cara; pero no tiene lugar para la descripción.",
+      "width": 1400,
+      "height": 2040
+    },
+    {
+      "file": "02-ficha-lateral.html",
+      "title": "Ficha lateral izquierda",
+      "tradeoff": "Aguanta el caso difícil — nombre largo, descripción y stock — y replica la ficha que el operador ya conoce del panel. Cuesta 560×620 px de video tapado.",
+      "width": 1400,
+      "height": 2040
+    },
+    {
+      "file": "03-etiqueta-minima.html",
+      "title": "Etiqueta mínima de precio — al pie",
+      "tradeoff": "Una fila de 720×168 px con el precio en bloque de lima lleno. Mínima intromisión: la que menos tapa y la que menos explica. Al pie, cerca del pulgar.",
+      "width": 1400,
+      "height": 2040
+    },
+    {
+      "file": "04-arriba-centro.html",
+      "title": "Etiqueta mínima — arriba al centro",
+      "tradeoff": "La misma etiqueta en la franja alta, a 264 px: bajo la mirada del seguidor sin tapar el producto. Compite con el nombre del que transmite.",
+      "width": 1400,
+      "height": 2040
+    },
+    {
+      "file": "05-arriba-izquierda.html",
+      "title": "Etiqueta mínima — arriba a la izquierda",
+      "tradeoff": "Alineada al eje del bloque del que transmite: hereda el mismo eje de lectura y se siente parte del live. Cerca del texto del streamer.",
+      "width": 1400,
+      "height": 2040
+    },
+    {
+      "file": "06-arriba-derecha.html",
+      "title": "Etiqueta mínima — arriba a la derecha",
+      "tradeoff": "La zona de fondo más limpia: no compite con caras ni texto de TikTok. Lejos del pulgar y pegada al contador de espectadores.",
+      "width": 1400,
+      "height": 2040
+    }
+  ]
+}

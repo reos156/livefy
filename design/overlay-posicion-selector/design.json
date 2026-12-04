@@ -1,0 +1,28 @@
+{
+  "title": "Selector visual de posición del overlay",
+  "brief": "Control de la configuración de la tienda para elegir dónde aparece la etiqueta del producto ofrecido dentro del live. El operador pidió una ayuda visual: una miniatura del live con la pieza dibujada en su lugar, en vez de un desplegable de nombres. Cuatro anclas aprobadas: al pie, arriba al centro, arriba a la izquierda y arriba a la derecha. Las miniaturas escalan la escena real (1080×1920) para que la ayuda no se separe de la pieza.",
+  "feature": "odd/tasks/producto-en-el-live.md",
+  "artboards": [
+    {
+      "file": "01-grilla-miniaturas.html",
+      "title": "Grilla 2×2 de miniaturas vivas",
+      "tradeoff": "Las cuatro opciones visibles a la vez y a escala 0,156, que es la miniatura más legible de las tres. Cuesta ≈690 px de alto: la sección más alta, dos filas.",
+      "width": 1400,
+      "height": 900
+    },
+    {
+      "file": "02-fila-de-cuatro.html",
+      "title": "Una fila de cuatro miniaturas",
+      "tradeoff": "Comparación en línea sin scroll, la mitad de alto (≈400 px). A 152 px el nombre del producto ya no se lee: la miniatura comunica la posición, no el contenido.",
+      "width": 1400,
+      "height": 780
+    },
+    {
+      "file": "03-vista-grande-y-lista.html",
+      "title": "Vista grande y lista de opciones",
+      "tradeoff": "La única donde el precio se lee de verdad a escala de teléfono, y la más baja (≈360 px de contenido). Se comparan de a una: cambiar de opción es mirar de nuevo.",
+      "width": 1400,
+      "height": 760
+    }
+  ]
+}

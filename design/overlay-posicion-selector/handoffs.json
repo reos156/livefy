@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "03-vista-grande-y-lista.html",
+  "handoffs": {
+    "03-vista-grande-y-lista.html": {
+      "status": "in_progress",
+      "queued": true,
+      "sentAt": "2026-12-03T23:32:47.280Z",
+      "startedAt": "2026-12-03T23:33:20.120Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/producto-en-el-live.md",
+      "note": "Implementando el selector en la configuración de la tienda: vista grande 200×356 + cuatro filas con micro-miniatura, sobre radio-group oficial."
+    }
+  }
+}
