@@ -3,12 +3,12 @@
   "chosen": "03-etiqueta-minima.html",
   "handoffs": {
     "03-etiqueta-minima.html": {
-      "status": "in_progress",
+      "status": "implemented",
       "queued": false,
       "sentAt": "2026-12-03T23:24:34.274Z",
       "startedAt": "2026-12-03T23:24:40.229Z",
-      "implementedAt": null,
-      "note": "Implementando la etiqueta mínima con las cuatro anclas como ajuste de tienda."
+      "implementedAt": "2026-12-04T00:11:32.602Z",
+      "note": "Implementada: etiqueta mínima con las cuatro anclas, en overlay-piece.tsx, servida por el origen loopback y compuesta por el encoder."
     }
   }
 }
