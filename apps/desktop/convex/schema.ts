@@ -18,6 +18,21 @@ export default defineSchema({
     // this change declared none, and absence is a fact with a meaning — nobody declared one, and
     // the code reads `COP` — not a row that has to be migrated before the field can exist.
     currency: v.optional(v.string()),
+    // O1 (issue #98), S7: where the overlay piece sits, from the four anchors the operator approved.
+    // Optional for the same reason as the currency and with the same meaning: every shop stored
+    // before this setting existed declared no position, and absence reads as «al pie»
+    // (`lib/overlay.ts`) instead of a row that has to be migrated. The list is closed here because a
+    // fifth position is a drawing nobody asked for, not a value to accept and ignore.
+    overlayAnchor: v.optional(
+      v.union(v.literal('footer'), v.literal('top-center'), v.literal('top-left'), v.literal('top-right')),
+    ),
+    // O1, S1: the capability that gates the public overlay read. Whoever holds it reads this shop's
+    // offered product and nothing else, so it is 32 bytes of the platform's CSPRNG in hex — never a
+    // counter, an id in disguise or a value derived from the shop — and it is never published: the
+    // owner reads and rotates it through `overlay.ts`, no shop view carries it, and no log prints it.
+    // Optional because a shop that never opened its overlay was never issued one, which is not a
+    // shop without a URL but a shop whose URL nobody asked for yet.
+    overlayToken: v.optional(v.string()),
     // Catalogue references, never free text: the screen offers the rows the app reads
     // from `categories` and `paymentMethods`, and the backend checks them on save.
     categorySlugs: v.array(v.string()),
@@ -68,7 +83,11 @@ export default defineSchema({
     whatsappBotNumber: v.optional(v.string()),
     wizardCompletedAt: v.number(),
     updatedAt: v.number(),
-  }).index('by_owner', ['ownerId']),
+  }).index('by_owner', ['ownerId'])
+    // O1, S1: the public overlay read resolves the shop from the token alone, so the token has to be
+    // an indexed key instead of a table scan filtered in memory. A shop that was never issued one
+    // carries no value here and no lookup can reach it.
+    .index('by_overlay_token', ['overlayToken']),
 
   // One pending QR confirmation per shop (H2, issue #49). It is a staging row, not a record of
   // anything: the attempt lives here between `startConnection` and the poll that confirms it, and

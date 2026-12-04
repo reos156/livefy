@@ -45,6 +45,8 @@ describe('stored shapes the configuration screen depends on', () => {
       'currency',
       'description',
       'name',
+      'overlayAnchor',
+      'overlayToken',
       'ownerId',
       'paymentData',
       'paymentMethodSlugs',
@@ -383,5 +385,44 @@ describe('the currency of the shop and the units on hand of a product (S11, S12)
     // Convex spells `v.number()` as `float64` on the encoding it publishes, so this is the validator
     // of a number and not of a string a screen would have to parse.
     expect(fields.quantity?.kind).toBe('float64')
+  })
+})
+
+describe('the overlay of the live (O1, issue #98; S1, S7)', () => {
+  // S7: the position is a setting of the shop and exactly four values are approved. Optional for the
+  // same reason as the currency: every shop stored before this setting existed declared no anchor,
+  // and absence reads as «al pie» instead of being a row that has to be migrated first.
+  it('stores the anchor as an optional choice of the four approved positions', () => {
+    const { fields } = schema.tables.shops.validator as unknown as {
+      fields: Record<
+        string,
+        { kind?: string; isOptional?: string; members?: { value: string }[] } | undefined
+      >
+    }
+
+    expect(fields.overlayAnchor?.isOptional).toBe('optional')
+    expect(fields.overlayAnchor?.kind).toBe('union')
+    expect(fields.overlayAnchor?.members?.map(member => member.value)).toEqual([
+      'footer',
+      'top-center',
+      'top-left',
+      'top-right',
+    ])
+  })
+
+  // S1: the token is a capability, so it is stored on the shop and it is the key the public read
+  // resolves the shop by — never a value scanned out of the table in memory, and never published.
+  it('stores the token on the shop and indexes it for the public read', () => {
+    const { fields } = schema.tables.shops.validator as unknown as {
+      fields: Record<string, { kind?: string; isOptional?: string } | undefined>
+    }
+    const { indexes } = schema.tables.shops as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+
+    expect(fields.overlayToken?.isOptional).toBe('optional')
+    expect(fields.overlayToken?.kind).toBe('string')
+    const byToken = indexes.find(index => index.indexDescriptor === 'by_overlay_token')
+    expect(byToken?.fields).toEqual(['overlayToken'])
   })
 })
