@@ -1,0 +1,54 @@
+/*
+The overlay page's stylesheet (O1, issue #98, T4). It is a second document on a second origin, so it
+needs its own entry: Tailwind, the design system's tokens, and the canvas.
+
+The tokens are the panel's, imported from `src/theme.css` — one file, two documents. A copy here
+would drift from the panel on the first token change, and the piece the streamer's audience sees
+would stop matching the piece the operator configured.
+*/
+@import "tailwindcss";
+@import "../src/theme.css";
+@import "@fontsource-variable/geist";
+
+/*
+The canvas the encoder fits to its own output (S8). It is 1080 × 1920 and it is empty: the streamer's
+video is underneath, so the page paints no surface at all — the only things that paint are the piece
+and, when the setup is wrong, the refusal.
+*/
+html,
+body {
+  width: 1080px;
+  height: 1920px;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: transparent;
+}
+
+html {
+  font-family: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+}
+
+/*
+The entrance the direction draws (`design/producto-en-el-live/03-etiqueta-minima.html`): the piece
+fades in when it appears, so a product offered mid-live does not pop over the video. It is scoped to
+this canvas, so the configuration screen's miniature of the same piece is not animated twice.
+*/
+@keyframes overlay-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+[data-slot="overlay-canvas"] [data-slot="overlay-piece"] {
+  animation: overlay-enter 200ms ease-out both;
+}
+
+/*
+And it is refused when the operator asked for less motion at the system level: the piece then
+appears in place, exactly where it will stay.
+*/
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="overlay-canvas"] [data-slot="overlay-piece"] {
+    animation: none;
+  }
+}
