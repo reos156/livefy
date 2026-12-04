@@ -1,8 +1,9 @@
-const { app, BrowserWindow, WebContentsView, protocol, net, safeStorage, ipcMain } = require('electron')
+const { app, BrowserWindow, WebContentsView, protocol, net, safeStorage, ipcMain, clipboard } = require('electron')
 const { createClerkBridge } = require('@clerk/electron')
 const Store = require('electron-store')
 const { createTokenStorage } = require('./clerk-storage.cjs')
 const { rendererHandler } = require('./protocol.cjs')
+const { startOverlayServer, overlayDocument } = require('./overlay-server.cjs')
 const path = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } = require('node:fs')
@@ -44,6 +45,9 @@ if (bridge.isPrimaryInstance && process.defaultApp) {
 }
 let logoutPending
 let logoutComplete = false
+// The app's one overlay server (T3), started before the first window and closed on quit. It is
+// module scope because `will-quit` outlives the readiness callback that starts it.
+let overlay = null
 const trustedContents = new Set()
 // One surface per process: the live and its partition outlive a window recreation, and a
 // second surface would mean a second guest loading third-party content.
@@ -60,6 +64,18 @@ function requireRenderer(event) {
   const frame = event.senderFrame
   if (!trustedContents.has(event.sender) || !frame ||
       frame !== event.sender.mainFrame || frame.url?.split('#')[0] !== entry) throw new Error('Denied')
+}
+
+// S1 (T6): the address the operator copies into the encoder is the page this process serves with the
+// shop's token appended, and the token is the shape `convex/lib/overlay.ts` mints — 32 bytes in hex.
+// The comparison is exact on the route and anchored on the token, so the channel cannot be used to put
+// arbitrary text on the clipboard: anything else is refused before it is written.
+const OVERLAY_TOKEN = /^[0-9a-f]{64}$/
+function isOverlayPageAddress(serverUrl, value) {
+  if (typeof value !== 'string') return false
+  const prefix = `${serverUrl}?token=`
+  if (!value.startsWith(prefix)) return false
+  return OVERLAY_TOKEN.test(value.slice(prefix.length))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -439,6 +455,18 @@ function createWindow() {
 
 if (bridge.isPrimaryInstance) app.whenReady().then(() => {
   protocol.handle('livefy', rendererHandler(distDir, net))
+  // S1/S6 (T3): the overlay page is composed by an encoder outside this app, so it needs a plain
+  // http origin of its own — the livefy:// scheme resolves only inside the panel. The server's
+  // lifetime is the app's, not the panel window's: started here, before any window, closed on quit.
+  // On Windows and Linux closing the panel quits the app (`window-all-closed` below), so there the
+  // page stops being served with the app; on macOS the app outlives its window and the page keeps
+  // answering. A failure is not fatal to the panel: it is logged, and asking for the URL rejects.
+  overlay = startOverlayServer({
+    document: overlayDocument({ development, distDir, fetchDocument: url => net.fetch(url) }),
+    // The build output directory the document's own refs are read from, and the only one.
+    assetsDir: path.join(distDir, 'assets'),
+  })
+  overlay.catch(() => { console.error('Unable to start the local overlay server.') })
   storage = createTokenStorage({ store: new Store({ name: 'clerk-tokens', accessPropertiesByDotNotation: false }), safeStorage })
   ipcMain.handle('livefy:session-persistence', event => {
     if (event.senderFrame !== event.sender.mainFrame) throw new Error('Denied')
@@ -460,6 +488,25 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
     })
     return logoutPending
   }
+  // S1 (T3): the renderer learns the one URL the overlay server answers, so the address the
+  // operator copies is the one main is actually serving and never one the renderer made up.
+  ipcMain.handle('livefy:overlay-url', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length) throw new Error('Denied')
+    return overlay.then(server => server.url)
+  })
+  // S1 (T6): the copy of that address. The panel's permission handler grants the renderer nothing, so
+  // `navigator.clipboard` is denied there and the write happens here, where the OS clipboard lives. The
+  // argument is checked against the server this process started and nothing is echoed back: the renderer
+  // already holds the address it asked to copy, and the clipboard is the whole answer.
+  ipcMain.handle('livefy:overlay-copy-url', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    return overlay.then(server => {
+      if (!isOverlayPageAddress(server.url, args[0])) throw new Error('Denied')
+      clipboard.writeText(args[0])
+    })
+  })
   ipcMain.handle('livefy:session-logout', (event, ...args) => terminal('logout', event, args))
   ipcMain.handle('livefy:session-preserve-and-quit', (event, ...args) => terminal('preserve', event, args))
   // The surface channels carry the rectangle and one handle, never a URL: the renderer
@@ -586,9 +633,13 @@ app.on('before-quit', event => {
 })
 app.on('will-quit', () => {
   bridge?.cleanup()
+  // The page the encoder composes goes with the app that owns it.
+  if (overlay !== null) overlay.then(server => server.close(), () => {})
   // Every outbox handle is closed with the process that owns it; the files stay.
   for (const entry of [...ingestEntries.values()]) releaseIngestSession(entry)
   ipcMain.removeHandler('livefy:session-persistence')
+  ipcMain.removeHandler('livefy:overlay-url')
+  ipcMain.removeHandler('livefy:overlay-copy-url')
   ipcMain.removeHandler('livefy:session-logout')
   ipcMain.removeHandler('livefy:session-preserve-and-quit')
   ipcMain.removeHandler('livefy:live-surface-mount')

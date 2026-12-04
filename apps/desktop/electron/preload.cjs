@@ -21,6 +21,19 @@ contextBridge.exposeInMainWorld('livefyLive', {
     return () => ipcRenderer.off('livefy:live-surface-status', forward)
   },
 })
+// S1 (T3): the overlay page is served by main on its own loopback origin, because the encoder
+// composes it outside this app. The bridge carries the one address main is serving and nothing
+// else: no host, no port and no token is chosen here, and there is no channel that sets one.
+contextBridge.exposeInMainWorld('livefyOverlay', {
+  url: () => ipcRenderer.invoke('livefy:overlay-url'),
+})
+// S1 (T6): copying that address. It is its own capability, apart from reading it: main owns the OS
+// clipboard because the panel's permission handler grants the renderer nothing, so `navigator.clipboard`
+// is refused in the packaged app. The channel carries one address and no other text — main refuses
+// anything that is not the page it is serving — so this bridge is not a general clipboard write.
+contextBridge.exposeInMainWorld('livefyOverlayCopy', {
+  write: url => ipcRenderer.invoke('livefy:overlay-copy-url', url),
+})
 // The ingest bridge (issue #60): one reader per live lives in main, so the renderer only names a
 // channel, hands over the minted ticket once and receives frames. The token is never kept here,
 // never read back and never part of a push event: `start` is the only call that carries it, and

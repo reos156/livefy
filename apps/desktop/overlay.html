@@ -1,0 +1,31 @@
+<!doctype html>
+<!-- The overlay document, and the only page the loopback server of electron/overlay-server.cjs
+     serves. It is loaded over plain http by the encoder that composes it (TikTok LIVE Studio's
+     Link source, OBS's Browser source), so it is its own origin with its own policy: the panel's
+     document (index.html) keeps the policy it has, and nothing here widens it.
+
+     The page itself — the offered product in its anchor, subscribed to the same truth the panel
+     reads (T4, `src/overlay-app.tsx`) — is drawn into the host below. The document keeps the two
+     wirings that page needs:
+       dev:      the Vite dev server serves this file and its module, which the loopback server
+                 rewrites to absolute dev URLs before answering the one document route;
+       packaged: `bun run build` rewrites the policy meta below to the packaged one
+                 (electron/overlay-csp.cjs) and emits the module as a bundle beside this file. The
+                 document references that bundle and its stylesheet, so the server serves those
+                 too — one build asset at a time, contained in the build's own output directory.
+
+     The token travels in this document's own URL (`/overlay?token=…`); the page reads it from
+     `location.search` and nothing in this file does. Keep the document minimal: it is the encoder's
+     canvas, and nothing in it may move or scale the 1080 × 1920 the page draws. -->
+<html lang="es" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' http://127.0.0.1:5173; style-src 'self' 'unsafe-inline'; font-src 'self' http://127.0.0.1:5173; img-src 'self' data: http://127.0.0.1:5173; connect-src https://polite-parrot-887.convex.cloud wss://polite-parrot-887.convex.cloud https://polite-parrot-887.convex.site ws://127.0.0.1:5173; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" />
+    <title>Livefy</title>
+  </head>
+  <body>
+    <div id="overlay"></div>
+    <script type="module" src="/electron/overlay-page.js"></script>
+  </body>
+</html>
