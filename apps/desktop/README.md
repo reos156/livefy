@@ -331,6 +331,85 @@ ancho de la columna, el operador lee el chat completo usando el scroll de la pá
 trata como defecto. Se probaron 0,5 (ilegible) y 0,9 (sin mejora) antes de este valor.
 Audio del live: **aceptado 2026-11-26** por el mismo operador en la app de Windows.
 
+## Overlay del producto en el live (O1, issue #98)
+
+El producto que el operador marca como «a ofrecer» también aparece **dentro del live que ven los
+seguidores**, no sólo en el panel. La app no escribe en TikTok: sirve una página en loopback y el
+programa con el que se transmite la compone sobre el video. La superficie del visor no participa;
+`electron/live-surface.cjs` sigue siendo un `WebContentsView` hermano del renderer y nada se dibuja
+sobre él.
+
+| Aspecto | Contrato |
+| --- | --- |
+| Origen | `electron/overlay-server.cjs` sirve `http://127.0.0.1:<puerto>/overlay` y **sólo** los assets que ese documento referencia. Bindea únicamente a `127.0.0.1`: la dirección de red no responde. |
+| Ruta | Una sola. Cualquier otro camino, método o target en forma absoluta responde 404 con cuerpo vacío; el traversal y sus codificaciones están cubiertos por test y por verificación independiente. |
+| CSP | `electron/overlay-csp.cjs`, propia y nunca más laxa que la del panel: `default-src 'none'`, sin `unsafe-eval`, `frame-ancestors 'none'`. La política del panel no se toca. |
+| Datos | `overlay:current`, consulta **sin autenticar**: devuelve `{ anchor, product }` con nombre, precio en unidades menores y moneda. Nada más — ni descripción, ni id, ni stock, ni otra tienda. |
+| Verdad compartida | La misma que usa el panel: el producto `active` de la tienda y el live que lo justificaba. Si el live termina, la consulta contesta `null` y la página no dibuja nada. |
+| Actualización | Suscripción reactiva de Convex, sin polling. |
+| Puerto | 4391, con caída a un puerto del sistema si está tomado. Una segunda instancia puede entregar una dirección distinta de la que ya está pegada en el encoder. |
+
+### Cómo se pone en el aire
+
+1. En **Configuración · Tienda**, sección «Dirección del overlay», copiar la dirección. Lleva la
+   llave de la tienda en la query; el servidor la ignora y nunca la registra.
+2. **TikTok LIVE Studio**: *Add source* → **Link**, pegar la dirección y ajustarla al canvas
+   (1080 × 1920). La fuente **Cast** permite además castear la pantalla del celular a la PC, así
+   que un live con el teléfono como cámara también recibe el overlay.
+3. **OBS**: fuente **Browser**, 1080 × 1920, pegar la dirección.
+4. Elegir la posición en «Posición del overlay»: al pie, arriba al centro, arriba a la izquierda o
+   arriba a la derecha. Las tres de arriba arrancan a 264 px porque la franja 0–210 la ocupa la
+   interfaz de TikTok.
+
+La fuente **no se arrastra ni se escala**: la página es el canvas completo y la posición la decide
+la configuración de la tienda. Moverla libremente anula la zona segura y con eso la razón por la que
+la pieza se lee.
+
+### Estados
+
+| Estado | Qué se ve |
+| --- | --- |
+| Producto ofrecido y live leyendo | La etiqueta con el precio en bloque lima, el nombre y «Ofreciendo ahora», en el ancla elegida. |
+| Sin producto ofrecido, o live terminado | **Nada.** No queda la pieza anterior, no hay marco ni placeholder. |
+| Sin llave en la dirección | `Alert` visible: la dirección no trae la llave de la tienda. No se abre socket. |
+| Llave que la tienda no reconoce | `Alert` visible, con su propia frase, distinta de la anterior. |
+| Sin respuesta del servidor | `Alert` visible: «No pudimos leer la tienda». Un estado silencioso no puede confundirse con «no hay nada en oferta». |
+
+Los tres rechazos componen el `Alert` del registry, no una caja dibujada a mano; sólo cambia la
+geometría en el sitio de uso, que es la forma en que este proyecto adapta el primitivo.
+
+### La dirección es una llave
+
+Quien la tenga ve la oferta de esa tienda y su posición. Se muestra completa porque sin eso no se
+puede pegar en el encoder, lleva su advertencia en la fila, y **la única revocación es generar una
+dirección nueva** —acción con confirmación, porque rotarla rompe en silencio lo que ya está pegado
+en el programa de transmisión—. Todas las respuestas van con `no-store` y `no-referrer`.
+
+### Límites conocidos
+
+- **Un live que sale directo desde la app del celular no recibe el overlay.** No hay píxeles
+  nuestros en esa imagen. Con el celular casteado a una PC que transmite, sí.
+- **Cerrar Livefy corta el overlay**: el servidor muere con la app, y en Windows el cierre del panel
+  cierra la app. Durante un live, la app es parte de la cadena de transmisión.
+- **Que la fuente Link de LIVE Studio respete fondo alfa no está documentado.** Si no lo respeta, el
+  overlay pinta su propio fondo en lugar de flotar; eso se resuelve en el diseño, no con `z-index`.
+- Un FIFO escrito dentro de `dist/assets` colgaría una petición; requiere acceso local de escritura
+  y no sirve datos. Queda registrado en el código y sin arreglar.
+
+### Matriz de aceptación del overlay
+
+Pendiente de la firma del operador. Los tests prueban comportamiento, no apariencia, y una respuesta
+**con producto** contra el deployment sólo la puede producir una tienda real.
+
+| Pantalla/estado | Tema | Ancho × alto CSS | Entorno/método | Resultado |
+| --- | --- | --- | --- | --- |
+| Configuración · Tienda, «Posición del overlay» con las cuatro anclas | claro / oscuro | no registrado | Electron dev | pendiente |
+| Configuración · Tienda, «Dirección del overlay»: copiar y generar una nueva | claro / oscuro | no registrado | Electron dev | pendiente |
+| Overlay compuesto por LIVE Studio (Link, ajustado al canvas) | oscuro | 1080 × 1920 | encoder real | pendiente |
+| Overlay compuesto por OBS (Browser, 1080 × 1920) | oscuro | 1080 × 1920 | encoder real | pendiente |
+| Overlay sin producto ofrecido | oscuro | 1080 × 1920 | encoder real | pendiente |
+| Overlay con llave inválida | oscuro | 1080 × 1920 | encoder real | pendiente |
+
 ## Columna Productos del panel (P1, issue #74)
 
 La columna 2 del panel dejó de ser un recuadro de relleno y, desde P3, dejó de mostrar el catálogo
