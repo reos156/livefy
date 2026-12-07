@@ -40,7 +40,10 @@ export const ingestComment = v.object({
 })
 
 // One normalized event: the vendor's type as it arrived, the person when it named one, and the
-// envelope untouched. Exported for the same reason as the comment shape above.
+// frame it carried. Exported for the same reason as the comment shape above.
+//
+// What the frame keeps is decided at the write, not by the producer: the row stores what is read
+// (`trimPayload`), so a type that gains a reader later gains it here and nowhere else.
 export const ingestEvent = v.object({
   type: v.string(),
   tiktokMsgId: v.optional(v.string()),
@@ -65,6 +68,60 @@ type Viewers = { viewerCount: number; totalViewers?: number }
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// S1-S3 (issue #103): what one stored frame is allowed to keep. Measured on the fixture deployment
+// (L2), most of a row was what nothing reads — `data.extras`, the vendor's opaque protobuf, 4.181 B
+// of a 5.990 B `member` row, and `data.user`, a second copy of the `user` column the row already
+// carries (817 B on a like). That is why the trim is per type: the two types the rail draws need
+// less than the frame said, and an unmodelled type keeps every named field it came with — keeping
+// an unmodelled row readable is the whole reason `payload` is unmodelled.
+const GIFT_FIELDS = [
+  'giftName',
+  'diamondCount',
+  'repeatCount',
+  'combo',
+  'createTime',
+  // The two ids a gift keeps for reconciliation: `giftId` names the catalogue item and
+  // `transactionId` is the vendor's key for the transaction. Gifts are money, and without these two
+  // the row could never be matched against TikTok or against a payment later.
+  'giftId',
+  'transactionId',
+] as const
+const LIKE_FIELDS = ['likeCount', 'totalLikes'] as const
+
+/** The fields of `data` a type keeps, when the type keeps a closed list of them. */
+function onlyFields(data: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  const kept: Record<string, unknown> = {}
+  for (const field of fields) {
+    // Absent stays absent: a zero written here would be a count the vendor never reported.
+    if (data[field] !== undefined) kept[field] = data[field]
+  }
+  return kept
+}
+
+/**
+ * The frame as it is stored: the frame as it arrived, minus what nothing reads, with the two types
+ * the rail draws cut down to the facts they are drawn from (S2, S3) and every other type keeping
+ * its named fields exactly as they came (S1).
+ *
+ * A payload that is not an object with an object `data` is returned untouched. `payload` is `v.any()`
+ * and the capture holds envelopes that carry no `data` at all (`roomInfo`), so the trim cannot assume
+ * the shape it was promised — trimming one would destroy everything it said.
+ */
+function trimPayload(type: string, payload: unknown): unknown {
+  if (!isObject(payload) || !isObject(payload.data)) return payload
+  const source = payload.data
+  let data: Record<string, unknown>
+  if (type === 'gift') data = onlyFields(source, GIFT_FIELDS)
+  else if (type === 'like') data = onlyFields(source, LIKE_FIELDS)
+  else
+    data = Object.fromEntries(
+      Object.entries(source).filter(([field]) => field !== 'user' && field !== 'extras'),
+    )
+  // `event` is the vendor's own name for the frame and is kept whenever it is there; a payload that
+  // carried none gets none invented for it.
+  return payload.event === undefined ? { data } : { event: payload.event, data }
 }
 
 /**
@@ -202,6 +259,8 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
       liveId: batch.liveId,
       sequence,
       ...event,
+      // S1-S3: the row keeps what is read, never the whole frame it arrived in.
+      payload: trimPayload(event.type, event.payload),
     })
     sequence += 1
   }

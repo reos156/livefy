@@ -243,6 +243,12 @@ export function normalizeUser(user: unknown): LiveUser | null {
   const level = finiteNumber(user.level) ?? finiteNumber(user.payGrade)
   if (level !== null) value.level = level
 
+  // The viewer's follow relation with the host: an undocumented number the vendor sends on the
+  // user object, recorded as it arrived. `finiteNumber` and not a truthiness test, because a zero
+  // is a value the vendor really sends and "0" must never be confused with "not recorded".
+  const followStatus = finiteNumber(user.followStatus)
+  if (followStatus !== null) value.followStatus = followStatus
+
   return value
 }
 

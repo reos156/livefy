@@ -32,6 +32,15 @@ export const liveUser = v.object({
   isAnonymous: v.boolean(),
   /** `user.level` on the raw socket, `user.payGrade` in the SDK: gifter level, 1 to 50. */
   level: v.optional(v.number()),
+  /**
+   * `user.followStatus` of the viewer against the host, copied out of the vendor frame because the
+   * payload's own `data.user` is trimmed away before the row is written: without this field the
+   * value would be lost. It is **not documented** — tik.tools/docs lists id, uniqueId, nickname,
+   * profilePictureUrl, secUid, isAnonymous, badges and payGrade/level, and not this one — so the
+   * number is recorded as it arrived, with no meaning invented for it. Absent means "not recorded"
+   * (older rows included), never "does not follow": a recorded zero is a value of its own.
+   */
+  followStatus: v.optional(v.number()),
 })
 
 export type LiveUser = {
@@ -42,4 +51,5 @@ export type LiveUser = {
   secUid?: string
   isAnonymous: boolean
   level?: number
+  followStatus?: number
 }

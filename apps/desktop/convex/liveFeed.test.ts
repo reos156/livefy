@@ -5,6 +5,7 @@ import { convexTest } from 'convex-test'
 import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
 import type { Id } from './_generated/dataModel'
+import { normalizeUser } from './lib/liveIngest'
 
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
 
@@ -115,8 +116,14 @@ const user = (handle: string) => ({
 })
 
 // The person inside an interaction frame, in the vendor's own field names: `payload.data.user` is the
-// raw object, and the projection reads it through the same `normalizeUser` a comment goes through.
+// raw object an old-shape row still carries. It is a fixture of the old shape, not something the
+// projection reads (S4): the fixture below is the same person as the `user` column.
 const giftUser = { id: 'uid-gifter', uniqueId: 'gifter', nickname: 'Gifter', isAnonymous: false }
+
+// The same person as `liveEvents.user` stores them, which is what the projection reads now (S4): the
+// writer normalizes the frame's own `data.user` into the column.
+const gifter = normalizeUser(giftUser)
+if (gifter === null) throw new Error('the fixture gift user is not a person a vendor frame could name')
 
 const commentRow = (
   shopId: Id<'shops'>,
@@ -410,6 +417,83 @@ describe('feed — the timeline, one thread ordered by time (S1)', () => {
     const answer = await t.withIdentity(first).query(feed, {})
 
     expect(answer.timeline[0]).toEqual({ kind: 'like', id: expect.any(String), at: 300, user: null, likeCount: 1 })
+  })
+})
+
+// S5 (issue #103): the trim is a rule of the write, not a migration. A row the previous writer
+// stored — the whole vendor frame, `data.user` and `data.extras` included — keeps drawing exactly
+// what it drew, because the person was always also in the `user` column. These fixtures stay in the
+// old shape on purpose: rewriting them to the trimmed shape would delete the case they prove.
+describe('feed — a row written before the trim still draws as it did (S5)', () => {
+  it('draws an old-shape gift row exactly like the trimmed row the writer stores now', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+
+    // The frame the previous writer stored whole: the person is in `data.user` — the copy the
+    // projection used to read — and the opaque protobuf blob is still there.
+    await t.run(async ctx =>
+      ctx.db.insert('liveEvents', {
+        ...eventRow(shopId, liveId, 'gift', 200, {
+          giftName: 'Rosa',
+          diamondCount: 1,
+          repeatCount: 3,
+          combo: 2,
+          createTime: 1_796_000_000_000,
+          user: giftUser,
+          extras: '0a1e0801100118c0843d',
+        }),
+        user: gifter,
+      }),
+    )
+    // The same gift as the writer stores it now: trimmed, the person only in the column.
+    await t.run(async ctx =>
+      ctx.db.insert('liveEvents', {
+        ...eventRow(shopId, liveId, 'gift', 300, {
+          giftName: 'Rosa',
+          diamondCount: 1,
+          repeatCount: 3,
+          combo: 2,
+          createTime: 1_796_000_000_000,
+        }),
+        user: gifter,
+      }),
+    )
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    const [old, current] = answer.timeline
+    expect(old).toMatchObject({ kind: 'gift', at: 200, giftName: 'Rosa', diamondCount: 1, repeatCount: 3, user: gifter })
+    // S5: the untrimmed row projects to the very same item as the trimmed one — nothing is
+    // reinterpreted, and the only differences are its own id and when the gift happened.
+    expect(old).toEqual({ ...current, id: expect.any(String), at: 200 })
+    // And the row itself is untouched: the trim applies to writes, never to rows already stored.
+    const stored = await t.run(async ctx => ctx.db.query('liveEvents').collect())
+    expect(stored.find(row => row.eventAt === 200)?.payload).toMatchObject({
+      event: 'gift',
+      data: { user: giftUser, extras: '0a1e0801100118c0843d' },
+    })
+  })
+
+  it('draws an old-shape like row with both counters and the person the frame kept', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await t.run(async ctx =>
+      ctx.db.insert('liveEvents', {
+        ...eventRow(shopId, liveId, 'like', 300, {
+          likeCount: 4,
+          totalLikes: 90,
+          user: giftUser,
+          extras: '0a1e0801100118c0843d',
+        }),
+        user: gifter,
+      }),
+    )
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline).toEqual([
+      { kind: 'like', id: expect.any(String), at: 300, user: gifter, likeCount: 4, totalLikes: 90 },
+    ])
   })
 })
 
