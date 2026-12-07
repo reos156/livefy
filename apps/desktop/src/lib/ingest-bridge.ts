@@ -29,10 +29,12 @@
 import {
   createIngestor,
   type FrameTime,
+  type IngestFailure,
   type Ingestor,
   type NormalizedComment,
   type NormalizedEvent,
 } from '../../convex/lib/liveIngest'
+import { projectEvent, type TimelineItem } from '../../convex/lib/liveTimeline'
 
 // The IPC contract with the main process, as the bridge needs it. It is declared structurally and
 // not imported from a preload module: the renderer only ever sees `window.livefyIngest`, and a
@@ -53,6 +55,12 @@ export type IngestStatusEvent = {
   state: string
   roomId?: string
   reason?: string
+  /**
+   * S8 (U1b, issue #104): the close code the vendor's socket reported, as it arrived. Main sends it
+   * only when a close named one — the code of an error, of a refused ticket or of our own shutdown
+   * is not a vendor close — and the token never travels here.
+   */
+  closeCode?: number
   buffered: number
 }
 
@@ -110,14 +118,49 @@ const KNOWN_STATES: readonly string[] = [
   'unsupported',
 ]
 
+/**
+ * The facts the ingestor knows about a reading and the rail needs (S4, issue #104). They come from
+ * `state()` and `stats()` of the session's own ingestor, never from a guess: a fact the ingestor
+ * does not hold is absent, so a consumer can tell "unknown" from "zero" and from "empty".
+ */
+export type IngestFacts = {
+  /** When the reading started, as the vendor's handshake named it (epoch ms or its own string). */
+  startedAt?: Exclude<FrameTime, null>
+  /** When the reading ended, as the ingestor recorded it. */
+  endedAt?: Exclude<FrameTime, null>
+  /** The ingestor's own name for why it ended (`STREAM_END` for a vendor end). */
+  endReason?: string
+  /** The close the ingestor recorded as a failure. A free-form write error is not one of these. */
+  failure?: IngestFailure
+  /** How many comments this reading counted. Present for any session, zero included: it counted. */
+  comments?: number
+}
+
 /** What the panel paints. `buffered` is how many batches are not yet acknowledged. */
-export type IngestStatus = {
+export type IngestStatus = IngestFacts & {
   state: IngestState
   roomId?: string
   reason?: string
   buffered: number
   sending?: boolean
 }
+
+/**
+ * One row of the rail as the bridge hands it over (S1, S2, issue #104): the projection the rail
+ * draws, plus the stable key it merges and hides by. `item.id` is that same key — locally there is
+ * no `sequence` to use as the stored row's id, and the doc calls the id the rail's key anyway.
+ */
+export type RailRow = { key: string; item: TimelineItem }
+
+/**
+ * One push to a subscribed consumer: the rows one written batch added (S1, S2) and every key the
+ * platform has retracted in this session so far (S3). A row whose `key` is in `withdrawn` is hidden
+ * and not drawn; the list is a snapshot, so the last one received is the whole truth.
+ *
+ * Rows are pushed in the order the batches are written, never polled, and a batch is never pushed
+ * twice: the key is the identity, so a replayed batch adds nothing.
+ */
+export type RailUpdate = { rows: RailRow[]; withdrawn: string[] }
 
 export type IngestBridgeOptions = {
   transport: IngestTransport
@@ -162,6 +205,24 @@ type Session = {
   attaching: boolean
   /** Serialises this session's writes: attach, replay, then every batch, one at a time. */
   chain: Promise<void>
+  /**
+   * S3: what the platform withdrew, and never cleared — the ack deletes the batch from the outbox
+   * and must not take the retraction with it. It holds the ids the frames named, plus the rail key
+   * of every comment they refer to (see `indexComment`), so a consumer hides a row by its own key.
+   */
+  withdrawn: Set<string>
+  /** The rail key each comment of this session is drawn under, by its `messageUuid` and its wire id. */
+  commentKeys: Map<string, string>
+  /** S2: keys already handed to a consumer, so a batch written twice is one row, not two. */
+  emitted: Set<string>
+  /**
+   * The batches this session already normalized, by outbox ordinal. A batch can be written from the
+   * event that delivered it and again from the outbox after a restart (`flushPending`, a failed
+   * write, an `ack` that did not land); reading the same frames twice would count the same comment
+   * twice in the ingestor and project the same row twice. A batch is one piece of content however
+   * many times it is written, so it is normalized once and the entry goes when it is acknowledged.
+   */
+  normalized: Map<number, IngestBatch>
 }
 
 type IngestBatch = { n: number; comments: IngestComment[]; events: IngestRecord[]; deletedIds: string[] }
@@ -172,6 +233,13 @@ export type IngestBridge = {
   handle: (event: IngestEvent) => Promise<void>
   flushPending: (session: string) => Promise<void>
   resume: (session: string, liveId: string | null) => Promise<void>
+  /**
+   * S5: the rail's channel. The listener is pushed one `RailUpdate` per written batch, and the
+   * returned function stops the delivery for that listener alone. Nothing is buffered for a
+   * listener that arrives late: the rail builds its history from its own page, and only what is
+   * written while it is subscribed is pushed at it.
+   */
+  subscribe: (listener: (update: RailUpdate) => void) => () => void
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -208,6 +276,54 @@ function toComment(comment: NormalizedComment, receivedAt: number): IngestCommen
 
 function toRecord(event: NormalizedEvent, receivedAt: number): IngestRecord {
   return { ...event, eventAt: epoch(event.eventAt, receivedAt), receivedAt }
+}
+
+/**
+ * S2 (issue #104): the stable key a comment is drawn under. The doc's identity for a comment is its
+ * own id — the wire's `tiktokMsgId` when the frame carried one, the client's `messageUuid`
+ * otherwise. It is never invented: a comment without either is not a comment `liveIngest` accepts.
+ */
+function commentKey(comment: IngestComment): string {
+  return comment.tiktokMsgId ?? comment.messageUuid
+}
+
+/**
+ * S2: the key an event row is drawn under. An event has no `messageUuid`, so it is its wire id or,
+ * when the vendor sent none, the composite key the doc defines for exactly that case. The only
+ * weak case the doc names is a like, which has neither: same user in the same millisecond is one
+ * key, and the rail merges them into one row.
+ */
+function eventKey(event: IngestRecord): string {
+  return event.tiktokMsgId ?? `${event.type}:${event.eventAt}:${event.user?.userId ?? '-'}`
+}
+
+/**
+ * S3: remembers which row a comment is drawn as, under both ids a withdrawal can name. A withdrawal
+ * that arrived before the comment it names (`imDelete` correlating with `messageUuid`, a key that is
+ * the `tiktokMsgId`) marks the row as soon as the comment exists, so it is born hidden.
+ */
+function indexComment(session: Session, comment: IngestComment): void {
+  const key = commentKey(comment)
+  session.commentKeys.set(comment.messageUuid, key)
+  if (comment.tiktokMsgId !== undefined) session.commentKeys.set(comment.tiktokMsgId, key)
+  if (session.withdrawn.has(comment.messageUuid)) session.withdrawn.add(key)
+  if (comment.tiktokMsgId !== undefined && session.withdrawn.has(comment.tiktokMsgId)) session.withdrawn.add(key)
+}
+
+/**
+ * S4 (issue #104): what the session's own ingestor knows, taken from `state()` and `stats()`.
+ * Absent stays absent — no zero for a time and no empty string for a reason — and the counter is
+ * published for any session, because a reading that counted zero comments really counted zero.
+ */
+function factsOf(session: Session | undefined): IngestFacts {
+  if (session === undefined) return {}
+  const state = session.ingestor.state()
+  const facts: IngestFacts = { comments: session.ingestor.stats().comments }
+  if (state.startedAt !== undefined && state.startedAt !== null) facts.startedAt = state.startedAt
+  if (state.endedAt !== undefined && state.endedAt !== null) facts.endedAt = state.endedAt
+  if (state.endReason !== undefined) facts.endReason = state.endReason
+  if (state.failure !== undefined) facts.failure = state.failure
+  return facts
 }
 
 /**
@@ -251,6 +367,9 @@ export function createIngestBridge({
   now = Date.now,
 }: IngestBridgeOptions): IngestBridge {
   const sessions = new Map<string, Session>()
+  // The consumers of the rail's channel (S5). A listener is pushed to, never polled from, and the
+  // set is the whole of what "subscribed" means.
+  const listeners = new Set<(update: RailUpdate) => void>()
   // The session `start` (or a new ticket) adopted. Everything outside it is either replaced or
   // forgotten, and an event for a forgotten session is ignored rather than resurrecting a reading.
   let current: string | null = null
@@ -273,6 +392,10 @@ export function createIngestBridge({
       acked: null,
       attaching: false,
       chain: Promise.resolve(),
+      withdrawn: new Set(),
+      commentKeys: new Map(),
+      emitted: new Set(),
+      normalized: new Map(),
     }
     sessions.set(id, created)
     return created
@@ -293,6 +416,7 @@ export function createIngestBridge({
   function publish(override: { state?: IngestState; reason?: string } = {}): void {
     const session = current === null ? undefined : sessions.get(current)
     const next: IngestStatus = {
+      ...factsOf(session),
       state: override.state ?? session?.state ?? status.state,
       buffered: bufferedCount(),
     }
@@ -327,6 +451,10 @@ export function createIngestBridge({
 
   /** Turns the raw frames of one batch into what `liveIngest:append` takes. */
   function normalize(session: Session, n: number, frames: readonly string[]): IngestBatch {
+    // The same ordinal is the same batch: it was read once, so it is normalized once (see
+    // `Session.normalized`). This is what keeps a replay from counting its comments again.
+    const cached = session.normalized.get(n)
+    if (cached !== undefined) return cached
     const receivedAt = now()
     const comments: IngestComment[] = []
     const events: IngestRecord[] = []
@@ -336,9 +464,65 @@ export function createIngestBridge({
       if (value.kind === 'comment') comments.push(toComment(value.comment, receivedAt))
       else if (value.kind === 'event') events.push(toRecord(value.event, receivedAt))
     }
+    // S3: the row each comment is drawn as is remembered here, before the batch is written, so a
+    // withdrawal in a later batch (or one that already arrived) resolves to the row's own key.
+    for (const comment of comments) indexComment(session, comment)
     // The deletions this batch announced travel with it, so the withdrawal is said once, after the
     // comments it refers to are stored — never before a batch it might belong to was written.
-    return { n, comments, events, deletedIds: deletedIdsOf(events) }
+    const batch: IngestBatch = { n, comments, events, deletedIds: deletedIdsOf(events) }
+    session.normalized.set(n, batch)
+    return batch
+  }
+
+  /**
+   * S1 + S2: one batch's rows, already projected and keyed. A type `projectEvent` does not draw
+   * returns `null` and adds no row; a key this session already handed over is not handed over
+   * again, which is what keeps a replayed batch from drawing its rows twice.
+   */
+  function rowsOf(session: Session, batch: IngestBatch): RailRow[] {
+    const rows: RailRow[] = []
+    const keep = (key: string, item: TimelineItem | null): void => {
+      if (item === null || session.emitted.has(key)) return
+      session.emitted.add(key)
+      rows.push({ key, item })
+    }
+    for (const comment of batch.comments) {
+      const key = commentKey(comment)
+      keep(key, {
+        kind: 'comment',
+        id: key,
+        at: comment.sentAt,
+        user: comment.user,
+        text: comment.text,
+        ...(comment.language === undefined ? {} : { language: comment.language }),
+      })
+    }
+    for (const event of batch.events) {
+      const key = eventKey(event)
+      keep(key, projectEvent({ id: key, type: event.type, payload: event.payload, eventAt: event.eventAt, user: event.user ?? null }))
+    }
+    return rows
+  }
+
+  /** S3: records the ids one batch withdrew; answers whether the set grew, so it can be published. */
+  function retract(session: Session, ids: readonly string[]): boolean {
+    let grew = false
+    for (const id of ids) {
+      const key = session.commentKeys.get(id) ?? id
+      for (const value of new Set([id, key])) {
+        if (session.withdrawn.has(value)) continue
+        session.withdrawn.add(value)
+        grew = true
+      }
+    }
+    return grew
+  }
+
+  /** S5: pushes one update to every subscriber. Nothing is pushed when there is nothing to say. */
+  function emit(session: Session, rows: readonly RailRow[], grew: boolean): void {
+    if (listeners.size === 0 || (rows.length === 0 && !grew)) return
+    const update: RailUpdate = { rows: [...rows], withdrawn: [...session.withdrawn] }
+    for (const listener of [...listeners]) listener(update)
   }
 
   /**
@@ -365,9 +549,18 @@ export function createIngestBridge({
       session.state = 'reading'
       session.reason = null
     }
+    // S3 + S1: the batch is stored, so its retractions are remembered — the `ack` below deletes the
+    // outbox row and must not take them with it — and its rows are handed to the rail, in the order
+    // the batches are written. This happens before the `ack` on purpose: a failure to acknowledge
+    // is not a reason to hide a comment that is already in the database.
+    const grew = retract(session, batch.deletedIds)
+    emit(session, rowsOf(session, batch), grew)
     try {
       await transport.ack({ session: id, through: batch.n })
       session.acked = session.acked === null ? batch.n : Math.max(session.acked, batch.n)
+      // Acknowledged is written: nothing can ask for this batch's frames again, so the normalized
+      // copy is not kept for the rest of the live.
+      session.normalized.delete(batch.n)
     } catch (error) {
       // The write happened; only the ack did not. The next replay writes the same batch again and
       // the writer de-duplicates it by message id, so this is a warning and not a lost comment.
@@ -398,6 +591,7 @@ export function createIngestBridge({
       const batch = session.queued[0]
       if (written(session, batch.n)) {
         session.queued.shift()
+        session.normalized.delete(batch.n)
         continue
       }
       const done = await write(id, session, batch)
@@ -495,12 +689,25 @@ export function createIngestBridge({
   /**
    * Stops the current session and forgets it. Nothing is acknowledged: whatever main did not write
    * stays in the outbox for the next reading, which is the whole point of the disk being first.
+   *
+   * S7 (U1b, issue #104): the operator stopping the reading is itself an ending, and the ingestor is
+   * the one that names it — `stopped()` closes with the `NORMAL` code and records no failure,
+   * because nobody failed. It is asked *before* the session is forgotten, and the status is
+   * published while that session is still the current one, so its facts (when it ended and why, and
+   * what it counted) travel with the `idle` this side already published. The bridge's own state
+   * vocabulary does not change: a stopped reading is still `idle`, not the `ended` a vendor finish
+   * is, and a consumer tells the two apart — and tells «stopped» from «never existed» — by those
+   * facts rather than by a state invented here.
    */
   async function stop(): Promise<void> {
     const session = current
-    current = null
+    if (session === null) {
+      publish({ state: 'idle' })
+      return
+    }
+    sessions.get(session)?.ingestor.stopped()
     publish({ state: 'idle' })
-    if (session === null) return
+    current = null
     await release(session)
   }
 
@@ -523,9 +730,10 @@ export function createIngestBridge({
         failure = reasonOf(error)
       }
     }
-    if (current === id) current = null
-    // Published before the session is forgotten, so the panel keeps saying how the live ended.
+    // Published before the session is forgotten, so the panel keeps saying how the live ended —
+    // and so the facts the ingestor recorded for it (S4) are still there to publish.
     publish(failure === null ? { state: 'ended' } : { state: 'ended', reason: failure })
+    if (current === id) current = null
     await release(id)
   }
 
@@ -539,6 +747,20 @@ export function createIngestBridge({
     if (typeof event.buffered === 'number' && Number.isFinite(event.buffered)) stored = Math.max(0, event.buffered)
     const state = stateName(event.state)
     if (state !== null) session.state = state
+    // S8 (U1b, issue #104): a close the vendor numbered is the one failure this side may publish,
+    // because it is the one it was told about instead of guessing. The number goes to the session's
+    // ingestor, which words the failure in its own vocabulary (`classifyClose`) — the bridge
+    // completes nothing — and `factsOf` publishes that record untouched. A status without a number
+    // records no close at all: there is no code to name. A numbered close is recorded first so a
+    // failure the vendor did name is what the ingestor keeps, never the generic end of stream.
+    if (typeof event.closeCode === 'number' && Number.isFinite(event.closeCode)) {
+      session.ingestor.closed(event.closeCode)
+    }
+    // S4: the vendor announced the end of the stream. That is the one close main's report names, and
+    // 4005 is its documented code, so the ingestor can record when and why the reading ended. No
+    // other state is turned into a close: a write that failed is this side's, not the socket's, and
+    // is `reason` on the status rather than a `failure` nobody's code produced.
+    if (state === 'ended') session.ingestor.closed(4005)
     if (typeof event.roomId === 'string' && event.roomId !== '') session.roomId = event.roomId
     if (typeof event.reason === 'string' && event.reason !== '') session.reason = event.reason
     publish()
@@ -635,5 +857,13 @@ export function createIngestBridge({
     await flushPending(id)
   }
 
-  return { start, stop, handle, flushPending, resume }
+  /** S5: subscription is per listener: the returned function stops that one and nobody else's. */
+  function subscribe(listener: (update: RailUpdate) => void): () => void {
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+    }
+  }
+
+  return { start, stop, handle, flushPending, resume, subscribe }
 }

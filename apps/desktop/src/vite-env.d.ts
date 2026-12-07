@@ -28,6 +28,10 @@ type LivefyIngestStatus = {
   state: string
   roomId?: string
   reason?: string
+  // S8 (U1b, issue #104): the close code the vendor's socket reported, as it arrived. It is
+  // present only when a close named one, and it is the only fact that lets the renderer's ingestor
+  // record a failure without this side inventing it.
+  closeCode?: number
   buffered: number
 }
 type LivefyIngestTicketNeeded = { channel: 'ticket-needed'; session: string }
