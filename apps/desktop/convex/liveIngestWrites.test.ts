@@ -118,6 +118,27 @@ const eventOf = (type: string, eventAt = 1_796_000_000_000): EventArg => ({
   payload: { event: type, data: { type, action: type === 'social' ? 'share' : undefined } },
 })
 
+// A frame shaped like the real reading leaves it: the vendor's named fields, the person it names,
+// and the two things S1 stops storing — `data.user`, a second copy of the row's `user` column, and
+// `data.extras`, the opaque protobuf measured at ~4 KB of a ~6 KB row. The committed fixtures have
+// both sanitized away, so the shape is written here instead of read from them.
+const EXTRAS = '0a1e0801100118c0843d'
+const vendorFrameOf = (type: string, data: Record<string, unknown>, eventAt = 1_796_000_000_000): EventArg => ({
+  type,
+  eventAt,
+  receivedAt: eventAt + 40,
+  user,
+  payload: {
+    event: type,
+    data: {
+      type,
+      user: { id: user.userId, uniqueId: user.handle, nickname: user.nickname, isAnonymous: false },
+      extras: EXTRAS,
+      ...data,
+    },
+  },
+})
+
 // A `roomUserSeq` frame as the vendor sends it: the audience count lives in `payload.data`, and it
 // is the only place a transmission's `viewers` may come from (T4c).
 const roomUserSeqOf = (viewerCount: unknown, totalViewers?: unknown, eventAt = 1_796_000_000_000): EventArg => ({
@@ -324,8 +345,129 @@ describe('ingestBatch — what the reading becomes', () => {
     const stored = await eventsOf(t, liveId)
     expect(stored.map(row => row.type)).toEqual(['member', 'social', 'roomUserSeq', 'aiSummary'])
     expect(stored.map(row => row.sequence)).toEqual([1, 2, 3, 4])
-    // The envelope is kept as it arrived: that is what makes an unmodelled type readable later.
+    // The envelope keeps what it said: that is what makes an unmodelled type readable later.
     expect(stored[0].payload).toEqual({ event: 'member', data: { type: 'member' } })
+  })
+})
+
+// S1/S2/S3 (issue #103): what one stored frame keeps. The rules are per type because the two types
+// the rail draws need less than the frame carried, and because an unmodelled type has to stay
+// readable — so `extras` and the second copy of the person go for all of them, and nothing else
+// does. Measured in L2: `member` 5.990 B with `extras` 4.181 B, `like` 2.545 B with `extras` 755 B
+// and `user` 817 B.
+describe('ingestBatch — a stored frame keeps only what is read (S1-S3)', () => {
+  it('stores a like with its two counters and loses the person and the blob it repeated (S2)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [vendorFrameOf('like', { likeCount: 4, totalLikes: 90, msgId: '7711', protoVersion: '1.0.0' })],
+      }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    // Exactly the two facts a like row is drawn from; the frame's other named fields go with the
+    // trim, because the projection only ever asks for these.
+    expect(row.payload).toEqual({ event: 'like', data: { likeCount: 4, totalLikes: 90 } })
+    // S1: neither the second copy of the person nor the protobuf blob survives the write.
+    expect((row.payload as any).data).not.toHaveProperty('user')
+    expect((row.payload as any).data).not.toHaveProperty('extras')
+    // S12: the column still holds the person, exactly as before the trim.
+    expect(row.user).toEqual(user)
+  })
+
+  it('does not invent a counter a like never carried (S2)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [vendorFrameOf('like', { msgId: '7711' })] }))
+
+    const [row] = await eventsOf(t, liveId)
+    // A zero here would be a count the wire never reported.
+    expect(row.payload).toEqual({ event: 'like', data: {} })
+  })
+
+  it('stores a gift with the facts it keeps, its two reconciliation ids, and nothing else (S3)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [
+          vendorFrameOf('gift', {
+            giftName: 'Rosa',
+            diamondCount: 5,
+            repeatCount: 3,
+            combo: 1,
+            createTime: 1_796_000_000_000,
+            giftId: '5655',
+            transactionId: '1796000000000-5655-100000000002',
+            giftPictureUrl: 'https://example.test/rosa.png',
+            receiverUserId: '100000000002',
+          }),
+        ],
+      }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    expect(row.payload).toEqual({
+      event: 'gift',
+      data: {
+        giftName: 'Rosa',
+        diamondCount: 5,
+        repeatCount: 3,
+        combo: 1,
+        createTime: 1_796_000_000_000,
+        // Gifts are money: the catalogue id and the vendor's transaction key are what makes a row
+        // reconcilable later, so they survive the trim while the picture and the ids nobody reads do not.
+        giftId: '5655',
+        transactionId: '1796000000000-5655-100000000002',
+      },
+    })
+    expect((row.payload as any).data).not.toHaveProperty('user')
+    expect((row.payload as any).data).not.toHaveProperty('extras')
+    expect((row.payload as any).data).not.toHaveProperty('giftPictureUrl')
+    expect((row.payload as any).data).not.toHaveProperty('receiverUserId')
+    expect(row.user).toEqual(user)
+  })
+
+  it('keeps every other named field of a type the rail does not draw, and loses only the two (S1)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { events: [vendorFrameOf('member', { action: 'join', memberCount: 12 })] }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    // An unmodelled type stays readable later: the trim is the same two fields, nothing of the type.
+    expect(row.payload).toEqual({ event: 'member', data: { type: 'member', action: 'join', memberCount: 12 } })
+    expect((row.payload as any).data).not.toHaveProperty('user')
+    expect((row.payload as any).data).not.toHaveProperty('extras')
+    expect(row.user).toEqual(user)
+  })
+
+  it('leaves a frame with no data object whole, because there is nothing in it to trim', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        // `roomInfo` is the envelope's other shape in the capture: an event name and its facts, no
+        // `data` at all. Trimming it would destroy everything it said.
+        events: [
+          {
+            type: 'roomInfo',
+            eventAt: 1_796_000_000_000,
+            receivedAt: 1_796_000_000_040,
+            payload: { event: 'roomInfo', roomId: ROOM_ID, wsHost: 'webcast-ws.eu.tiktok.com' },
+          },
+        ],
+      }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    expect(row.payload).toEqual({ event: 'roomInfo', roomId: ROOM_ID, wsHost: 'webcast-ws.eu.tiktok.com' })
   })
 })
 

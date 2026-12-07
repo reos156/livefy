@@ -159,9 +159,21 @@ export const feed = query({
 
     // A frame whose kind has no fact the rail can draw projects to `null` and is dropped here, which
     // is where S5 is enforced: an unmodelled type can neither crash the query nor reach the rail.
+    //
+    // S4 (issue #103): the person passed on is the row's `user` column, not the copy an older row
+    // still carries inside `payload` — that copy is what the write no longer stores, and the column
+    // is what both shapes have.
     const eventItems = perType
       .flatMap(source => source.slice(0, LIMIT))
-      .map(event => projectEvent({ id: event._id, type: event.type, payload: event.payload, eventAt: event.eventAt }))
+      .map(event =>
+        projectEvent({
+          id: event._id,
+          type: event.type,
+          payload: event.payload,
+          eventAt: event.eventAt,
+          user: event.user ?? null,
+        }),
+      )
       .filter((item): item is TimelineItem => item !== null)
 
     const commentItems: TimelineItem[] = page.map(row => ({
