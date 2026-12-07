@@ -741,7 +741,7 @@ describe('ingest bridge — the rows the rail draws', () => {
     expect(statuses.filter(status => status.state !== 'connecting' && status.state !== 'reading')).toEqual([])
     // The panel's own keys and values, unchanged: the last publish of a written batch happens
     // before its outbox row is dropped, which is the `buffered: 1` it always reported.
-    expect(statuses[statuses.length - 1]).toEqual({ comments: 1, state: 'reading', roomId: 'room-7', buffered: 1 })
+    expect(statuses[statuses.length - 1]).toEqual({ comments: 1, state: 'reading', roomId: 'room-7', buffered: 1, session: 's1' })
   })
 })
 
@@ -855,6 +855,7 @@ describe('ingest bridge — a reading the operator stopped', () => {
       endedAt: NOW,
       endReason: 'NORMAL',
       comments: 0,
+      session: 's1',
     })
   })
 
@@ -1003,7 +1004,7 @@ describe('ingest bridge — the facts the ingestor knows', () => {
     const { bridge, statuses } = build()
 
     await bridge.start()
-    expect(statuses[statuses.length - 1]).toEqual({ state: 'connecting', buffered: 0, comments: 0 })
+    expect(statuses[statuses.length - 1]).toEqual({ state: 'connecting', buffered: 0, comments: 0, session: 's1' })
 
     const failed = build({
       mintTicket: async () => {

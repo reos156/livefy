@@ -28,6 +28,7 @@
 
 import {
   createIngestor,
+  normalizeFrame,
   type FrameTime,
   type IngestFailure,
   type Ingestor,
@@ -143,6 +144,13 @@ export type IngestStatus = IngestFacts & {
   reason?: string
   buffered: number
   sending?: boolean
+  /**
+   * U2a-2 (issue #104): the session this bridge is working with, so the rail can ask main for that
+   * live's local transcript (S10). It is never invented: it is the id main answered `start` with, or
+   * the one `resume` adopted. Absent means the bridge owns no reading at all — a panel that has not
+   * opened or adopted one — which is not the same as a session without facts.
+   */
+  session?: string
 }
 
 /**
@@ -279,6 +287,13 @@ function toRecord(event: NormalizedEvent, receivedAt: number): IngestRecord {
 }
 
 /**
+ * One stored frame of the live's local transcript (S10, U3, issue #104): the raw frame exactly as
+ * main kept it and the batch's own seal time, which is the clock a frame that names none falls back
+ * to. Main never interprets a frame, so projecting one is this side's job.
+ */
+export type StoredFrame = { at: number; frame: unknown }
+
+/**
  * S2 (issue #104): the stable key a comment is drawn under. The doc's identity for a comment is its
  * own id — the wire's `tiktokMsgId` when the frame carried one, the client's `messageUuid`
  * otherwise. It is never invented: a comment without either is not a comment `liveIngest` accepts.
@@ -295,6 +310,36 @@ function commentKey(comment: IngestComment): string {
  */
 function eventKey(event: IngestRecord): string {
   return event.tiktokMsgId ?? `${event.type}:${event.eventAt}:${event.user?.userId ?? '-'}`
+}
+
+/**
+ * S1 + S2: one comment of the wire as the rail draws it. `id` is the key it merges and is hidden
+ * by, and the two are the same string on purpose (see `RailRow`).
+ */
+function commentRow(comment: IngestComment): RailRow {
+  const key = commentKey(comment)
+  return {
+    key,
+    item: {
+      kind: 'comment',
+      id: key,
+      at: comment.sentAt,
+      user: comment.user,
+      text: comment.text,
+      ...(comment.language === undefined ? {} : { language: comment.language }),
+    },
+  }
+}
+
+/**
+ * S1: one event of the wire as the rail draws it, or `null` when the projection does not draw that
+ * type at all — a frame the rail cannot show is a frame it does not receive (S2's sibling rule: the
+ * key is only built for a row that exists).
+ */
+function eventRow(event: IngestRecord): RailRow | null {
+  const key = eventKey(event)
+  const item = projectEvent({ id: key, type: event.type, payload: event.payload, eventAt: event.eventAt, user: event.user ?? null })
+  return item === null ? null : { key, item }
 }
 
 /**
@@ -324,6 +369,35 @@ function factsOf(session: Session | undefined): IngestFacts {
   if (state.endReason !== undefined) facts.endReason = state.endReason
   if (state.failure !== undefined) facts.failure = state.failure
   return facts
+}
+
+/**
+ * S10/S11 (U3, issue #104): one page of the live's local transcript, projected onto the rail exactly
+ * as the frames that arrive live are.
+ *
+ * This is the reading half of the same projection the writer does per batch — same `normalizeFrame`,
+ * same `projectEvent`, same key rule — which is what lets a stored row and the row the socket just
+ * pushed be recognised as one row (`railIdentity`, U2a-1) instead of two. A frame the projection
+ * does not draw adds no row, and a frame that names no id adds none either: the transcript keeps
+ * whatever the wire sent, and this is where it becomes a row or stops.
+ *
+ * The batch's seal time is the clock a frame that carries none falls back to, which is why the page
+ * hands `at` along. Nothing here is deduplicated: a page is a page, and the merge that joins pages
+ * is `mergeRail`.
+ */
+export function projectStoredFrames(frames: readonly StoredFrame[]): RailRow[] {
+  const rows: RailRow[] = []
+  for (const stored of frames) {
+    const value = normalizeFrame(stored.frame, { receivedAt: stored.at })
+    if (value.kind === 'comment') {
+      rows.push(commentRow(toComment(value.comment, stored.at)))
+      continue
+    }
+    if (value.kind !== 'event') continue
+    const row = eventRow(toRecord(value.event, stored.at))
+    if (row !== null) rows.push(row)
+  }
+  return rows
 }
 
 /**
@@ -420,6 +494,7 @@ export function createIngestBridge({
       state: override.state ?? session?.state ?? status.state,
       buffered: bufferedCount(),
     }
+    if (current !== null) next.session = current
     if (session?.roomId != null) next.roomId = session.roomId
     const reason = override.reason ?? session?.reason ?? null
     if (reason !== null) next.reason = reason
@@ -481,26 +556,13 @@ export function createIngestBridge({
    */
   function rowsOf(session: Session, batch: IngestBatch): RailRow[] {
     const rows: RailRow[] = []
-    const keep = (key: string, item: TimelineItem | null): void => {
-      if (item === null || session.emitted.has(key)) return
-      session.emitted.add(key)
-      rows.push({ key, item })
+    const keep = (row: RailRow | null): void => {
+      if (row === null || session.emitted.has(row.key)) return
+      session.emitted.add(row.key)
+      rows.push(row)
     }
-    for (const comment of batch.comments) {
-      const key = commentKey(comment)
-      keep(key, {
-        kind: 'comment',
-        id: key,
-        at: comment.sentAt,
-        user: comment.user,
-        text: comment.text,
-        ...(comment.language === undefined ? {} : { language: comment.language }),
-      })
-    }
-    for (const event of batch.events) {
-      const key = eventKey(event)
-      keep(key, projectEvent({ id: key, type: event.type, payload: event.payload, eventAt: event.eventAt, user: event.user ?? null }))
-    }
+    for (const comment of batch.comments) keep(commentRow(comment))
+    for (const event of batch.events) keep(eventRow(event))
     return rows
   }
 

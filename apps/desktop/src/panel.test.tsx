@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { DashboardStats, LiveStatusView } from './lib/shop-api'
-import type { LiveFeed } from './lib/live-feed'
+import type { LiveConnection } from './lib/shop-api'
+import type { LiveFeed, LiveFeedWatch } from './lib/live-feed'
 import type { LineupView, ProductInput, ProductView } from './lib/product-api'
 // The column's failure copy, imported as the values they are: the refusal tests pin the sentence the
 // operator reads to the map that produces it, so a code added to the backend cannot silently read
@@ -47,7 +48,23 @@ const state = vi.hoisted(() => {
     // chosen in the form.
     shopCurrency: 'COP' as string,
     // R3.3: what `liveFeed:feed` answers. `undefined` is the state before the first answer arrives.
+    //
+    // S14 (issue #104): the rail no longer subscribes to it. This is the one punctual page a mount
+    // asks for — the fallback for a live the local transcript does not hold (S11) — so `feedReads`
+    // counts the reads and `feedHangs` holds the answer for ever, which is what proves the thread is
+    // drawn without it.
     feed: undefined as LiveFeed | undefined,
+    feedReads: 0,
+    feedHangs: false,
+    // U2a-2 (issue #104): what `liveFeed:watch` answers — the record's live row, which is the one
+    // reactive read the rail still makes (the witness of an ending recorded elsewhere, B3).
+    // `undefined` is «the record has not answered», `null` is «this shop has no transmission».
+    watch: undefined as LiveFeedWatch | null | undefined,
+    // S10/S11 (issue #104): the page the local transcript answers for the live being read, and every
+    // call it received. `next` is `null` when nothing older is left on this machine.
+    transcriptFrames: [] as { n: number; index: number; at: number; frame: unknown }[],
+    transcriptNext: null as { n: number; index: number } | null,
+    transcriptCalls: [] as { session: string; cursor?: unknown; limit?: number }[],
     // Issue #59: how many times the power control asked to stop it.
     stopReads: 0,
     // Issue #60: how many times the main-process reader was asked for a socket.
@@ -155,7 +172,10 @@ vi.mock('convex/react', () => {
         }
       }
       if (name === 'config:liveGate') return { allowUnverifiedChannel: state.allowUnverified }
+      // S14 (issue #104): what a subscription to the feed would answer, kept so a case that still
+      // hands the harness a feed proves the rail ignores it instead of failing on a silent mock.
       if (name === 'liveFeed:feed') return state.feed
+      if (name === 'liveFeed:watch') return state.watch
       if (name === 'products:list') return state.products
       if (name === 'lineup:current') return state.lineup
       return state.stats
@@ -236,6 +256,18 @@ vi.mock('convex/react', () => {
     // T9: the panel asks the server whether the account is broadcasting before it mounts the
     // viewer, so every open in this file goes through this one answer. T10: the re-read of the
     // connection is asked once on mount and its answer is never waited for.
+    // S14 (issue #104): the rail's only Convex read is the punctual page it asks for when the local
+    // transcript does not hold the live. There is no subscription left, so a test can count the
+    // reads and prove that a write never asks again.
+    useConvex: () => ({
+      query: async (ref: object, _args: Record<string, never>) => {
+        const name = referenced(ref)
+        if (name !== 'liveFeed:feed') return null
+        state.feedReads += 1
+        if (state.feedHangs) await new Promise<void>(() => {})
+        return state.feed ?? null
+      },
+    }),
     useAction: (ref: object) => async () => {
       const name = referenced(ref)
       // T6: the scoped ticket. It is the one thing the renderer receives from the vendor's key and
@@ -283,6 +315,13 @@ afterEach(() => {
     holdRecheck: null,
     shopReconnectRequired: false,
     shopCurrency: 'COP',
+    feed: undefined as LiveFeed | undefined,
+    feedReads: 0,
+    feedHangs: false,
+    watch: undefined as LiveFeedWatch | null | undefined,
+    transcriptFrames: [] as { n: number; index: number; at: number; frame: unknown }[],
+    transcriptNext: null as { n: number; index: number } | null,
+    transcriptCalls: [] as { session: string; cursor?: unknown; limit?: number }[],
     stopReads: 0,
     readers: [] as { session: string; liveId: string | null; mine: boolean }[],
     readersReject: false,
@@ -394,6 +433,12 @@ function ingestStub() {
     pending: vi.fn(async (_args: { session: string }): Promise<{ n: number; at: number; frames: string[]; liveId?: string }[]> => []),
     ack: vi.fn(async (_args: { session: string; through: number }): Promise<void> => {}),
     sessions: vi.fn(async (): Promise<{ session: string; liveId?: string; count: number }[]> => []),
+    // S10 (U3, issue #104): the live's local transcript, newest frame first. The frames are the ones
+    // the test stored, so the panel's own projection is what turns them into rows.
+    transcript: vi.fn(async (args: { session: string; cursor?: { n: number; index: number } | null; limit?: number }): Promise<LivefyIngestTranscriptPage> => {
+      state.transcriptCalls.push({ ...args })
+      return { frames: state.transcriptFrames, next: state.transcriptNext }
+    }),
     // S7 (T4): the sessions main is actually reading with. Read from `state` when asked, so a test
     // can change the answer between a mount and a remount, the way a reader that never stopped is.
     readers: vi.fn(async (): Promise<{ session: string; liveId: string | null; mine: boolean }[]> => {
@@ -410,6 +455,57 @@ function ingestStub() {
     },
   }
   return { api, emit: (event: LivefyIngestEvent) => listener?.(event) }
+}
+
+// --- U2a-2 (issue #104): the rail's sources, as the harness models them -------------------------
+//
+// Three of them, and which one answers what is the whole point of the unit:
+//   `watch`  the record's live row — the one reactive read left, a few hundred bytes and no page.
+//            It is the witness of an ending recorded somewhere else (B3) and the facts a live this
+//            machine never read is described with.
+//   `feed`   the punctual page a mount asks for **once**, only when the local transcript does not
+//            hold the live (S11). Never subscribed.
+//   IPC      the live's local transcript for the first page (S10) and the batches the bridge pushes
+//            for everything after it (S15), both driven through the real bridge by `ingestStub`.
+
+/** The record's live row, as `liveFeed:watch` answers it (S14/B3). */
+const watchOf = (row: Partial<LiveFeedWatch> & { status: LiveConnection }): LiveFeedWatch => ({ comments: 0, ...row })
+
+/** One chat frame as the socket sends it, with the clock the frame itself carries. */
+const chatFrame = (text: string, { user = 'yuli', at: sentAt = at(20, 44), messageUuid = `m-${text}` } = {}) =>
+  JSON.stringify({
+    event: 'chat',
+    data: { messageUuid, comment: text, createTime: sentAt, user: { id: `id-${user}`, uniqueId: user, nickname: user } },
+  })
+
+/** One interaction frame (a gift, a like) as the socket sends it. */
+const eventFrame = (type: 'gift' | 'like', data: Record<string, unknown>) => JSON.stringify({ event: type, data })
+
+/** One page of the live's local transcript, newest frame first, with where the next page would start. */
+function transcriptOf(frames: { at: number; frame: unknown }[], next: { n: number; index: number } | null = null) {
+  state.transcriptFrames = frames.map((entry, index) => ({ n: 1, index, at: entry.at, frame: entry.frame }))
+  state.transcriptNext = next
+}
+
+/**
+ * The live is on: the power control opens it, main names the room and the transmission is attached —
+ * which is what lets a batch be written instead of only queued.
+ */
+async function openReading(view: ReturnType<typeof renderWithSurface>): Promise<void> {
+  fireEvent.click(openLiveButton())
+  await act(async () => {})
+  await act(async () => {
+    view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', roomId: 'room-7', buffered: 0 })
+  })
+  await vi.waitFor(() => expect(view.ingest.api.attach).toHaveBeenCalled())
+}
+
+/** One batch of frames as main hands it over, awaited until its write and its ack landed. */
+async function emitBatch(view: ReturnType<typeof renderWithSurface>, frames: string[], n = 1): Promise<void> {
+  await act(async () => {
+    view.ingest.emit({ channel: 'batch', session: 's1', n, at: at(20, 45), frames })
+  })
+  await vi.waitFor(() => expect(view.ingest.api.ack).toHaveBeenCalledWith({ session: 's1', through: n }))
 }
 
 function describedText(control: HTMLElement): string {
@@ -1622,8 +1718,11 @@ describe('panel — the live card regions', () => {
     expect(comments.querySelector('.min-h-40')).toBeNull()
   })
 
-  it('says the shop is not transmitting when there is no live at all', () => {
+  it('says the shop is not transmitting when there is no live at all', async () => {
     renderWithSurface({ feed: NO_LIVE })
+    // S11: the first page is a promise now — the disk, then the record — so the rail settles one
+    // microtask after the mount instead of on it.
+    await act(async () => {})
     const comments = commentsRegion()
 
     expect(within(comments).getByRole('heading', { level: 3, name: 'Comentarios' })).toBeTruthy()
@@ -1633,8 +1732,20 @@ describe('panel — the live card regions', () => {
     expect(within(comments).queryByRole('log')).toBeNull()
   })
 
-  it('renders the reading with author, text and time for each comment', () => {
-    renderWithSurface({ feed: readingFeed() })
+  it('renders the reading with author, text and time for each comment', async () => {
+    // S10: the first page is the live's own local transcript, projected here exactly as the tail is.
+    transcriptOf([
+      { at: at(20, 44), frame: chatFrame('hola!! hacen envío a Medellín?', { user: 'yuli', messageUuid: 'm-1' }) },
+      { at: at(20, 44), frame: chatFrame('💗', { user: 'rochi', messageUuid: 'm-2' }) },
+    ])
+    const view = renderWithSurface()
+    await openReading(view)
+    // S15/S17: the same two comments arrive again from the socket — the replay of a remount — and the
+    // merge draws each one once: the same person, the same instant, the same text is one row.
+    await emitBatch(view, [
+      chatFrame('hola!! hacen envío a Medellín?', { user: 'yuli', messageUuid: 'm-1' }),
+      chatFrame('💗', { user: 'rochi', messageUuid: 'm-2' }),
+    ])
     const comments = commentsRegion()
 
     const log = within(comments).getByRole('log')
@@ -1644,11 +1755,13 @@ describe('panel — the live card regions', () => {
     expect(within(rows[0]).getByText('hola!! hacen envío a Medellín?')).toBeTruthy()
     // The hour is the operator's, read from the comment's own time.
     expect(within(rows[0]).getByText('20:44')).toBeTruthy()
-    expect(within(comments).getByText('248 leídos')).toBeTruthy()
+    // The header counts what the reading counted (S4's `comments` fact).
+    expect(within(comments).getByText('2 leídos')).toBeTruthy()
   })
 
-  it('says the reading is live and nothing was said yet, and calls it no failure', () => {
-    renderWithSurface({ feed: readingFeed({ comments: [], timeline: [], live: liveOf({ comments: 0 }) }) })
+  it('says the reading is live and nothing was said yet, and calls it no failure', async () => {
+    const view = renderWithSurface()
+    await openReading(view)
     const comments = commentsRegion()
 
     expect(within(comments).getByText('Todavía no hay comentarios')).toBeTruthy()
@@ -1657,10 +1770,12 @@ describe('panel — the live card regions', () => {
     expect(within(comments).queryByRole('log')).toBeNull()
   })
 
-  it('says the live ended instead of showing an empty list', () => {
-    renderWithSurface({
-      feed: readingFeed({ comments: [], live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }),
-    })
+  it('says the live ended instead of showing an empty list', async () => {
+    // A live this machine never read: the record's live row is the only place its ending is written,
+    // and `railStateFor` reads it the same way it reads the ingestor's own facts.
+    state.watch = watchOf({ status: 'ended', endedAt: at(20, 47), endReason: 'STREAM_END', comments: 248 })
+    renderWithSurface({ feed: NO_LIVE })
+    await act(async () => {})
     const comments = commentsRegion()
 
     expect(within(comments).getByText('El live terminó a las 20:47')).toBeTruthy()
@@ -1669,40 +1784,56 @@ describe('panel — the live card regions', () => {
   })
 
   it('says it could not read, names the reason, and lets the operator retry', async () => {
-    renderWithSurface({
-      feed: readingFeed({
-        comments: [],
-        live: liveOf({
-          status: 'suspended-risk',
-          failure: { code: 'close-4401', meaning: 'la sesión de TikTok venció', at: at(20, 51) },
-        }),
-      }),
-    })
-    const comments = commentsRegion()
+    // The failure detail is a clock, so the reading's own clock is the one the test fixes.
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(new Date(2026, 10, 29, 20, 51))
+      const view = renderWithSurface()
+      await act(async () => {})
+      fireEvent.click(openLiveButton())
+      await act(async () => {})
+      // S8 (U1b): a close the vendor numbered is the one failure this side can publish, and the
+      // ingestor words it in its own vocabulary (4403 is NO_PERMISSION).
+      await act(async () => {
+        view.ingest.emit({ channel: 'status', session: 's1', state: 'failed', closeCode: 4403, buffered: 0 })
+      })
+      const comments = commentsRegion()
 
-    expect(within(comments).getByText('No pudimos leer los comentarios')).toBeTruthy()
-    expect(within(comments).getByText(/la sesión de TikTok venció/)).toBeTruthy()
+      expect(within(comments).getByText('No pudimos leer los comentarios')).toBeTruthy()
+      // Hallazgo (c): the same line as before — `{detalle} · {hora}` — fed by the ingestor's failure
+      // (the vendor's own message when it named one, its close name otherwise).
+      expect(within(comments).getByText('NO_PERMISSION · 20:51')).toBeTruthy()
 
-    const retry = within(comments).getByRole('button', { name: /Reintentar/ })
-    expect(retryStarts()).toBe(0)
-    fireEvent.click(retry)
-    await act(async () => {})
-    // The reading lives in the main process now: a retry is a new socket, not a Convex action.
-    expect(retryStarts()).toBe(1)
+      const retry = within(comments).getByRole('button', { name: /Reintentar/ })
+      // The reading was opened by this mount, so the sockets counted are the ones the retry adds.
+      const started = retryStarts()
+      fireEvent.click(retry)
+      await act(async () => {})
+      // The reading lives in the main process: a retry is a new socket, not a Convex action.
+      expect(retryStarts()).toBe(started + 1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // Issue #59: the thread carries more than comments, and each kind is drawn by what it is. A join
   // is no longer one of the kinds (R3.6, issue #68): the frame is stored and the rail never draws it,
   // so the copy and the test that drew «se unió» are gone with the row.
-  it('draws a gift with its name and how many, and says who sent it', () => {
-    renderWithSurface({
-      feed: readingFeed({
-        timeline: [
-          { kind: 'comment', id: 'c1', at: at(20, 44), user: railUser('yuli'), text: 'hola!!' },
-          { kind: 'gift', id: 'g1', at: at(20, 45), user: railUser('david'), giftName: 'Cono de helado', diamondCount: 1, repeatCount: 1 },
-        ],
+  it('draws a gift with its name and how many, and says who sent it', async () => {
+    // S15: the rows after the first page are the ones the bridge pushes, projected by the same
+    // `projectEvent` the record's page went through.
+    const view = renderWithSurface()
+    await openReading(view)
+    await emitBatch(view, [
+      chatFrame('hola!!', { user: 'yuli' }),
+      eventFrame('gift', {
+        msgId: 'g-1',
+        giftName: 'Cono de helado',
+        diamondCount: 1,
+        repeatCount: 1,
+        user: { id: 'id-david', uniqueId: 'david', nickname: 'david' },
       }),
-    })
+    ])
     const log = within(commentsRegion()).getByRole('log')
 
     expect(within(log).getByText('david')).toBeTruthy()
@@ -1711,21 +1842,20 @@ describe('panel — the live card regions', () => {
   })
 
   // S3: a burst of forty likes must not become forty rows and bury the comment under them.
-  it('collapses a run of likes into one row and keeps the comment visible', () => {
-    const burst = Array.from({ length: 40 }, (_, index) => ({
-      kind: 'like' as const,
-      id: `l${index}`,
-      at: at(20, 47) + index,
-      user: railUser(`fan${index}`),
+  it('collapses a run of likes into one row and keeps the comment visible', async () => {
+    // The rail draws the newest forty rows, so the burst and the comment share the window exactly:
+    // one more like would push the comment out of the window, which is the same cut the record's page
+    // made before this change.
+    const burst = Array.from({ length: 39 }, (_, index) => eventFrame('like', {
+      msgId: `l${index}`,
+      count: 1,
+      total: index + 1,
+      createTime: at(20, 47) + index,
+      user: { id: `id-fan${index}`, uniqueId: `fan${index}`, nickname: `fan${index}` },
     }))
-    renderWithSurface({
-      feed: readingFeed({
-        timeline: [
-          { kind: 'comment', id: 'c1', at: at(20, 44), user: railUser('yuli'), text: 'llega a Córdoba?' },
-          ...burst,
-        ],
-      }),
-    })
+    const view = renderWithSurface()
+    await openReading(view)
+    await emitBatch(view, [chatFrame('llega a Córdoba?', { at: at(20, 44) }), ...burst])
     const log = within(commentsRegion()).getByRole('log')
 
     expect(within(log).getByText('llega a Córdoba?')).toBeTruthy()
@@ -1759,10 +1889,20 @@ describe('panel — the live card regions', () => {
 
   // A deployment older than this bundle can still serve a kind the rail no longer draws. It must be
   // dropped, not painted: that skew once put join rows back on screen with a name and no text.
+  //
+  // S1: a type the projection does not draw produces no row, so the bridge pushes nothing for it.
   it('ignores a timeline kind this build does not draw', async () => {
-    const stale = { kind: 'member', id: 'm1', at: at(20, 46), user: railUser('valeria') } as never
-    renderWithSurface({ feed: readingFeed({ timeline: [stale] }) })
-
+    const view = renderWithSurface({ feed: NO_LIVE })
+    await openReading(view)
+    await act(async () => {
+      view.ingest.emit({
+        channel: 'batch',
+        session: 's1',
+        n: 1,
+        at: at(20, 46),
+        frames: [JSON.stringify({ event: 'member', data: { user: { id: 'id-valeria', uniqueId: 'valeria', nickname: 'valeria' } } })],
+      })
+    })
     await act(async () => {})
 
     const log = within(commentsRegion()).queryByRole('log')
@@ -1778,18 +1918,19 @@ describe('panel — the live card regions', () => {
   // hook state, and one mount closes the transmission at most once.
   it('closes a transmission left running by a run that ended without the power control', async () => {
     state.stopReads = 0
-    const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest, view } = renderWithSurface()
 
     await act(async () => {})
 
     expect(ingest.api.readers).toHaveBeenCalled()
     expect(state.stopReads).toBe(1)
 
-    // The same mount never heals twice, even if the feed flaps and comes back `connected`.
-    state.feed = readingFeed({ live: liveOf({ status: 'reconnecting' }) })
+    // The same mount never heals twice, even if the record flaps and comes back `connected`.
+    state.watch = watchOf({ status: 'reconnecting' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
-    state.feed = readingFeed({ live: liveOf({ status: 'connected' }) })
+    state.watch = watchOf({ status: 'connected' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
@@ -1811,7 +1952,8 @@ describe('panel — the live card regions', () => {
     state.readers = [{ session: 's1', liveId: '7711752005601594113', mine: true }]
     first.view.unmount()
 
-    const second = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const second = renderWithSurface()
     await act(async () => {})
 
     expect(second.ingest.api.readers).toHaveBeenCalled()
@@ -1820,20 +1962,21 @@ describe('panel — the live card regions', () => {
     expect(second.ingest.api.start).not.toHaveBeenCalled()
   })
 
-  // S7 (T4): the attempt is claimed before the await, so a feed that flaps and comes back
+  // S7 (T4): the attempt is claimed before the await, so a record that flaps and comes back
   // `connected` while the answer is in flight still asks main once and heals once.
-  it('asks main once and heals once when the feed flaps before the answer arrives', async () => {
+  it('asks main once and heals once when the record flaps before the answer arrives', async () => {
     state.stopReads = 0
     let release: () => void = () => {}
     state.holdReaders = new Promise<void>(resolve => { release = resolve })
-    const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest, view } = renderWithSurface()
     await act(async () => {})
     expect(ingest.api.readers).toHaveBeenCalledTimes(1)
 
-    state.feed = readingFeed({ live: liveOf({ status: 'reconnecting' }) })
+    state.watch = watchOf({ status: 'reconnecting' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
-    state.feed = readingFeed({ live: liveOf({ status: 'connected' }) })
+    state.watch = watchOf({ status: 'connected' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
@@ -1849,7 +1992,8 @@ describe('panel — the live card regions', () => {
   it('leaves the transmission alone when the only reader is on another live', async () => {
     state.stopReads = 0
     state.readers = [{ session: 's9', liveId: 'another-live', mine: true }]
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
 
     await act(async () => {})
 
@@ -1861,7 +2005,8 @@ describe('panel — the live card regions', () => {
   // it, it is exactly the stale row the heal exists for.
   it('closes a reconnecting transmission nobody is reading', async () => {
     state.stopReads = 0
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'reconnecting' }) }) })
+    state.watch = watchOf({ status: 'reconnecting' })
+    const { ingest } = renderWithSurface()
 
     await act(async () => {})
 
@@ -1874,7 +2019,8 @@ describe('panel — the live card regions', () => {
   it('leaves the transmission alone when the reader query fails', async () => {
     state.stopReads = 0
     state.readersReject = true
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
 
     await act(async () => {})
 
@@ -1887,7 +2033,8 @@ describe('panel — the live card regions', () => {
   it('treats a non-list answer as unknown and emits nothing', async () => {
     state.stopReads = 0
     state.readersGarbage = true
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
 
     await act(async () => {})
 
@@ -1900,7 +2047,8 @@ describe('panel — the live card regions', () => {
   // the failure this unit exists to avoid.
   it('emits nothing on the web build, where there is no main process to ask', async () => {
     state.stopReads = 0
-    renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }), withIngest: false })
+    state.watch = watchOf({ status: 'connected' })
+    renderWithSurface({ withIngest: false })
 
     await act(async () => {})
 
@@ -1909,7 +2057,8 @@ describe('panel — the live card regions', () => {
 
   it('leaves a transmission that is not running alone', async () => {
     state.stopReads = 0
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    state.watch = watchOf({ status: 'ended' })
+    const { ingest } = renderWithSurface()
 
     await act(async () => {})
 
@@ -1934,7 +2083,7 @@ describe('panel — the live card regions', () => {
     await act(async () => {})
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
 
-    state.feed = readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) })
+    state.watch = watchOf({ status: 'ended' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
@@ -1954,7 +2103,7 @@ describe('panel — the live card regions', () => {
     await act(async () => {})
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
 
-    state.feed = readingFeed({ live: liveOf({ status: 'disconnected' }) })
+    state.watch = watchOf({ status: 'disconnected' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
@@ -1975,18 +2124,19 @@ describe('panel — the live card regions', () => {
   it('stops a live that ends after the mount began on an older one', async () => {
     state.stopReads = 0
     state.readers = [{ session: 's1', liveId: 'live_1', mine: false }]
-    const { ingest, view } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    state.watch = watchOf({ status: 'ended' })
+    const { ingest, view } = renderWithSurface()
     await act(async () => {})
     expect(ingest.api.stop).not.toHaveBeenCalled()
 
-    state.feed = readingFeed({ live: liveOf({ status: 'connected' }) })
+    state.watch = watchOf({ status: 'connected' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
     fireEvent.click(openLiveButton())
     await act(async () => {})
     expect(ingest.api.start).toHaveBeenCalledTimes(1)
 
-    state.feed = readingFeed({ live: liveOf({ status: 'ended', endedAt: at(21, 5) }) })
+    state.watch = watchOf({ status: 'ended', endedAt: at(21, 5) })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
@@ -2023,9 +2173,10 @@ describe('panel — the live card regions', () => {
     first.view.unmount()
 
     // Main answers with the one session this window owns, which is the only licence to adopt, and
-    // the feed names a live that is happening — the two conditions S3 and S7 ask for.
+    // the record names a live that is happening — the two conditions S3 and S7 ask for.
     state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
-    const second = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const second = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(second.ingest)
@@ -2043,7 +2194,8 @@ describe('panel — the live card regions', () => {
   it('does not adopt a reading another window owns, and drops its batch', async () => {
     state.appends = []
     state.readers = [{ session: 's1', liveId: 'live_1', mine: false }]
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(ingest)
@@ -2060,7 +2212,8 @@ describe('panel — the live card regions', () => {
       { session: 's1', liveId: 'live_1', mine: true },
       { session: 's2', liveId: 'live_2', mine: true },
     ]
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(ingest)
@@ -2074,7 +2227,8 @@ describe('panel — the live card regions', () => {
   it('adopts nothing when the reader answer is not a list', async () => {
     state.appends = []
     state.readersGarbage = true
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(ingest)
@@ -2091,7 +2245,8 @@ describe('panel — the live card regions', () => {
   it('does not adopt the reading main kept when the feed already says the live is over', async () => {
     state.appends = []
     state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    state.watch = watchOf({ status: 'ended' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(ingest)
@@ -2108,7 +2263,8 @@ describe('panel — the live card regions', () => {
   // defect B1 fixed; it must not come back.
   it('does not stop a reading the operator opens while the feed is one step behind', async () => {
     state.stopReads = 0
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'ended', endedAt: at(20, 47) }) }) })
+    state.watch = watchOf({ status: 'ended' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     fireEvent.click(openLiveButton())
@@ -2125,7 +2281,8 @@ describe('panel — the live card regions', () => {
     state.appends = []
     // No `mine` at all, the shape a preload from before B4 hands over.
     state.readers = [{ session: 's1', liveId: 'live_1' }] as unknown as typeof state.readers
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'connected' }) }) })
+    state.watch = watchOf({ status: 'connected' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(ingest)
@@ -2139,7 +2296,8 @@ describe('panel — the live card regions', () => {
   it('does not adopt on a feed that says the live was disconnected', async () => {
     state.appends = []
     state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
-    const { ingest } = renderWithSurface({ feed: readingFeed({ live: liveOf({ status: 'disconnected' }) }) })
+    state.watch = watchOf({ status: 'disconnected' })
+    const { ingest } = renderWithSurface()
     await act(async () => {})
 
     await emitOneBatch(ingest)
@@ -2149,14 +2307,14 @@ describe('panel — the live card regions', () => {
     expect(ingest.api.readers).not.toHaveBeenCalled()
   })
 
-  // S7 (B4): a feed that has not answered is «undecided», not «no» — the gate keeps its claim and
+  // S7 (B4): a record that has not answered is «undecided», not «no» — the gate keeps its claim and
   // re-evaluates, instead of spending the one adoption of the mount on a question nobody answered
-  // yet. The first batch is dropped; once the feed says `reconnecting` the reading is adopted once
+  // yet. The first batch is dropped; once the record says `reconnecting` the reading is adopted once
   // and the next batch is written and acknowledged.
-  it('adopts once the undecided feed names a live that is happening', async () => {
+  it('adopts once the undecided record names a live that is happening', async () => {
     state.appends = []
     state.readers = [{ session: 's1', liveId: 'live_1', mine: true }]
-    // `NO_LIVE` has no live in it, so the rail reads no status at all: undecided.
+    // The record has not answered (`undefined`), so the rail reads no status at all: undecided.
     const { ingest, view } = renderWithSurface({ feed: NO_LIVE })
     await act(async () => {})
     expect(ingest.api.readers).not.toHaveBeenCalled()
@@ -2165,8 +2323,8 @@ describe('panel — the live card regions', () => {
     expect(state.appends).toEqual([])
     expect(ingest.api.ack).not.toHaveBeenCalled()
 
-    // The feed answers, naming a live that is happening: the same mount adopts, once.
-    state.feed = readingFeed({ live: liveOf({ status: 'reconnecting' }) })
+    // The record answers, naming a live that is happening: the same mount adopts, once.
+    state.watch = watchOf({ status: 'reconnecting' })
     view.rerender(<Panel onEditStore={() => {}} />)
     await act(async () => {})
 
@@ -2512,11 +2670,17 @@ describe('panel — sections without boxes', () => {
 // asking TikTok whether the shop's account is still reachable, because that is when somebody can
 // act; and it is a maintenance read, so it never blocks the panel and never breaks it.
 describe('panel — the re-read of the connection on open', () => {
-  it('asks once on mount and paints the panel without waiting for the answer', () => {
+  it('asks once on mount and paints the panel without waiting for the answer', async () => {
     state.stats = stats
+    // The shop has no live, so the rail has something to draw as soon as its first page answers.
+    state.feed = NO_LIVE
     // The answer never arrives: the panel must not be waiting for it.
     state.holdRecheck = new Promise<void>(() => {})
     render(<Panel onEditStore={() => {}} />)
+    // S11 (issue #104): the rail's first page is a promise — the disk, then the record — so it
+    // settles one microtask after the mount. What this case is about is the re-read, still in
+    // flight, and the panel painted under it.
+    await act(async () => {})
 
     expect(state.rechecks).toBe(1)
     // The whole panel is there while the read is still in flight: no spinner, no waiting screen.
@@ -2641,7 +2805,7 @@ describe('panel — the products column', () => {
     return screen.getByRole('button', { name: 'Crear' }) as HTMLButtonElement
   }
 
-  it('waits for the live’s list instead of painting an empty one', () => {
+  it('waits for the live’s list instead of painting an empty one', async () => {
     state.stats = stats
     // The reading is loaded and empty, so the only status this test can find is the column's own.
     state.feed = NO_LIVE
@@ -2649,6 +2813,9 @@ describe('panel — the products column', () => {
     state.products = undefined
     state.lineup = undefined
     render(<Panel onEditStore={() => {}} />)
+    // S11 (issue #104): the rail's first page settles one microtask after the mount; before that it
+    // has a spinner of its own, which is not the column's.
+    await act(async () => {})
 
     expect(screen.getByRole('status').getAttribute('aria-label')).toBe('Cargando la lista del live')
     expect(screen.getByText('Buscando la lista del live…')).toBeTruthy()
@@ -3791,5 +3958,83 @@ describe('panel — el live no abre con la lista del live vacía', () => {
     await act(async () => {})
     expect(bridge.api.mount).toHaveBeenCalledWith('mundokawaii')
     expect(refusal()).toBeNull()
+  })
+})
+
+// S14/S15 (issue #104): the rail stops subscribing to `liveFeed:feed`. Its first page is the live's
+// own local transcript and the rows that follow are pushed by the bridge, so the thread is drawn
+// with no answer from Convex at all — and a write never asks one.
+describe('panel — el riel se dibuja con el stream local', () => {
+  function comments(): HTMLElement {
+    return screen.getByRole('region', { name: 'Comentarios' })
+  }
+
+  /** One chat frame as the socket sends it, with the clock the frame itself carries. */
+  const chat = (text: string, { user = 'yuli', messageUuid = `m-${text}`, at: sentAt = at(20, 44) } = {}) => JSON.stringify({
+    event: 'chat',
+    data: { messageUuid, comment: text, createTime: sentAt, user: { id: `id-${user}`, uniqueId: user, nickname: user } },
+  })
+
+  /** The live is on: the power control opens it and main names the room it is reading. */
+  async function openReading() {
+    const view = renderWithSurface()
+    fireEvent.click(openLiveButton())
+    await act(async () => {})
+    await act(async () => {
+      view.ingest.emit({ channel: 'status', session: 's1', state: 'reading', roomId: 'room-7', buffered: 0 })
+    })
+    return view
+  }
+
+  it('draws the first page from the local transcript even when liveFeed never answers', async () => {
+    // The record never answers at all: what the operator reads cannot depend on it (S14).
+    state.feedHangs = true
+    state.transcriptFrames = [{ n: 1, index: 0, at: at(20, 44), frame: chat('hola!! hacen envío a Medellín?') }]
+
+    await openReading()
+
+    const log = await within(comments()).findByRole('log')
+    expect(within(log).getByText('hola!! hacen envío a Medellín?')).toBeTruthy()
+    // S10: the page is this live's, asked for the session the bridge is reading with.
+    expect(state.transcriptCalls).toEqual([{ session: 's1' }])
+    // The hour is the frame's own clock, projected here exactly as the live tail is.
+    expect(within(log).getByText('20:44')).toBeTruthy()
+  })
+
+  // S3/S15: the withdrawal is a fact the bridge remembers past the ack, and the rail hides the row
+  // it names instead of waiting for a page that no longer carries it.
+  it('hides a comment the platform retracted, without asking the record again', async () => {
+    state.feed = NO_LIVE
+    const view = await openReading()
+    await emitBatch(view, [chatFrame('texto retirado', { messageUuid: 'm-retirado' })])
+    expect(within(comments()).getByText('texto retirado')).toBeTruthy()
+    const reads = state.feedReads
+
+    // The deletion names the comment by its wire id (`imDelete`'s `deletedMsgId`) and travels in a
+    // batch of its own, after the comment it retracts was stored.
+    await emitBatch(view, [JSON.stringify({ event: 'imDelete', data: { deletedMsgId: 'm-retirado' } })], 2)
+
+    expect(within(comments()).queryByText('texto retirado')).toBeNull()
+    // The thread is now empty, so the rail is back to its own empty reading.
+    expect(within(comments()).getByText('Todavía no hay comentarios')).toBeTruthy()
+    expect(state.feedReads).toBe(reads)
+  })
+
+  it('draws a row the bridge pushes, and never asks the record again for a write', async () => {
+    state.feed = NO_LIVE
+
+    const view = await openReading()
+    await act(async () => {})
+    // The mount asked for its one page and nothing else so far.
+    expect(state.feedReads).toBe(1)
+
+    await act(async () => {
+      view.ingest.emit({ channel: 'batch', session: 's1', n: 1, at: at(20, 45), frames: [chat('llega a Córdoba?', { at: at(20, 45) })] })
+    })
+
+    const log = await within(comments()).findByRole('log')
+    expect(within(log).getByText('llega a Córdoba?')).toBeTruthy()
+    // S14/S18: a written batch is pushed at the rail; it never becomes a new read of the record.
+    expect(state.feedReads).toBe(1)
   })
 })

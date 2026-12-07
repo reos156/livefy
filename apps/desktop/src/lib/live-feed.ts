@@ -1,4 +1,6 @@
 import { makeFunctionReference } from 'convex/server'
+import type { FrameTime } from '../../convex/lib/liveIngest'
+import { projectStoredFrames } from './ingest-bridge'
 import type { LiveConnection } from './shop-api'
 
 // One comment as the rail renders it. The author travels flattened because the rail shows a name,
@@ -37,6 +39,22 @@ export type LiveFeed = {
   // different questions. A join is not one of them (R3.6, issue #68).
   timeline: TimelineItem[]
   hasMore: boolean
+}
+
+/**
+ * U2a-2 (issue #104): the record's live row alone — the witness the rail keeps subscribing to, and
+ * not the thread it draws. `null` is «this shop has no transmission», never «nothing was read».
+ *
+ * It is the only place an ending recorded *elsewhere* — another window, another machine against the
+ * same Convex — can be seen, which is why the rail did not lose it when it stopped reading `feed`
+ * (B3, issue #96). `liveFeed:watch` reads one row and carries no comment, no timeline and no page.
+ */
+export type LiveFeedWatch = {
+  status: LiveConnection
+  endedAt?: number
+  endReason?: string
+  failure?: { code: string; meaning: string; at: number }
+  comments: number
 }
 
 // The person as the rail shows them. It mirrors the server's `liveUser` on purpose: the renderer
@@ -127,37 +145,62 @@ export function timelineRows(items: TimelineItem[]): RailRow[] {
 // Electron's main process, and a reference to a reading nobody can start is how two readings of the
 // same live come back.
 export const liveFeedFunctions = {
+  // U2a-2 (issue #104), S11: the page the rail asks for **once per mount**, when the live is not in
+  // this machine's local transcript. It is not subscribed: the thread comes from the stream now
+  // (S14), and this is the fallback for a live an earlier session read — or one read on another
+  // machine.
   feed: makeFunctionReference<'query', Record<string, never>, LiveFeed>('liveFeed:feed'),
+  // U2a-2, S14/B3: the one thing the local stream cannot know — that the reading ended somewhere
+  // else. One row, a few hundred bytes, re-run only when that row changes: the subscription duty
+  // `feed` used to carry, without the page.
+  watch: makeFunctionReference<'query', Record<string, never>, LiveFeedWatch | null>('liveFeed:watch'),
   // The power control: closing the live surface closes the capture with it, so the rail never shows
   // a live the operator stopped watching.
   stopReading: makeFunctionReference<'mutation', Record<string, never>, { stopped: boolean }>('lives:stopReading'),
 }
 
 /**
- * The six readings the rail can be in, derived from one answer.
+ * The six readings the rail can be in. The vocabulary, not the rule: which of them a moment is in
+ * is `railStateFor` in `./live-rail` (U2a-1), decided from what the ingestor says plus whether a
+ * stored thread exists.
  *
- * The four the issue names are here, plus two the code has to tell apart: `loading` before the
- * first answer, and `stopped`, which is a reading somebody ended on purpose and therefore is not a
- * failure. `reconnecting` is deliberately *not* a failure state: the producer reschedules itself
- * between windows, so that status is the normal running one, and only `failure` means the reading
- * actually broke.
+ * The four the issue names are here, plus two the code has to tell apart: `loading` before the first
+ * answer, and `stopped`, which is a reading that ended and therefore is not a failure.
+ * `reconnecting` is deliberately *not* a failure state: the reader retries between windows, so that
+ * status is the normal running one, and only a failure means the reading actually broke.
  */
 export type RailState = 'loading' | 'no-live' | 'ended' | 'failed' | 'stopped' | 'reading'
 
-export function railStateOf(feed: LiveFeed | undefined): RailState {
-  if (feed === undefined) return 'loading'
-  if (feed.live === null) return 'no-live'
-  if (feed.live.failure !== undefined) return 'failed'
-  switch (feed.live.status) {
-    case 'offline':
-      return 'no-live'
-    case 'ended':
-      return 'ended'
-    case 'disconnected':
-      return 'stopped'
-    default:
-      return 'reading'
+/**
+ * U2a-2 (issue #104), S11: a page of the live's local transcript, as the rail draws it.
+ *
+ * The projection is the bridge's own (`projectStoredFrames`): a stored frame becomes a row through
+ * the same normalisation, the same `projectEvent` and the same key rule the frames that arrive live
+ * go through. That is what makes a persisted comment and the one the socket just pushed the same
+ * row instead of two — the merge recognises them by their content (`railIdentity`), and a
+ * retraction, which names the wire id, hides the stored copy by its key.
+ *
+ * Pages are not deduplicated here: a page is a page, and `mergeRail` is the one that joins them.
+ */
+export function railHistory(frames: readonly { at: number; frame: unknown }[]): TimelineItem[] {
+  return projectStoredFrames(frames).map(row => row.item)
+}
+
+/**
+ * A time the reading recorded, as the epoch milliseconds `clockOf` formats.
+ *
+ * The ingestor keeps the vendor's own `FrameTime` — epoch milliseconds, an ISO string, or nothing at
+ * all — and the rail paints hours, so the conversion happens here and never in a component. `null`
+ * is the honest answer for a fact this build cannot read, which the caller paints as «no lo
+ * sabemos» instead of inventing an hour.
+ */
+export function railTimeOf(value: FrameTime | undefined): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) return value
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value)
+    if (Number.isFinite(parsed)) return parsed
   }
+  return null
 }
 
 /** `20:41`, in the operator's own clock: the rail says when it was said, not when we stored it. */
@@ -178,3 +221,34 @@ export function nameOf(user: RailUser | null): string {
 }
 /** Exposed for the rail's tests: the shapes it can draw, so a stale deployment is provably ignored. */
 export const DRAWN_KINDS = ['comment', 'gift', 'like'] as const
+
+/**
+ * S10 (issue #104): one page of the live's local transcript, newest frame first, asked from main over
+ * the IPC the preload exposes.
+ *
+ * `null` means «this shell cannot answer» — a browser build has no preload bridge at all, and a
+ * preload older than this renderer has no `transcript` — which is the same fact for the caller: the
+ * disk cannot answer, and the record's page decides (S11). A read that failed is `null` too, for the
+ * same reason and one more: nothing reached from a render may throw into it.
+ *
+ * The page is asked for the session the bridge is reading with, never for a live: main keeps one
+ * file per session (its own rule), and a session this window never started is not a page it may ask
+ * for.
+ *
+ * The shell is structural and injectable so the rule above is provable without a preload: the rail
+ * only ever sees the one method it calls here, not the whole electron bridge.
+ */
+export async function transcriptPage(
+  session: string,
+  shell: {
+    transcript?(args: { session: string }): Promise<LivefyIngestTranscriptPage>
+  } | undefined = typeof window === 'undefined' ? undefined : window.livefyIngest,
+): Promise<LivefyIngestTranscriptPage | null> {
+  const ask = shell?.transcript
+  if (shell === undefined || ask === undefined) return null
+  try {
+    return await ask.call(shell, { session })
+  } catch {
+    return null
+  }
+}
