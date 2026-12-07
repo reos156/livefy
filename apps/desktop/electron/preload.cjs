@@ -42,6 +42,10 @@ contextBridge.exposeInMainWorld('livefyIngest', {
   // asks before it decides a transmission has nobody behind it. B4 (S1): each entry's `mine` — the
   // owner match main makes per entry — crosses this bridge untouched; it is pass-through, no logic.
   readers: () => ipcRenderer.invoke('livefy:ingest-readers'),
+  // S10 (U3, issue #104): one page of the live's local transcript, newest frame first. The request is
+  // `{ session, cursor?, limit? }` and the answer `{ frames, next }`; both shapes are main's, and this
+  // bridge carries them without adding a rule.
+  transcript: request => ipcRenderer.invoke('livefy:ingest-transcript', request),
   onEvent: listener => {
     const forwards = INGEST_EVENTS.map(([channel, type]) => {
       const forward = (_event, payload) => listener({ channel: type, ...payload })

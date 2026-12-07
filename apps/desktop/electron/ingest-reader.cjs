@@ -565,7 +565,16 @@ function createReader(options = {}) {
     }
   }
 
-  return { start, stop, status }
+  /**
+   * One page of what this live already acknowledged, newest frame first (S10, U3 of issue #104). The
+   * rows live in this reader's outbox and nowhere else, so the page is asked from here: the cursor
+   * and the page size are the outbox's own, and this adds no second rule to either.
+   */
+  function transcript(request) {
+    return outbox.transcript(request)
+  }
+
+  return { start, stop, status, transcript }
 }
 
 module.exports = { createReader }
