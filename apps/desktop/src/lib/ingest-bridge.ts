@@ -55,6 +55,12 @@ export type IngestStatusEvent = {
   state: string
   roomId?: string
   reason?: string
+  /**
+   * S8 (U1b, issue #104): the close code the vendor's socket reported, as it arrived. Main sends it
+   * only when a close named one — the code of an error, of a refused ticket or of our own shutdown
+   * is not a vendor close — and the token never travels here.
+   */
+  closeCode?: number
   buffered: number
 }
 
@@ -683,12 +689,25 @@ export function createIngestBridge({
   /**
    * Stops the current session and forgets it. Nothing is acknowledged: whatever main did not write
    * stays in the outbox for the next reading, which is the whole point of the disk being first.
+   *
+   * S7 (U1b, issue #104): the operator stopping the reading is itself an ending, and the ingestor is
+   * the one that names it — `stopped()` closes with the `NORMAL` code and records no failure,
+   * because nobody failed. It is asked *before* the session is forgotten, and the status is
+   * published while that session is still the current one, so its facts (when it ended and why, and
+   * what it counted) travel with the `idle` this side already published. The bridge's own state
+   * vocabulary does not change: a stopped reading is still `idle`, not the `ended` a vendor finish
+   * is, and a consumer tells the two apart — and tells «stopped» from «never existed» — by those
+   * facts rather than by a state invented here.
    */
   async function stop(): Promise<void> {
     const session = current
-    current = null
+    if (session === null) {
+      publish({ state: 'idle' })
+      return
+    }
+    sessions.get(session)?.ingestor.stopped()
     publish({ state: 'idle' })
-    if (session === null) return
+    current = null
     await release(session)
   }
 
@@ -728,6 +747,15 @@ export function createIngestBridge({
     if (typeof event.buffered === 'number' && Number.isFinite(event.buffered)) stored = Math.max(0, event.buffered)
     const state = stateName(event.state)
     if (state !== null) session.state = state
+    // S8 (U1b, issue #104): a close the vendor numbered is the one failure this side may publish,
+    // because it is the one it was told about instead of guessing. The number goes to the session's
+    // ingestor, which words the failure in its own vocabulary (`classifyClose`) — the bridge
+    // completes nothing — and `factsOf` publishes that record untouched. A status without a number
+    // records no close at all: there is no code to name. A numbered close is recorded first so a
+    // failure the vendor did name is what the ingestor keeps, never the generic end of stream.
+    if (typeof event.closeCode === 'number' && Number.isFinite(event.closeCode)) {
+      session.ingestor.closed(event.closeCode)
+    }
     // S4: the vendor announced the end of the stream. That is the one close main's report names, and
     // 4005 is its documented code, so the ingestor can record when and why the reading ended. No
     // other state is turned into a close: a write that failed is this side's, not the socket's, and

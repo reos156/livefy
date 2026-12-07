@@ -43,6 +43,21 @@ function messageOf(error) {
   return String(error)
 }
 
+/**
+ * The close code a vendor actually named, or `null` when it named none (S8, U1b of issue #104).
+ *
+ * Two numbers travel in a close without being a code the peer sent: 1005 is «closed without a
+ * status» and 1006 «no close frame arrived» (WebSocket RFC 6455, §7.1.5 — a close frame with no
+ * status is never reported with one), which is the browser's own reading of a peer that said
+ * nothing. They stay in the message this module already writes, and never travel as `closeCode`: a
+ * consumer would read them as the vendor's own word and record a failure nobody named. Any other
+ * number travels exactly as it arrived.
+ */
+function vendorCode(code) {
+  if (typeof code !== 'number' || !Number.isFinite(code)) return null
+  return code === 1005 || code === 1006 ? null : code
+}
+
 // A frame as the reader carries it: parsed when it is JSON, kept exactly as it arrived otherwise.
 // This module never decides what a frame means, and the normalizer already answers `unparsed` for
 // a frame it cannot read.
@@ -113,6 +128,11 @@ function createReader(options = {}) {
 
   let state = IDLE
   let reason = null
+  // S8 (U1b, issue #104): the close code the vendor's socket reported, kept as it arrived. It is
+  // `null` unless a close named one, so the status never claims a code nobody sent — and every
+  // ending that is not a vendor close clears it instead of letting an older socket's number be read
+  // as this reading's.
+  let closeCode = null
   let roomId = null
   let socket = null
   let running = false
@@ -185,12 +205,15 @@ function createReader(options = {}) {
     return running && socket !== null && connection === mine
   }
 
-  function fail(error) {
+  function fail(error, code = null) {
     if (!running) return
     const text = scrub(messageOf(error))
     running = false
     state = FAILED
     reason = text === '' ? 'failed' : text
+    // Only a close that named a number leaves one behind (see the `close` listener); every other
+    // failure — a socket error, a refused ticket, a database that cannot write — names none.
+    closeCode = typeof code === 'number' && Number.isFinite(code) ? code : null
     clearTimers()
     detach()
   }
@@ -217,6 +240,8 @@ function createReader(options = {}) {
     running = false
     state = PAUSED
     reason = scrub(why)
+    // A pause is this side's decision, not a close the vendor sent: no code travels with it.
+    closeCode = null
     clearTimers()
     detach()
   }
@@ -311,6 +336,9 @@ function createReader(options = {}) {
     running = false
     state = ENDED
     reason = scrub(STREAM_END_REASON)
+    // The vendor ended the live with a frame, not with a close that names a code: the renderer reads
+    // that end from the state (`STREAM_END`), so no number travels from here.
+    closeCode = null
     clearTimers()
     detach()
   }
@@ -381,10 +409,16 @@ function createReader(options = {}) {
     })
     current.addEventListener('close', event => {
       if (!alive(mine)) return
-      const code = typeof event?.code === 'number' ? event.code : 1006
+      // The number the socket reported is the vendor's own close code, and it is the fact this
+      // module used to reduce to text. It keeps it — as it arrived, normalized nowhere — so the
+      // renderer's ingestor can record the failure in its own vocabulary (S8, issue #104). The
+      // message keeps naming the number the event carried, 1006 included when it carried none; the
+      // code that travels is only the one the vendor named (see `vendorCode`).
+      const reported = typeof event?.code === 'number' && Number.isFinite(event.code) ? event.code : null
+      const code = reported === null ? 1006 : reported
       // A close nobody asked for is not something this module can recover from on its own: the
       // caller decides whether a new ticket is worth asking for, and starts again.
-      fail(new Error(`socket closed (code ${code})`))
+      fail(new Error(`socket closed (code ${code})`), vendorCode(reported))
     })
   }
 
@@ -475,6 +509,8 @@ function createReader(options = {}) {
     running = true
     state = CONNECTING
     reason = null
+    // A new reading starts clean: the code of the socket it replaces is not a fact about it.
+    closeCode = null
     roomId = null
     replayDone = false
     batch = []
@@ -498,6 +534,8 @@ function createReader(options = {}) {
     running = false
     state = IDLE
     reason = null
+    // The operator's own stop: nobody closed with a vendor code, so none survives it.
+    closeCode = null
     replayDone = false
     clearTimers()
     detach()
@@ -519,6 +557,10 @@ function createReader(options = {}) {
       state,
       ...(roomId === null ? {} : { roomId }),
       ...(reason === null ? {} : { reason }),
+      // S8 (U1b, issue #104): present only when a close named a code the vendor actually sent —
+      // never 1005/1006, which are the browser's «no status»/«no close frame» — with the same
+      // criterion as `roomId` and `reason`: an absent field is «no code», never a code guessed at.
+      ...(closeCode === null ? {} : { closeCode }),
       buffered,
     }
   }

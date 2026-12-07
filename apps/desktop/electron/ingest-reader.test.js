@@ -368,6 +368,99 @@ describe('main-process ingest reader', () => {
     expect(typeof status.reason).toBe('string')
     expect(socket.closed).toBe(true)
     expect(outbox.count()).toBe(1)
+    // An error is not a close: no socket named a number, so the status names none either.
+    expect(status).not.toHaveProperty('closeCode')
+  })
+
+  // S8 (U1b, issue #104): the code the vendor closed with is the one failure the renderer can
+  // publish without building it, so the reader keeps the number the socket reported — as it
+  // arrived, normalized nowhere — and hands it over in its status. The message the operator reads
+  // is exactly the text it was before.
+  it('keeps the close code the vendor sent, as it arrived', async () => {
+    const { reader, socket } = await reading()
+
+    socket.emit('close', { code: 4403, reason: 'permission denied' })
+    await settle()
+
+    const status = reader.status()
+    expect(status.state).toBe('failed')
+    expect(status.reason).toBe('socket closed (code 4403)')
+    expect(status.closeCode).toBe(4403)
+  })
+
+  // The other half: a close with no number of its own — the client's own shutdown looks like 1006
+  // from the wire — names no code. The text still says 1006, and the status carries no number for
+  // the ingestor to record, which is the honest boundary and not an omission.
+  it('names no close code when the socket closed without one', async () => {
+    const { reader, socket } = await reading()
+
+    socket.emit('close', { reason: 'no status' })
+    await settle()
+
+    const status = reader.status()
+    expect(status.state).toBe('failed')
+    expect(status.reason).toBe('socket closed (code 1006)')
+    expect(status).not.toHaveProperty('closeCode')
+  })
+
+  // S8 (U1b, issue #104): two numbers are not codes anyone named. 1006 is «no close frame arrived»
+  // and 1005 «closed without a status» — the browser's own reading of a peer that said nothing — so
+  // they stay in the message the operator already read and never travel as `closeCode`: a consumer
+  // would take them for the vendor's own word and record a failure nobody named.
+  it('publishes no close code for the browser own 1006', async () => {
+    const { reader, socket } = await reading()
+
+    socket.emit('close', { code: 1006 })
+    await settle()
+
+    const status = reader.status()
+    expect(status.state).toBe('failed')
+    expect(status.reason).toBe('socket closed (code 1006)')
+    expect(status).not.toHaveProperty('closeCode')
+  })
+
+  it('publishes no close code for the browser own 1005 either', async () => {
+    const { reader, socket } = await reading()
+
+    socket.emit('close', { code: 1005 })
+    await settle()
+
+    const status = reader.status()
+    expect(status.state).toBe('failed')
+    expect(status.reason).toBe('socket closed (code 1005)')
+    expect(status).not.toHaveProperty('closeCode')
+  })
+
+  // S8: a code belongs to the socket that sent it. The reading that comes after one that failed is
+  // a different socket, and a stale number would make the renderer record a failure nobody had.
+  it('does not keep a close code from the socket a later reading replaced', async () => {
+    const { reader, socket } = await reading()
+    socket.emit('close', { code: 4403 })
+    await settle()
+    expect(reader.status().closeCode).toBe(4403)
+
+    await reader.start()
+    const current = sockets[sockets.length - 1]
+    current.open()
+    await settle()
+
+    const status = reader.status()
+    expect(status.state).toBe('reading')
+    expect(status).not.toHaveProperty('closeCode')
+  })
+
+  // And a stop is the operator's own ending, not a vendor close: no number survives it either.
+  it('keeps no close code past a stop of the reading', async () => {
+    const { reader, socket } = await reading()
+    socket.emit('close', { code: 4429 })
+    await settle()
+    expect(reader.status().closeCode).toBe(4429)
+
+    await reader.stop()
+
+    const status = reader.status()
+    expect(status.state).toBe('idle')
+    expect(status).not.toHaveProperty('closeCode')
   })
 
   // B3 (S4): the dial and the socket slot are not the same thing. A `stop` followed by a `start`

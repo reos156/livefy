@@ -802,6 +802,163 @@ describe('ingest bridge — a comment the rail must hide', () => {
   })
 })
 
+describe('ingest bridge — a reading the operator stopped', () => {
+  // S7 (U1b, issue #104): a reading stopped on purpose is not a reading that never existed. The
+  // ingestor is told it stopped — `stopped()` is a NORMAL close, nobody failed — and its facts are
+  // published while the session is still the current one, before main is asked to cut the socket.
+  // That is what lets a consumer tell «the operator stopped it» (`endReason: 'NORMAL'`) apart from
+  // «there was never a reading» (no ending fact at all), without this side inventing a state.
+  it('publishes the ending the ingestor recorded, before the session is released', async () => {
+    const transport = fakeTransport()
+    const { bridge, statuses } = build({ transport })
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle(batch('s1', 1, [handshake('room-7', CONNECTED_AT), chat('m1', 'hola')]))
+
+    // What the panel had been told at the moment main is asked to cut the socket.
+    let beforeRelease: IngestStatus | undefined
+    const stop = transport.api.stop
+    transport.api.stop = async (args: { session: string }) => {
+      beforeRelease = statuses[statuses.length - 1]
+      return await stop(args)
+    }
+
+    await bridge.stop()
+
+    expect(beforeRelease).toMatchObject({
+      state: 'idle',
+      startedAt: CONNECTED_AT,
+      endedAt: NOW,
+      endReason: 'NORMAL',
+      comments: 1,
+    })
+    // Nobody failed, so a stop carries no `failure`: the reason the reading ended is the close the
+    // operator asked for, not an error of ours.
+    expect(beforeRelease).not.toHaveProperty('failure')
+    expect(transport.stopped).toEqual(['s1'])
+    expect(statuses[statuses.length - 1]).toEqual(beforeRelease)
+  })
+
+  // The other side of the same distinction: a reading that started and was stopped without reading
+  // a frame still names its end — it existed, so «stopped» is a fact about it — and its counter
+  // says it counted nothing rather than staying silent.
+  it('publishes the end of a reading that never read a frame', async () => {
+    const { bridge, statuses } = build()
+
+    await bridge.start()
+    await bridge.stop()
+
+    expect(statuses[statuses.length - 1]).toEqual({
+      state: 'idle',
+      buffered: 0,
+      endedAt: NOW,
+      endReason: 'NORMAL',
+      comments: 0,
+    })
+  })
+
+  // And a bridge that never read anything has no ending to report: a stop there publishes no time
+  // and no reason. Absent, never invented.
+  it('publishes no ending at all when there was no reading to stop', async () => {
+    const { bridge, statuses, transport } = build()
+
+    await bridge.stop()
+
+    expect(transport.stopped).toEqual([])
+    expect(statuses[statuses.length - 1]).toEqual({ state: 'idle', buffered: 0 })
+  })
+
+  // S6: the facts belong to the session that ended. The reading that starts next one publishes its
+  // own, so a consumer never reads the previous live's end as this one's.
+  it('does not carry the stopped facts into the reading that comes after', async () => {
+    const { bridge, statuses } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.stop()
+    expect(statuses[statuses.length - 1]).toMatchObject({ endReason: 'NORMAL' })
+
+    await bridge.start()
+
+    const fresh = statuses[statuses.length - 1]
+    expect(fresh).toMatchObject({ state: 'connecting', comments: 0 })
+    expect(fresh).not.toHaveProperty('startedAt')
+    expect(fresh).not.toHaveProperty('endedAt')
+    expect(fresh).not.toHaveProperty('endReason')
+    expect(fresh).not.toHaveProperty('failure')
+  })
+})
+
+describe('ingest bridge — the failure the ingestor recorded', () => {
+  // S8 (U1b, issue #104): a close the vendor numbered is the one failure this side can publish
+  // without building it. The number travels from the socket to the ingestor, which words it in its
+  // own vocabulary (`classifyClose`: its reason, the code, when it happened, on which attempt), and
+  // `factsOf` publishes that record exactly as it is. The bridge copies and completes nothing.
+  it('publishes the failure the ingestor recorded for a vendor close code', async () => {
+    const { bridge, statuses } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle({
+      channel: 'status',
+      session: 's1',
+      state: 'failed',
+      reason: 'socket closed (code 4403)',
+      closeCode: 4403,
+      buffered: 0,
+    })
+
+    const last = statuses[statuses.length - 1]
+    // The reading is failed for the panel — its `state` vocabulary does not change — and the text
+    // of the error stays where it was.
+    expect(last).toMatchObject({ state: 'failed', reason: 'socket closed (code 4403)' })
+    expect(last.failure).toEqual({ reason: 'NO_PERMISSION', code: 4403, at: NOW, attempts: 1 })
+  })
+
+  // The boundary that is real and not an omission: a close with no number of its own (1005/1006,
+  // the client's own shutdown) names no code, so the ingestor records no failure and the status
+  // carries none. The text main wrote stays in `reason`.
+  it('publishes no failure for a close that named no code', async () => {
+    const { bridge, statuses } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle({
+      channel: 'status',
+      session: 's1',
+      state: 'failed',
+      reason: 'socket closed (code 1006)',
+      buffered: 0,
+    })
+
+    const last = statuses[statuses.length - 1]
+    expect(last).toMatchObject({ state: 'failed', reason: 'socket closed (code 1006)' })
+    expect(last).not.toHaveProperty('failure')
+  })
+
+  // A number that is not a number names no code either: an older or broken producer cannot make
+  // this side invent a close.
+  it('publishes no failure when the reported close code is not a number', async () => {
+    const { bridge, statuses } = build()
+
+    await bridge.start()
+    await bridge.handle(reading('s1'))
+    await bridge.handle({
+      channel: 'status',
+      session: 's1',
+      state: 'failed',
+      reason: 'socket closed',
+      closeCode: Number.NaN,
+      buffered: 0,
+    })
+
+    const last = statuses[statuses.length - 1]
+    expect(last).toMatchObject({ state: 'failed', reason: 'socket closed' })
+    expect(last).not.toHaveProperty('failure')
+  })
+})
+
 describe('ingest bridge — the facts the ingestor knows', () => {
   // S4 (issue #104): the bridge publishes what it never asked for before, taken from the
   // ingestor's own `state()` and `stats()` — the start the handshake named and the comments it
