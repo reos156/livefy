@@ -586,4 +586,32 @@ describe('main-process ingest reader', () => {
     expect(mint.issued).toHaveLength(1)
     expect(reader.status().state).toBe('idle')
   })
+
+  // S10 (U3, issue #104): the transcript is a second table of the reader's own outbox, and the
+  // outbox handle lives in the reader, so the page is asked from here. The reader adds no rule of
+  // its own to it: what the cursor means is decided by the file that holds the rows.
+  it('answers a page of the transcript from the outbox it owns', async () => {
+    const { reader } = await reading()
+    // Frames reach the transcript the way they always do: written by the reader, acknowledged by the
+    // consumer. Here the acknowledgement is made directly, because the page is what is under test.
+    const written = outbox.append([chat('one'), chat('two')])
+    outbox.ack(written.n)
+
+    expect(reader.transcript({ limit: 1 })).toEqual({
+      frames: [{ n: written.n, index: 1, at: written.at, frame: chat('two') }],
+      next: { n: written.n, index: 1 },
+    })
+    // The cursor travels through untouched, and so does the rest of the page.
+    expect(reader.transcript({ cursor: { n: written.n, index: 1 }, limit: 1 })).toEqual({
+      frames: [{ n: written.n, index: 0, at: written.at, frame: chat('one') }],
+      next: null,
+    })
+    expect(reader.transcript()).toEqual({
+      frames: [
+        { n: written.n, index: 1, at: written.at, frame: chat('two') },
+        { n: written.n, index: 0, at: written.at, frame: chat('one') },
+      ],
+      next: null,
+    })
+  })
 })

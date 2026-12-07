@@ -88,6 +88,13 @@ const INGEST_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 // is stopped and after the window is gone.
 const ingestEntries = new Map()
 
+// S10 (U3, issue #104): one page of the local transcript. The size is main's own default — a
+// screenful of history — and the cap is the most a single call may ask for, because a page is read
+// to be projected and a renderer that asked for a hundred thousand frames would turn a scroll into
+// a stall.
+const INGEST_TRANSCRIPT_PAGE = 50
+const INGEST_TRANSCRIPT_MAX_PAGE = 500
+
 function ingestDenied() {
   return new Error('Denied')
 }
@@ -99,6 +106,23 @@ function requireIngestText(value) {
 
 function requireIngestSessionId(value) {
   if (typeof value !== 'string' || !INGEST_SESSION.test(value)) throw ingestDenied()
+  return value
+}
+
+// A cursor is where the previous page stopped: a batch ordinal and a position inside that batch.
+// Absent means «start at the newest frame»; anything that cannot be a position is refused here,
+// before the file is asked for it.
+function requireIngestCursor(value) {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'object' || Array.isArray(value)) throw ingestDenied()
+  if (!Number.isInteger(value.n) || value.n < 1) throw ingestDenied()
+  if (!Number.isInteger(value.index) || value.index < 0) throw ingestDenied()
+  return { n: value.n, index: value.index }
+}
+
+function requireIngestPageLimit(value) {
+  if (value === undefined || value === null) return INGEST_TRANSCRIPT_PAGE
+  if (!Number.isInteger(value) || value < 1 || value > INGEST_TRANSCRIPT_MAX_PAGE) throw ingestDenied()
   return value
 }
 
@@ -322,6 +346,9 @@ function startIngest({ owner, uniqueId, token }) {
   ingestEntries.set(session, entry)
   return entry.reader.start().then(() => {
     scheduleIngestStatus(entry)
+    // The reading that begins another live is what makes the previous transcript garbage (S12). It
+    // runs after the reading started, so a start that failed dropped nothing of anybody else's.
+    discardStoredTranscripts(session)
     return { session }
   }, error => {
     releaseIngestSession(entry)
@@ -330,6 +357,11 @@ function startIngest({ owner, uniqueId, token }) {
 }
 
 function attachIngest(entry, liveId) {
+  // S12 (U3, issue #104): the transcript answers for the live being read. Attaching this session to
+  // a different live than the one it was on is reading another live, so what the previous one left
+  // is dropped here. The batches nobody acknowledged are not touched: they are the durability the
+  // outbox promises, and a deletion there would lose a frame.
+  if (entry.liveId !== null && entry.liveId !== liveId) entry.outbox.discardTranscript()
   entry.liveId = liveId
   writeIngestLiveId(entry.session, liveId)
 }
@@ -341,6 +373,43 @@ function ingestPending(entry) {
     frames: row.frames,
     ...(entry.liveId === null ? {} : { liveId: entry.liveId }),
   }))
+}
+
+/**
+ * One page of a session's local transcript, newest frame first (S10, U3, issue #104). Main adds no
+ * rule to the cursor or to the page: the outbox that holds the rows decides both, and an empty page
+ * is a fact — this live has nothing older on this machine — not an error.
+ */
+function ingestTranscript(entry, { cursor, limit }) {
+  return entry.outbox.transcript({ cursor, limit })
+}
+
+/**
+ * S12 (U3, issue #104): the transcript belongs to the live being read, and to nothing else. Starting
+ * a reading of another live drops what the previous one left in every file this profile keeps —
+ * without that rule each old live would keep its whole history in `userData` for ever. Only the
+ * transcript goes: `batches` (the frames nobody acknowledged) is not written here at all.
+ */
+function discardStoredTranscripts(except) {
+  for (const session of ingestStoredSessions()) {
+    if (session === except) continue
+    const entry = ingestEntries.get(session)
+    try {
+      if (entry !== undefined && entry.outbox !== null) {
+        entry.outbox.discardTranscript()
+        continue
+      }
+      const stored = openIngestOutbox(session)
+      try {
+        stored.discardTranscript()
+      } finally {
+        closeQuietly(stored)
+      }
+    } catch {
+      // A file that cannot be pruned is not a reason to fail the reading that is starting: the
+      // transcript of the live being read is what this unit adds, and it is in its own file.
+    }
+  }
 }
 
 function ackIngest(entry, through) {
@@ -548,6 +617,19 @@ if (bridge.isPrimaryInstance) app.whenReady().then(() => {
     const entry = requireIngestEntry(requireIngestSessionId(args[0]?.session))
     ackIngest(entry, args[0]?.through)
   })
+  // S10 (U3, issue #104): one page of the live's transcript as this machine wrote it, newest frame
+  // first. It is a read of the session's own file, so it answers after a restart and after a stop
+  // too; a page the file does not have is empty, and the renderer's fallback to Convex (S11) is its
+  // own decision, not one main makes for it.
+  ipcMain.handle('livefy:ingest-transcript', (event, ...args) => {
+    requireRenderer(event)
+    if (args.length !== 1) throw new Error('Denied')
+    const entry = requireIngestEntry(requireIngestSessionId(args[0]?.session))
+    return ingestTranscript(entry, {
+      cursor: requireIngestCursor(args[0]?.cursor),
+      limit: requireIngestPageLimit(args[0]?.limit),
+    })
+  })
   ipcMain.handle('livefy:ingest-sessions', (event, ...args) => {
     requireRenderer(event)
     if (args.length) throw new Error('Denied')
@@ -601,6 +683,7 @@ app.on('will-quit', () => {
   ipcMain.removeHandler('livefy:ingest-stop')
   ipcMain.removeHandler('livefy:ingest-pending')
   ipcMain.removeHandler('livefy:ingest-ack')
+  ipcMain.removeHandler('livefy:ingest-transcript')
   ipcMain.removeHandler('livefy:ingest-sessions')
   ipcMain.removeHandler('livefy:ingest-readers')
   protocol.unhandle('livefy')

@@ -37,6 +37,17 @@ type LivefyIngestStatus = {
 type LivefyIngestTicketNeeded = { channel: 'ticket-needed'; session: string }
 type LivefyIngestEvent = LivefyIngestBatch | LivefyIngestStatus | LivefyIngestTicketNeeded
 
+// S10 (U3, issue #104): one page of the live's local transcript, as main answers it. The cursor names
+// where the previous page stopped — a batch ordinal and a position inside that batch — and `next` is
+// where the following page starts, or null when nothing older is left. A frame travels as it was
+// stored: this side never interpreted one, and the renderer projects it the way it projects the
+// frames that arrive live.
+type LivefyIngestCursor = { n: number; index: number }
+type LivefyIngestTranscriptPage = {
+  frames: { n: number; index: number; at: number; frame: unknown }[]
+  next: LivefyIngestCursor | null
+}
+
 interface Window {
   livefySession?: {
     persistence(): Promise<'encrypted' | 'memory-only'>
@@ -70,6 +81,15 @@ interface Window {
     // preload older than this renderer, which the hook reads as an unknown answer.
     // S1 (B4): `mine` says the entry belongs to this window, which is what licenses adopting it.
     readers?(): Promise<{ session: string; liveId: string | null; mine: boolean }[]>
+    // S10 (U3, issue #104): a page of the transcript main keeps for this live, newest frame first,
+    // with the cursor the following page starts at. Optional like `readers`, for a renderer newer
+    // than its preload. An empty page is a fact (this machine has nothing older for this live), and
+    // deciding to ask Convex instead is the renderer's own step (S11).
+    transcript?(args: {
+      session: string
+      cursor?: LivefyIngestCursor | null
+      limit?: number
+    }): Promise<LivefyIngestTranscriptPage>
     onEvent(listener: (event: LivefyIngestEvent) => void): () => void
   }
 }
