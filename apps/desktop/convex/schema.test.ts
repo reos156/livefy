@@ -128,21 +128,16 @@ describe('reading a live (R3.1, issue #45)', () => {
   it('stores the transmission with its lifecycle, the room snapshot and its failure', () => {
     // V4 (issue #110): the counters and the audience are no longer columns of the transmission, so
     // this is what a query that reads `lives` pays for — facts that change in transitions.
-    // Until the second half of the release (`refactor(schema)`) the three fields V4 moved are still
-    // declared: the deployments' own rows carry them and Convex validates them on deploy.
     expect(fieldNames('lives')).toEqual([
       'channelHandle',
       'endReason',
       'endedAt',
       'failure',
-      'lastEventAt',
       'room',
       'roomId',
       'shopId',
       'startedAt',
-      'stats',
       'status',
-      'viewers',
     ])
     const { indexes } = schema.tables.lives as unknown as {
       indexes: { indexDescriptor: string; fields: string[] }[]

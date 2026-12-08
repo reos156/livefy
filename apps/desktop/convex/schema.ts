@@ -163,28 +163,6 @@ export default defineSchema({
         at: v.number(),
       }),
     ),
-    // DEPRECATED (V4, issue #110): these three moved to `liveRuntime`. They stay declared while the
-    // rows written before the split still carry them, because Convex validates every existing
-    // document on deploy — removing them in the same deploy that stops writing them is rejected by
-    // the deployment's own data. The removal is its own commit, `refactor(schema)`, and it is the
-    // second half of the release: deploy this, run `liveRuntimeBackfill`, deploy that.
-    // Nothing reads or writes them.
-    lastEventAt: v.optional(v.number()),
-    viewers: v.optional(
-      v.object({
-        viewerCount: v.number(),
-        totalViewers: v.optional(v.number()),
-      }),
-    ),
-    stats: v.optional(
-      v.object({
-        comments: v.number(),
-        gifts: v.number(),
-        likes: v.number(),
-        members: v.number(),
-        shares: v.number(),
-      }),
-    ),
   })
     .index('by_shop_status', ['shopId', 'status'])
     .index('by_room', ['roomId'])
