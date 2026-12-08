@@ -90,8 +90,8 @@ re-ejecuten en transiciones y no cada ~10 s durante todo un vivo. Rama
   contadores (los dos conjuntos son disjuntos: la fila contó lo anterior al split, el documento lo
   posterior) y la audiencia y el último frame quedan en su observación más nueva; la mutation toma
   `limit` (100 por defecto) y `pending` es lo que dice si hay que volver; el release se ordenó en
-  commits: `06dbb35` (schema tolerante + writer) → `6d04f69` (backfill) → `f81f98d` (quita los
-  campos), con el rail en `f307a7f` antes del último. La copia quedó cubierta por
+  commits: `06dbb35` (schema tolerante + writer) → `6d04f69` (backfill) → `f307a7f` (rail nuevo) →
+  `f81f98d` (quita los campos). La copia quedó cubierta por
   `liveRuntimeBackfill.legacy.test.ts` sobre `lib/legacyLiveSchema.ts`, un fixture congelado del
   schema anterior (el actual rechaza esas filas, por eso hacía falta).
 - **L11** (verificación, 2026-12-08, tras la corrección): `tsc -p convex/tsconfig.json` limpio,
@@ -102,3 +102,16 @@ re-ejecuten en transiciones y no cada ~10 s durante todo un vivo. Rama
   `6d04f69`, que se pueden tomar por separado.
 - **L12** (pendiente): la medición de S8 sigue sin correr — necesita un vivo real de ~3 minutos
   abierto desde el espejo de Windows.
+- **L13** (re-verificación independiente, 2026-12-08 — veredicto `pass`, sin bloqueantes): los cinco
+  puntos de L10 quedaron cerrados. Los números que reprodujo: merge sobre un documento existente →
+  `{comments: 43, …}`, audiencia y último frame en la observación nueva, segunda corrida `{0,0,0,0}`
+  (sin doble conteo); `limit: 1` sobre dos vivos → `pending: 1` y luego `0`; el árbol del paso 1
+  (`6d04f69`) despliega y su propia suite pasa. Advertencias aplicadas: (i) **el paso 1 del release
+  es `f307a7f`, no `6d04f69`** — con el árbol del backfill solo, el riel viejo lee `lives.stats`, que
+  nadie escribe desde `06dbb35`, así que el contador sin sesión local queda congelado durante la
+  ventana entre los dos deploys; (ii) el merge **suma** porque los dos conjuntos son disjuntos: una
+  migración que solo copie, sin borrar, haría doble conteo, así que el runbook la prohíbe antes de
+  este paso; (iii) `limit` se acota a [1, 500] —un `0` de tipeo ya no es una corrida que no avanza— y
+  `pending` se deriva de lo que la llamada no tomó, con lo que deja de leer toda la tabla dos veces;
+  (iv) el fixture `lib/legacyLiveSchema` viaja como módulo del deployment y no lo importa nadie del
+  backend. S8 sigue sin medir (L12).

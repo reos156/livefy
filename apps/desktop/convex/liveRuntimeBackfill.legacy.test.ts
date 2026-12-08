@@ -13,12 +13,16 @@ import type { Id } from './_generated/dataModel'
 // The schema override is what lets the functions (typed against the real data model) run over the
 // fixture: `_generated/schema` keeps answering with the committed one.
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
-const t = convexTest(legacySchema, modules)
 
 const LEGACY_STATS = { comments: 40, gifts: 2, likes: 3, members: 4, shares: 5 }
 
-const legacyLive = async (extra: Record<string, unknown> = {}) =>
-  await t.run(async ctx => {
+// One instance per case: the rows are the fixture of these tests, and a shared database would make
+// `pending` depend on what the previous case left behind.
+const legacySuite = () => {
+  const t = convexTest(legacySchema, modules)
+
+  const legacyLive = async (extra: Record<string, unknown> = {}) =>
+    await t.run(async ctx => {
     const row = {
       shopId: 'shop-legacy',
       roomId: `room-${Math.random()}`,
@@ -30,29 +34,32 @@ const legacyLive = async (extra: Record<string, unknown> = {}) =>
       lastEventAt: 1_796_000_000_900,
       ...extra,
     }
-    return await ctx.db.insert('lives', row as never)
-  })
+      return await ctx.db.insert('lives', row as never)
+    })
 
-const runtimeOf = async (liveId: Id<'lives'>) =>
-  await t.run(async ctx => {
-    const rows = await ctx.db.query('liveRuntime').collect()
-    return rows.filter(row => row.liveId === liveId)
-  })
+  const runtimeOf = async (liveId: Id<'lives'>) =>
+    await t.run(async ctx => {
+      const rows = await ctx.db.query('liveRuntime').collect()
+      return rows.filter(row => row.liveId === liveId)
+    })
 
-const rowOf = async (liveId: Id<'lives'>) =>
-  (await t.run(async ctx => ctx.db.get(liveId))) as unknown as Record<string, unknown>
+  const rowOf = async (liveId: Id<'lives'>) =>
+    (await t.run(async ctx => ctx.db.get(liveId))) as unknown as Record<string, unknown>
 
-const backfill = (args: { limit?: number } = {}) => t.mutation(internal.liveRuntimeBackfill.backfillBatch, args)
+  const plan = async () => await t.query(internal.liveRuntimeBackfill.backfillPlan, {})
+
+  const backfill = (args: { limit?: number } = {}) =>
+    t.mutation(internal.liveRuntimeBackfill.backfillBatch, args)
+
+  return { t, legacyLive, runtimeOf, rowOf, plan, backfill }
+}
 
 describe('backfillBatch — the copy-and-clean arm (S7)', () => {
   it('moves the three fields off the row, inserts one document, and is idempotent', async () => {
+    const { legacyLive, runtimeOf, rowOf, plan, backfill } = legacySuite()
     const liveId = await legacyLive()
 
-    expect(await t.query(internal.liveRuntimeBackfill.backfillPlan, {})).toEqual({
-      total: 1,
-      pending: 1,
-      alreadyMoved: 0,
-    })
+    expect(await plan()).toEqual({ total: 1, pending: 1, alreadyMoved: 0 })
 
     expect(await backfill()).toEqual({ visited: 1, created: 1, cleaned: 1, pending: 0 })
 
@@ -75,6 +82,7 @@ describe('backfillBatch — the copy-and-clean arm (S7)', () => {
   // its runtime document created by a batch and *then* reaches the backfill. Skipping the copy there
   // deleted what the row had counted: the arm has to merge.
   it('merges into an existing document instead of deleting what the row counted', async () => {
+    const { t, legacyLive, runtimeOf, rowOf, backfill } = legacySuite()
     const liveId = await legacyLive({ status: 'connected' })
     // What a batch wrote after the split: the comments read from then on, and a newer audience.
     await t.run(async ctx =>
@@ -102,6 +110,7 @@ describe('backfillBatch — the copy-and-clean arm (S7)', () => {
   })
 
   it('keeps the row’s audience when the document never observed one', async () => {
+    const { t, legacyLive, runtimeOf, backfill } = legacySuite()
     const liveId = await legacyLive({ status: 'connected' })
     await t.run(async ctx => ctx.db.insert('liveRuntime', { liveId, stats: { comments: 1, gifts: 0, likes: 0, members: 0, shares: 0 } }))
 
@@ -115,6 +124,7 @@ describe('backfillBatch — the copy-and-clean arm (S7)', () => {
   // S7 says «por lotes»: a deployment with many lives must not be one transaction that rolls back
   // whole. `limit` is the bound, and `pending` is what tells the caller to come back.
   it('does at most `limit` transmissions per call and says how many are left', async () => {
+    const { legacyLive, runtimeOf, backfill } = legacySuite()
     const first = await legacyLive()
     const second = await legacyLive()
 
@@ -124,5 +134,24 @@ describe('backfillBatch — the copy-and-clean arm (S7)', () => {
 
     expect(await runtimeOf(first)).toHaveLength(1)
     expect(await runtimeOf(second)).toHaveLength(1)
+  })
+
+  // `limit` comes from a shell, so 0 and a negative number are reachable by a typo. A call that does
+  // nothing while answering `pending: 2` looks like a migration that will not finish; the bound is
+  // therefore clamped to at least one live, and never to more than a transaction should write.
+  it('clamps the bound instead of doing nothing on a limit of zero or a negative one', async () => {
+    const { legacyLive, backfill } = legacySuite()
+    await legacyLive()
+    await legacyLive()
+
+    expect(await backfill({ limit: 0 })).toEqual({ visited: 1, created: 1, cleaned: 1, pending: 1 })
+    expect(await backfill({ limit: -5 })).toEqual({ visited: 1, created: 1, cleaned: 1, pending: 0 })
+  })
+
+  it('takes every pending live when the bound is larger than what is left', async () => {
+    const { legacyLive, backfill } = legacySuite()
+    await legacyLive()
+
+    expect(await backfill({ limit: 500 })).toEqual({ visited: 1, created: 1, cleaned: 1, pending: 0 })
   })
 })

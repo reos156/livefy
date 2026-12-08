@@ -111,7 +111,11 @@ export const backfillBatch = internalMutation({
   returns: v.object({ visited: v.number(), created: v.number(), cleaned: v.number(), pending: v.number() }),
   handler: async (ctx, { limit }) => {
     const pendingLives = (await ctx.db.query('lives').collect()).filter(live => runtimeFrom(live) !== null)
-    const work = pendingLives.slice(0, limit ?? 100)
+    // The bound is called from a shell, so zero and negatives are reachable by a typo. `null` would be
+    // a call that does nothing and still answers `pending`, which is exactly what a migration that
+    // will never finish looks like; the cap keeps one transaction from carrying the whole table.
+    const bound = Math.min(Math.max(1, Math.trunc(limit ?? 100)), 500)
+    const work = pendingLives.slice(0, bound)
     let visited = 0
     let created = 0
     let cleaned = 0
@@ -132,9 +136,8 @@ export const backfillBatch = internalMutation({
       cleaned += 1
       visited += 1
     }
-    // How much is left, measured after the work: a live that reached this call is clean, so a second
-    // call answers `pending: 0` and the caller stops.
-    const left = (await ctx.db.query('lives').collect()).filter(live => runtimeFrom(live) !== null).length
-    return { visited, created, cleaned, pending: left }
+    // What is left is what this call did not take: every live it took is clean in this same
+    // transaction, and a rollback would have taken the whole call with it.
+    return { visited, created, cleaned, pending: pendingLives.length - work.length }
   },
 })
