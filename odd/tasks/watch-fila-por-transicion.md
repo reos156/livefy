@@ -115,3 +115,23 @@ re-ejecuten en transiciones y no cada ~10 s durante todo un vivo. Rama
   `pending` se deriva de lo que la llamada no tomó, con lo que deja de leer toda la tabla dos veces;
   (iv) el fixture `lib/legacyLiveSchema` viaja como módulo del deployment y no lo importa nadie del
   backend. S8 sigue sin medir (L12).
+- **L13** (verificación independiente, segunda pasada, 2026-12-08): **`pass`**, sin bloqueantes.
+  Reproducido su propio caso del bloqueante —fila con 40 comentarios + documento con 3— y ahora el
+  documento queda en 43; segunda corrida `{0,0,0,0}` sin volver a sumar. `limit: 1` sobre dos vivos
+  contesta `pending` 1 y luego 0. El release es ejecutable sólo con commits. Checks: `tsc` de convex
+  limpio, `tsc` de la app limpio, **54 archivos / 1463 tests** en verde, y los tests del fixture
+  (6 casos) cubren copia, merge, fallback de audiencia, paginado y el borde de `limit`. El fixture no
+  esconde nada: sus números coinciden con los de un schema derivado del real.
+- **L14** (corrección de runbook, tras L13): el **paso 1 es `f307a7f`, no `6d04f69`**. En `6d04f69`
+  el riel viejo todavía lee `live.stats?.comments` (`liveFeed.ts:220` de ese árbol) y desde `06dbb35`
+  nada escribe esos contadores: un vivo sin sesión local mostraría el número congelado durante la
+  ventana entre el paso 1 y el paso 2. `f307a7f` ya trae el riel leyendo el documento nuevo.
+  Orden final: deploy `f307a7f` → `backfillBatch` hasta `pending: 0` → deploy `f81f98d`.
+  Dos avisos del verificador que van al runbook: (a) **ningún script de copia-sólo** puede preceder
+  al backfill — su merge asume contadores disjuntos y sumaría doble si el documento ya los tuviera;
+  (b) `pending` sigue leyendo toda la tabla `lives` en cada llamada: las escrituras están acotadas,
+  las lecturas no, y eso importa en un deployment con muchos vivos.
+- **L15** (estado de la rama): `9238692` acota `limit` a `[1, 500]` y deriva `pending` de lo que la
+  llamada no tomó (un `limit: 0` desde la shell era una migración que nunca avanzaba); queda después
+  del commit que quita los campos, así que el paso 1 ejecuta la versión anterior del backfill, cuya
+  semántica es la misma. `convex/lib/legacyLiveSchema.ts` viaja como módulo inerte del deployment.
