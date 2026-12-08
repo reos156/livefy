@@ -164,6 +164,19 @@ const eventsOf = (t: Test, liveId: Id<'lives'>) =>
 const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
 
 /**
+ * V4 (issue #110): the numbers a batch brings are their own document.
+ *
+ * Read by scanning instead of by the `by_live` index: `type Test = ReturnType<typeof convexTest>`
+ * loses the schema's data model, so an index read on a table this test knows and the harness's
+ * generic does not is a type error. One document per live makes the scan exact anyway.
+ */
+const runtimeOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx => {
+    const rows = await ctx.db.query('liveRuntime').collect()
+    return rows.find(row => row.liveId === liveId) ?? null
+  })
+
+/**
  * One product of the shop, prepared in its list (G1, issue #84): what a transmission needs before it
  * can be born, because `openTransmission` refuses a start with an empty list.
  */
@@ -486,10 +499,10 @@ describe('liveIngest.append — the batch is written under the caller’s shop',
     expect((await eventsOf(t, liveId)).map(row => row.type)).toEqual(['like', 'gift', 'roomUserSeq'])
 
     // The same write as the internal batch: the counters by type, the audience from the frame the
-    // wire sent, and the status a delivering socket reports.
-    const live = await liveOf(t, liveId)
-    expect(live).toMatchObject({
-      status: 'connected',
+    // wire sent, and the status a delivering socket reports. V4: the status is the row's, the numbers
+    // are the runtime document's.
+    expect(await liveOf(t, liveId)).toMatchObject({ status: 'connected' })
+    expect(await runtimeOf(t, liveId)).toMatchObject({
       stats: { comments: 2, gifts: 1, likes: 1, members: 0, shares: 0 },
       viewers: { viewerCount: 5_222, totalViewers: 11_600_446 },
     })
@@ -537,7 +550,7 @@ describe('liveIngest.append — the batch is written under the caller’s shop',
     expect(replay).toEqual({ insertedComments: 0, duplicateComments: 2, insertedEvents: 0, nextSequence: 1 })
     expect(await commentsOf(t, liveId)).toHaveLength(2)
     // A duplicate is not a comment that was said twice, so it does not move the counter (S5).
-    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 2 })
+    expect((await runtimeOf(t, liveId))?.stats).toMatchObject({ comments: 2 })
   })
 
   // Nothing but the transmission and its own data crosses from the client: the shop is the
@@ -583,7 +596,7 @@ describe('liveIngest.withdraw — a comment the platform withdrew is marked, not
     expect(stored[0].deletedAt).toBeGreaterThanOrEqual(asked)
     expect(stored[1].deletedAt).toBeUndefined()
     // Nothing else about the transmission moved: a withdrawal is not a write about the reading.
-    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 2 })
+    expect((await runtimeOf(t, liveId))?.stats).toMatchObject({ comments: 2 })
   })
 
   // A comment deleted before we stored it, or said before this transmission started, is not an

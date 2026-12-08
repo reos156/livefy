@@ -78,6 +78,9 @@ async function seeded(row: ReturnType<typeof shopRow>) {
 
 // One transmission as the reading would have left it. `roomId` is the vendor's, and it is what the
 // dashboard already publishes to the screen as `liveId`.
+//
+// V4 (issue #110): the counters are not here. A batch writes them to `liveRuntime`, so a case that
+// wants a counted live inserts one with `counted` below.
 type LiveRow = {
   shopId: Id<'shops'>
   roomId: string
@@ -87,7 +90,6 @@ type LiveRow = {
   endedAt?: number
   endReason?: string
   failure?: { code: string; meaning: string; at: number }
-  stats: { comments: number; gifts: number; likes: number; members: number; shares: number }
 }
 
 const liveRow = (
@@ -100,11 +102,20 @@ const liveRow = (
   channelHandle: 'balespi.import1',
   status: overrides.status ?? 'connected',
   startedAt,
-  stats: { comments: 0, gifts: 0, likes: 0, members: 0, shares: 0 },
 })
 
 async function transmission(t: Test, row: LiveRow) {
   return await t.run(async ctx => ctx.db.insert('lives', row))
+}
+
+/** V4: the document a written batch keeps the counters in — one per transmission. */
+async function counted(t: Test, liveId: Id<'lives'>, comments: number) {
+  return await t.run(async ctx =>
+    ctx.db.insert('liveRuntime', {
+      liveId,
+      stats: { comments, gifts: 0, likes: 0, members: 0, shares: 0 },
+    }),
+  )
 }
 
 const user = (handle: string) => ({
@@ -215,13 +226,13 @@ describe('liveFeed.feed — the transmission the rail speaks about', () => {
 
   it('carries the failure, the end and the reading’s own counter when it has them', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
-    await transmission(t, {
+    const liveId = await transmission(t, {
       ...liveRow(shopId, 1_000, { status: 'suspended-risk' }),
       endedAt: 1_500,
       endReason: 'CLOSE_REASON',
       failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
-      stats: { comments: 7, gifts: 0, likes: 0, members: 0, shares: 0 },
     })
+    await counted(t, liveId, 7)
 
     const answer = await t.withIdentity(first).query(feed, {})
 
@@ -300,10 +311,8 @@ describe('liveFeed.feed — a comment the platform withdrew', () => {
   // may draw it, and `hasMore` counts what the rail will actually show.
   it('draws neither the rail row nor the timeline row of a marked comment, and keeps the row', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
-    const liveId = await transmission(t, {
-      ...liveRow(shopId, 1_000),
-      stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
-    })
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await counted(t, liveId, 3)
     await said(t, commentRow(shopId, liveId, 100, { text: 'primero' }))
     await said(t, commentRow(shopId, liveId, 200, { text: 'borrado', deletedAt: 250 }))
     await said(t, commentRow(shopId, liveId, 300, { text: 'tercero' }))
@@ -580,16 +589,18 @@ describe('feed — the shop cannot be named by a caller (S6)', () => {
 
 // U2a-2 (issue #104): the rail's one reactive read after it stopped subscribing to `feed`. It is the
 // witness of a reading that ended somewhere else (B3, issue #96), so its whole contract is shape and
-// source: the newest `lives` row of the calling shop, five facts, and no page.
+// source: the newest `lives` row of the calling shop, four facts, and no page. V4 (issue #110) also
+// took the counter out of it: that number moves with every batch, and the witness must not.
 type Watch = {
   status: Status
   endedAt?: number
   endReason?: string
   failure?: { code: string; meaning: string; at: number }
-  comments: number
 }
 
 const watch = makeFunctionReference<'query', Record<string, never>, Watch | null>('liveFeed:watch')
+type Counter = { comments: number }
+const counterOf = makeFunctionReference<'query', Record<string, never>, Counter | null>('liveFeed:counter')
 
 describe('liveFeed.watch — the witness, one row and nothing else', () => {
   it('answers the newest transmission of the shop with its state and no page at all', async () => {
@@ -602,19 +613,21 @@ describe('liveFeed.watch — the witness, one row and nothing else', () => {
 
     const answer = await t.withIdentity(first).query(watch, {})
 
-    // Exactly the five facts of the live row: the shape is the promise (a few hundred bytes, not a page).
-    expect(answer).toEqual({ status: 'connected', comments: 0 })
+    // Exactly the facts of the live row: the shape is the promise (a few hundred bytes, not a page).
+    // And no counter: that number changes every flush, so it answers from its own document (V4).
+    expect(answer).toEqual({ status: 'connected' })
   })
 
-  it('carries the end, the reason, the failure and the counter when the row has them', async () => {
+  it('carries the end, the reason and the failure when the row has them', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
-    await transmission(t, {
+    const liveId = await transmission(t, {
       ...liveRow(shopId, 1_000, { status: 'suspended-risk' }),
       endedAt: 1_500,
       endReason: 'STOPPED',
       failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
-      stats: { comments: 7, gifts: 0, likes: 0, members: 0, shares: 0 },
     })
+    // A counted live whose counter the witness still must not carry.
+    await counted(t, liveId, 7)
 
     const answer = await t.withIdentity(first).query(watch, {})
 
@@ -623,8 +636,8 @@ describe('liveFeed.watch — the witness, one row and nothing else', () => {
       endedAt: 1_500,
       endReason: 'STOPPED',
       failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
-      comments: 7,
     })
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 7 })
   })
 
   // The distinction the rail paints «La lectura está detenida» with: our own stop is written as
@@ -650,6 +663,53 @@ describe('liveFeed.watch — the witness, one row and nothing else', () => {
     const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
 
     expect(await rejection(() => t.withIdentity(first).query(watch, {}))).toEqual({
+      code: 'shop-not-found',
+      field: 'shopId',
+    })
+  })
+})
+
+// V4 (issue #110), S3: the counter alone, in its own answer. The rail asks for it only when this
+// window has no reading of its own to count with — a live an earlier session read, or one read on
+// another machine — so this is the one query the panel subscribes to that a written batch re-runs,
+// and it pays a document of a few dozen bytes instead of the transmission and its page.
+describe('liveFeed.counter — the number alone', () => {
+  it('answers the counter the batch wrote in its own document', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await counted(t, liveId, 248)
+
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 248 })
+  })
+
+  it('answers zero for a transmission nothing was counted on', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, liveRow(shopId, 1_000))
+
+    // A live with no `liveRuntime` counted nothing. Zero is what it counted, not a missing answer.
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 0 })
+  })
+
+  it('answers the newest transmission’s counter, not the biggest of the shop', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const old = await transmission(t, liveRow(shopId, 1_000, { roomId: 'room-old', status: 'ended' }))
+    const newest = await transmission(t, liveRow(shopId, 2_000, { roomId: 'room-new' }))
+    await counted(t, old, 900)
+    await counted(t, newest, 4)
+
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 4 })
+  })
+
+  it('answers null for a shop that never had a transmission', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await t.withIdentity(first).query(counterOf, {})).toBeNull()
+  })
+
+  it('rejects a caller whose own shop does not exist', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).query(counterOf, {}))).toEqual({
       code: 'shop-not-found',
       field: 'shopId',
     })

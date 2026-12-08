@@ -202,6 +202,20 @@ const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(l
 
 const livesOf = (t: Test) => t.run(async ctx => ctx.db.query('lives').collect())
 
+/**
+ * V4 (issue #110): the numbers a batch brings live in their own document, so a test reads them here
+ * and never from the transmission's row.
+ *
+ * Read by scanning instead of by the `by_live` index: `type Test = ReturnType<typeof convexTest>`
+ * loses the schema's data model, so an index read on a table this test knows and the harness's
+ * generic does not is a type error. One document per live makes the scan exact anyway.
+ */
+const runtimeOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx => {
+    const rows = await ctx.db.query('liveRuntime').collect()
+    return rows.find(row => row.liveId === liveId) ?? null
+  })
+
 const productsOf = (t: Test) => t.run(async ctx => ctx.db.query('products').collect())
 
 /**
@@ -287,8 +301,9 @@ async function prepared(t: Test, shopId: Id<'shops'>, name = 'Camisa de lino', o
 
 const lineupOf = (t: Test) => t.run(async ctx => ctx.db.query('lineupItems').collect())
 
-// The transmission a previous attempt left behind: ended, with a counted reading and a failure on
-// it. Everything a reopen must and must not touch is already here.
+// The transmission a previous attempt left behind: ended, with a failure on it. Everything a reopen
+// must and must not touch is already here — the counted reading of it lives in `liveRuntime` (V4),
+// so a test that wants one inserts it beside the row.
 const endedLiveRow = (shopId: Id<'shops'>) => ({
   shopId,
   roomId: ROOM_ID,
@@ -297,9 +312,6 @@ const endedLiveRow = (shopId: Id<'shops'>) => ({
   startedAt: 1_795_000_000_000,
   endedAt: 1_795_000_009_000,
   endReason: 'STREAM_END',
-  lastEventAt: 1_795_000_008_000,
-  viewers: { viewerCount: 12 },
-  stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
   failure: { code: 'STREAM_END', meaning: 'the live finished', at: 1_795_000_009_000 },
 })
 
@@ -495,7 +507,7 @@ describe('ingestBatch — a reconnect replays frames', () => {
     await t.mutation(ingestBatch, batch)
     await t.mutation(ingestBatch, batch)
 
-    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 1 })
+    expect((await runtimeOf(t, liveId))?.stats).toMatchObject({ comments: 1 })
   })
 
   // The capture records the defect a plain uuid check would ship: `fixtures/tiktools/session.json`
@@ -572,7 +584,40 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
       }),
     )
 
-    expect((await liveOf(t, liveId))?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 1 })
+    expect((await runtimeOf(t, liveId))?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 1 })
+  })
+
+  // S1 (issue #110): Convex invalidates a query by **document**, so a batch that touches the
+  // transmission's row is a batch that re-runs every query that reads it — `liveFeed.watch` and
+  // `lineup.current` — for the whole length of a live. The row carries no numbers any more, and a
+  // batch that changes nothing about it leaves it as it was. The proof that nothing is written is
+  // the dashboard's per-function breakdown (S8); this pins the shape that makes it possible.
+  it('leaves the transmission’s row alone for a batch that changes nothing about it', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const before = await liveOf(t, liveId)
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        comments: [commentOf('uuid-1', 'hola')],
+        events: [eventOf('like')],
+        lastEventAt: 1_796_000_000_100,
+        viewers: { viewerCount: 12 },
+      }),
+    )
+
+    const after = await liveOf(t, liveId)
+    expect(after).toEqual(before)
+    expect(after).not.toHaveProperty('stats')
+    expect(after).not.toHaveProperty('viewers')
+    expect(after).not.toHaveProperty('lastEventAt')
+    // The batch's own facts are all in the other document, and nowhere else.
+    expect(await runtimeOf(t, liveId)).toMatchObject({
+      liveId,
+      stats: { comments: 1, gifts: 0, likes: 1, members: 0, shares: 0 },
+      lastEventAt: 1_796_000_000_100,
+      viewers: { viewerCount: 12 },
+    })
   })
 
   it('writes the state it is given and never clears a field the caller did not send', async () => {
@@ -588,11 +633,14 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
         viewers: { viewerCount: 12 },
       }),
     )
-    const ended = await liveOf(t, liveId)
-    expect(ended).toMatchObject({
+    // S1: the row carries the state, and only the state — the numbers the batch brought are
+    // elsewhere.
+    expect(await liveOf(t, liveId)).toMatchObject({
       status: 'ended',
       endedAt: 1_796_000_009_000,
       endReason: 'STREAM_END',
+    })
+    expect(await runtimeOf(t, liveId)).toMatchObject({
       lastEventAt: 1_796_000_008_000,
       viewers: { viewerCount: 12 },
     })
@@ -605,10 +653,12 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
       status: 'ended',
       endedAt: 1_796_000_009_000,
       endReason: 'STREAM_END',
-      lastEventAt: 1_796_000_008_000,
-      viewers: { viewerCount: 12 },
     })
     expect(after).not.toHaveProperty('failure')
+    // And the numbers a batch observed are kept where the previous one left them.
+    const runtime = await runtimeOf(t, liveId)
+    expect(runtime?.lastEventAt).toBe(1_796_000_008_000)
+    expect(runtime?.viewers).toEqual({ viewerCount: 12 })
 
     // And on a transmission that is still running, the batch does write the status it is given.
     const running = await seeded()
@@ -677,6 +727,14 @@ describe('openTransmission — the birth of a transmission', () => {
     const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
     const previous = await t.run(async ctx => ctx.db.insert('lives', endedLiveRow(shopId)))
     await t.run(async ctx =>
+      ctx.db.insert('liveRuntime', {
+        liveId: previous,
+        stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
+        viewers: { viewerCount: 12 },
+        lastEventAt: 1_795_000_008_000,
+      }),
+    )
+    await t.run(async ctx =>
       ctx.db.insert('liveComments', {
         shopId,
         liveId: previous,
@@ -709,9 +767,13 @@ describe('openTransmission — the birth of a transmission', () => {
     // The reading is reopened, not rewritten: the birth time, what was counted and what was
     // observed stay exactly as they were.
     expect(live?.startedAt).toBe(1_795_000_000_000)
-    expect(live?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 })
-    expect(live?.viewers).toEqual({ viewerCount: 12 })
-    expect(live?.lastEventAt).toBe(1_795_000_008_000)
+    // The reading is reopened, not rewritten: what was counted and what was observed stay exactly
+    // as they were, in the document that holds them.
+    expect(await runtimeOf(t, previous)).toMatchObject({
+      stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
+      viewers: { viewerCount: 12 },
+      lastEventAt: 1_795_000_008_000,
+    })
     expect(await commentsOf(t, previous)).toHaveLength(1)
   })
 
@@ -813,7 +875,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
       }),
     )
 
-    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
   })
 
   it('keeps the last observed audience when a later batch observed none', async () => {
@@ -822,7 +884,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(5_222, 11_600_446)] }))
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { sequenceStart: 2, events: [eventOf('like')] }))
 
-    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
   })
 
   it('keeps the count without a total when the frame carried no finite one', async () => {
@@ -830,7 +892,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
 
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(7, 'many')] }))
 
-    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 7 })
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 7 })
   })
 
   // A viewer sequence without a usable count says nothing about the audience: inventing a number
@@ -840,7 +902,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
 
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(undefined, 100)] }))
 
-    expect(await liveOf(t, liveId)).not.toHaveProperty('viewers')
+    expect(await runtimeOf(t, liveId)).not.toHaveProperty('viewers')
   })
 })
 
@@ -855,7 +917,8 @@ describe('recordFailure — the read that could not happen', () => {
         lastEventAt: 1_796_000_000_100,
       }),
     )
-    const before = await liveOf(t, liveId)
+    const liveBefore = await liveOf(t, liveId)
+    const runtimeBefore = await runtimeOf(t, liveId)
 
     await t.mutation(recordFailure, {
       liveId,
@@ -874,11 +937,10 @@ describe('recordFailure — the read that could not happen', () => {
         at: 1_796_000_002_000,
       },
     })
-    // A failure is a fact about the read, not a rewrite of the transmission: the comments it did
-    // read, their counters and its timestamps stay exactly as they were.
-    expect(after?.stats).toEqual(before?.stats)
-    expect(after?.lastEventAt).toBe(before?.lastEventAt)
-    expect(after?.endedAt).toBe(before?.endedAt)
+    // A failure is a fact about the read, not a rewrite of the transmission: what was counted and
+    // what was observed stay exactly as they were.
+    expect(await runtimeOf(t, liveId)).toEqual(runtimeBefore)
+    expect(after?.endedAt).toBe(liveBefore?.endedAt)
     expect(await commentsOf(t, liveId)).toHaveLength(1)
   })
 })
