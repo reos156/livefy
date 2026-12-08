@@ -577,3 +577,81 @@ describe('feed — the shop cannot be named by a caller (S6)', () => {
     ).rejects.toThrow(/shopId/)
   })
 })
+
+// U2a-2 (issue #104): the rail's one reactive read after it stopped subscribing to `feed`. It is the
+// witness of a reading that ended somewhere else (B3, issue #96), so its whole contract is shape and
+// source: the newest `lives` row of the calling shop, five facts, and no page.
+type Watch = {
+  status: Status
+  endedAt?: number
+  endReason?: string
+  failure?: { code: string; meaning: string; at: number }
+  comments: number
+}
+
+const watch = makeFunctionReference<'query', Record<string, never>, Watch | null>('liveFeed:watch')
+
+describe('liveFeed.watch — the witness, one row and nothing else', () => {
+  it('answers the newest transmission of the shop with its state and no page at all', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, liveRow(shopId, 1_000, { roomId: 'room-old', status: 'ended' }))
+    const liveId = await transmission(t, liveRow(shopId, 2_000, { roomId: 'room-new' }))
+    // A thread exists in the record; the witness must not carry a byte of it.
+    await said(t, commentRow(shopId, liveId, 100))
+    await happened(t, eventRow(shopId, liveId, 'gift', 200, { giftName: 'Rosa' }))
+
+    const answer = await t.withIdentity(first).query(watch, {})
+
+    // Exactly the five facts of the live row: the shape is the promise (a few hundred bytes, not a page).
+    expect(answer).toEqual({ status: 'connected', comments: 0 })
+  })
+
+  it('carries the end, the reason, the failure and the counter when the row has them', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, {
+      ...liveRow(shopId, 1_000, { status: 'suspended-risk' }),
+      endedAt: 1_500,
+      endReason: 'STOPPED',
+      failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
+      stats: { comments: 7, gifts: 0, likes: 0, members: 0, shares: 0 },
+    })
+
+    const answer = await t.withIdentity(first).query(watch, {})
+
+    expect(answer).toEqual({
+      status: 'suspended-risk',
+      endedAt: 1_500,
+      endReason: 'STOPPED',
+      failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
+      comments: 7,
+    })
+  })
+
+  // The distinction the rail paints «La lectura está detenida» with: our own stop is written as
+  // `disconnected` + `STOPPED`, and the vendor's end as `ended` + `STREAM_END`. The witness carries
+  // both untouched, so the screen never has to guess which one happened.
+  it('leaves the two endings as the writers wrote them', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, { ...liveRow(shopId, 1_000, { status: 'disconnected' }), endReason: 'STOPPED' })
+    expect(await t.withIdentity(first).query(watch, {})).toMatchObject({ status: 'disconnected', endReason: 'STOPPED' })
+
+    const other = await seeded(shopRow(second.tokenIdentifier, 'otra.tienda'))
+    await transmission(other.t, { ...liveRow(other.shopId, 1_000, { status: 'ended' }), endReason: 'STREAM_END' })
+    expect(await other.t.withIdentity(second).query(watch, {})).toMatchObject({ status: 'ended', endReason: 'STREAM_END' })
+  })
+
+  it('answers null for a shop that never had a transmission', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await t.withIdentity(first).query(watch, {})).toBeNull()
+  })
+
+  it('rejects a caller whose own shop does not exist, the way the dashboard does', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).query(watch, {}))).toEqual({
+      code: 'shop-not-found',
+      field: 'shopId',
+    })
+  })
+})
