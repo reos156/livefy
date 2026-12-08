@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import type { IngestState, IngestStatus } from './ingest-bridge'
 import type { RailUser, TimelineItem } from './live-feed'
-import { mergeRail, railIdentity, railStateFor } from './live-rail'
+import { RAIL_PAGES_NONE, mergeRail, railCanPage, railFirstPage, railIdentity, railOlderPage, railStateFor } from './live-rail'
 
 const AT = 1_700_000_000_000
 
@@ -138,6 +138,63 @@ describe('mergeRail — history, the local tail and the retractions, as one thre
   it('defaults to no retractions', () => {
     const history = [comment(AT, 'doc-1', 'uno')]
     expect(mergeRail({ history, tail: [], limit: 10 }).map(row => row.id)).toEqual(['doc-1'])
+  })
+})
+
+// S19/S20/S22 (issue #104): the rail walks the live backwards, one page at a time. The state of that
+// walk is two facts — the rows read so far and where the older page starts — and every rule about
+// when to stop asking is decided here, so the panel only calls it.
+describe('railPages — reading the live backwards, one page at a time', () => {
+  it('keeps every row the pages answered and names where the older one starts', () => {
+    const first = railFirstPage({ rows: [comment(AT + 2_000, 'p1', 'dos')], next: { n: 4, index: 1 } })
+
+    expect(first.rows.map(row => row.id)).toEqual(['p1'])
+    expect(first.next).toEqual({ n: 4, index: 1 })
+    // A page that names a cursor is a history that can be walked: this is the question the panel asks
+    // when the list reaches its top edge (S19).
+    expect(railCanPage(first)).toBe(true)
+
+    const older = railOlderPage(first, { rows: [comment(AT, 'p2', 'uno')], next: null })
+    // The older page is kept, not drawn over: the merge is what decides what is on screen.
+    expect(older.rows.map(row => row.id)).toEqual(['p1', 'p2'])
+    // S20: nothing older is left, so there is no cursor and no question — no retry, no loop.
+    expect(older.next).toBeNull()
+    expect(railCanPage(older)).toBe(false)
+  })
+
+  it('is not pageable when the live’s transcript did not answer it (S22)', () => {
+    // The record's page is what the rail holds when this machine has no transcript of the live. It
+    // names no cursor, and inventing pagination for it would be asking the disk for a live it does
+    // not hold: the state says so instead of leaving it silent.
+    const record = railFirstPage({ rows: [], next: { n: 9, index: 0 } })
+    expect(record.pageable).toBe(false)
+    expect(railCanPage(record)).toBe(false)
+    // And the state a mount starts in asks nothing at all.
+    expect(RAIL_PAGES_NONE.rows).toEqual([])
+    expect(railCanPage(RAIL_PAGES_NONE)).toBe(false)
+  })
+
+  it('treats an empty older page as the end instead of asking the same cursor again', () => {
+    const first = railFirstPage({ rows: [comment(AT + 2_000, 'p1', 'dos')], next: { n: 4, index: 1 } })
+    // A page with no rows is not progress: asking its cursor again would be the loop S20 forbids, so
+    // the history stops being pageable whatever cursor it repeated.
+    const older = railOlderPage(first, { rows: [], next: { n: 4, index: 1 } })
+
+    expect(older.rows.map(row => row.id)).toEqual(['p1'])
+    expect(older.next).toBeNull()
+    expect(railCanPage(older)).toBe(false)
+  })
+
+  it('prepends a page without duplicating a row and without losing the window', () => {
+    // The pages overlap in one row, which is what a cursor read twice or a batch boundary can
+    // produce. The rule that drops the copy is the merge's identity, not a second one here.
+    const first = railFirstPage({ rows: [comment(AT + 2_000, 'p2', 'dos'), comment(AT + 3_000, 'p3', 'tres')], next: { n: 8, index: 0 } })
+    const older = railOlderPage(first, { rows: [comment(AT + 1_000, 'p1', 'uno'), comment(AT + 2_000, 'copia', 'dos')], next: null })
+
+    expect(mergeRail({ history: older.rows, tail: [], limit: 10 }).map(row => row.id)).toEqual(['p1', 'p2', 'p3'])
+    // And the window stays on the newest rows: reading backwards brings history in, it never pushes
+    // the live's edge out of view (S21).
+    expect(mergeRail({ history: older.rows, tail: [], limit: 2 }).map(row => row.id)).toEqual(['p2', 'p3'])
   })
 })
 

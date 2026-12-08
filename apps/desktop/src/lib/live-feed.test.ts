@@ -107,22 +107,36 @@ describe('transcriptPage — the one IPC call that asks this machine for the liv
     const page = { frames: [{ n: 1, index: 0, at: AT, frame: chat('hola') }], next: { n: 1, index: 0 } }
     const shell = { transcript: vi.fn(async () => page) }
 
-    await expect(transcriptPage('s1', shell)).resolves.toBe(page)
-    // The session and nothing else: the page size and the cursor are main's own defaults (S10).
+    await expect(transcriptPage('s1', null, shell)).resolves.toBe(page)
+    // The session and nothing else on the first page: the page size belongs to main's own defaults
+    // (S10) and there is no cursor to name before a page has been read.
     expect(shell.transcript).toHaveBeenCalledWith({ session: 's1' })
+  })
+
+  it('names the cursor the older page starts at (S19)', async () => {
+    const page = { frames: [{ n: 4, index: 2, at: AT, frame: chat('viejo') }], next: null }
+    const shell = { transcript: vi.fn(async () => page) }
+
+    await expect(transcriptPage('s1', { n: 4, index: 2 }, shell)).resolves.toBe(page)
+    // The cursor is exclusive in main (`transcript` reads the frames strictly older than it), so the
+    // page before the one on screen is exactly the cursor the last page ended on.
+    expect(shell.transcript).toHaveBeenCalledWith({ session: 's1', cursor: { n: 4, index: 2 } })
   })
 
   it('answers null when this shell cannot answer at all', async () => {
     // A browser build has no preload bridge, and a preload older than this renderer has no
     // `transcript`. Both are the same fact: the disk cannot answer, and the record decides (S11).
-    await expect(transcriptPage('s1', undefined)).resolves.toBeNull()
-    await expect(transcriptPage('s1', {} as never)).resolves.toBeNull()
+    await expect(transcriptPage('s1', null, undefined)).resolves.toBeNull()
+    await expect(transcriptPage('s1', null, {} as never)).resolves.toBeNull()
   })
 
   it('answers null instead of throwing when the read fails', async () => {
     const shell = { transcript: vi.fn(async () => { throw new Error('Denied') }) }
 
-    await expect(transcriptPage('s1', shell)).resolves.toBeNull()
+    await expect(transcriptPage('s1', null, shell)).resolves.toBeNull()
+    // A failed older page is not a page either: it answers the same silence, and the rail keeps what
+    // it already holds (S22).
+    await expect(transcriptPage('s1', { n: 2, index: 0 }, shell)).resolves.toBeNull()
   })
 })
 

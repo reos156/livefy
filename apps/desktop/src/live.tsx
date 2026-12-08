@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon, CircleCheckIcon, MessageSquareIcon, PowerIcon, RadioIcon, TriangleAlertIcon } from 'lucide-react'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
@@ -9,7 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useLiveIngest, type LiveIngest } from './lib/ingest-client'
 import { clockOf, initialOf, liveFeedFunctions, nameOf, railHistory, railTimeOf, timelineRows, transcriptPage, type RailRow, type RailUser, type TimelineItem } from './lib/live-feed'
 import type { LiveFeed, LiveFeedWatch } from './lib/live-feed'
-import { mergeRail, railStateFor } from './lib/live-rail'
+import { RAIL_PAGES_NONE, mergeRail, railCanPage, railFirstPage, railIdentity, railOlderPage, railStateFor, type RailPages } from './lib/live-rail'
 import type { IngestFacts, IngestStatus } from './lib/ingest-bridge'
 import { useLiveSurface } from './lib/live-surface'
 import { LIVE_WITHOUT_PRODUCTS, lineupFunctions } from './lib/product-api'
@@ -541,10 +541,23 @@ function RailRowView({ row }: { row: RailRow }) {
 }
 
 /**
- * How many of the newest rows the rail draws: the same forty `liveFeed`'s page was cut to
+ * The newest rows of the live the rail draws: the same forty `liveFeed`'s page was cut to
  * (`convex/liveFeed.ts`'s `LIMIT`), so the window the operator knows did not change with the source.
+ *
+ * S19 (issue #104): it bounds the live's edge and not the history. The pages read backwards are drawn
+ * above it — «el scroll agrega historia arriba» — and a row the operator walked back to is never cut
+ * out from under them.
  */
 const RAIL_LIMIT = 40
+
+/**
+ * S19/S21 (issue #104): how close to an edge a scroll counts as being at it. The top is a hair
+ * tolerant so the older page is asked for before the operator reads a gap; «at the bottom» is a band
+ * because a scroll position never lands on the exact pixel, and a following rail that missed it once
+ * would stop following for the rest of the live.
+ */
+const RAIL_TOP = 2
+const RAIL_BOTTOM = 24
 
 /** S11 (issue #104): the record's fallback page, with the live it belongs to. */
 type RecordPage = { liveId: string | null; rows: TimelineItem[]; more: boolean }
@@ -608,19 +621,26 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // survive on screen just because this mount never saw the frame that retracted it.
   const [tail, setTail] = useState<TimelineItem[]>([])
   const [withdrawn, setWithdrawn] = useState<string[]>([])
+  // S19: one older page in flight at a time, and the height the list had before it arrived so the
+  // operator's row does not move under their eyes.
+  const asking = useRef(false)
+  const heightBefore = useRef<number | null>(null)
+  // Which session the history belongs to, read after an await to tell a page of this live from one
+  // that landed after the mount moved on.
+  const readingSession = useRef<string | undefined>(session)
+  readingSession.current = session
   const subscribe = ingest.subscribe
   useEffect(() => subscribe(update => {
     setTail(current => [...current, ...update.rows.map(row => row.item)])
     setWithdrawn(update.withdrawn)
   }), [subscribe])
 
-  // S10/S11: the first page. `local` is what this machine's transcript answered for the session it
-  // is reading, `page` is the record's fallback — asked for once per mount and only when the disk
-  // cannot answer — and `answered` is whether the question is settled at all. Until it is, the rail
-  // says it is looking, exactly as it did while `feed` was `undefined`; it never claims «no hay
-  // vivo» about a question nobody answered.
-  const [local, setLocal] = useState<TimelineItem[]>([])
-  const [localMore, setLocalMore] = useState(false)
+  // S10/S11/S19: the history. `pages` is what this machine's transcript answered — the first page and
+  // every older one the operator walked back to — `page` is the record's fallback, asked for once per
+  // mount and only when the disk cannot answer, and `answered` is whether the question is settled at
+  // all. Until it is, the rail says it is looking, exactly as it did while `feed` was `undefined`; it
+  // never claims «no hay vivo» about a question nobody answered.
+  const [pages, setPages] = useState<RailPages>(RAIL_PAGES_NONE)
   const [page, setPage] = useState<RecordPage | null>(null)
   const [answered, setAnswered] = useState(false)
   const record = useRef<Promise<RecordPage | null> | null>(null)
@@ -641,9 +661,8 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   useEffect(() => {
     let alive = true
     // The thread belongs to the session that reads it: a new session is a new live, and nothing the
-    // previous one left is this live's thread.
-    setLocal([])
-    setLocalMore(false)
+    // previous one left is this live's thread — including how far back it had been read.
+    setPages(RAIL_PAGES_NONE)
     setTail([])
     setWithdrawn([])
     setAnswered(false)
@@ -654,8 +673,9 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
         const rows = railHistory(answer?.frames ?? [])
         // A page with rows is the whole first page: the record is not read at all (S11).
         if (answer !== null && rows.length > 0) {
-          setLocal(rows)
-          setLocalMore(answer.next !== null)
+          // S19: the cursor the page ended on is where the page before it starts, so the rail keeps
+          // it instead of the frames' positions.
+          setPages(railFirstPage({ rows, next: answer.next }))
           setAnswered(true)
           return
         }
@@ -665,6 +685,10 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
       const fallback = await askRecord()
       if (!alive || fallback === null) return
       setPage(fallback)
+      // S22: the record's page is one page. `liveFeed:feed` takes no cursor, so a history built from
+      // it is not pageable and the rail never asks the disk for a page of a live it does not hold:
+      // it says it cannot go further back, here and in `railCanPage`, instead of leaving it silent.
+      setPages(RAIL_PAGES_NONE)
       setAnswered(true)
     })()
     return () => { alive = false }
@@ -779,13 +803,25 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // it is the only place the ending of a live read elsewhere is written.
   const facts = session === undefined ? recordFacts(witness) : {}
   const view: IngestStatus = { ...status, ...facts }
-  const state = session === undefined && !answered ? 'loading' : railStateFor({ status: view, hasHistory: local.length > 0 || inherited.length > 0 })
-  // One thread: the page (or pages) and the tail merged by identity, the retracted rows hidden,
-  // ordered by each row's own clock and cut to the window — and only then the runs of likes
-  // collapsed, once, over the merged thread (S17).
-  const rows = timelineRows(mergeRail({ history: [...local, ...inherited], tail, withdrawn, limit: RAIL_LIMIT }))
+  const state = session === undefined && !answered ? 'loading' : railStateFor({ status: view, hasHistory: pages.rows.length > 0 || inherited.length > 0 })
+  // S19/S21 (issue #104): two windows, not one cut. The rows the stream pushed are drawn as the newest
+  // forty — the same window at the live's edge the rail drew when the record answered it, and the
+  // bound that keeps a long live from growing without end — and the history read backwards is drawn on
+  // top of them **without a cut**. Cutting the thread as a whole would drop the oldest row of the page
+  // the operator just asked for, and the live would then be reachable only in holes (criterion 9).
+  const stored = [...pages.rows, ...inherited]
+  const arriving = tail.slice(-RAIL_LIMIT)
+  const thread = mergeRail({ history: stored, tail: arriving, withdrawn, limit: stored.length + arriving.length })
+  const rows = timelineRows(thread)
+  // S21 (issue #104): the newest row the window draws, as its own identity — not the number of rows.
+  // With the full forty drawn, an arrival changes which row is last and never the count, and
+  // following has to move with the row or it stops following exactly when the live is busiest.
+  const newest = thread.at(-1)
+  const newestKey = newest === undefined ? null : railIdentity(newest)
   const total = view.comments ?? 0
-  const more = localMore || (inherited.length > 0 && page !== null && page.more)
+  // The note that promises history left to read: the transcript named the cursor the older page
+  // starts at, or the record says it holds pages this build cannot page (S22).
+  const more = railCanPage(pages) || (inherited.length > 0 && page !== null && page.more)
   const startedAt = railTimeOf(view.startedAt)
   const endedAt = railTimeOf(view.endedAt)
   const failure = view.failure
@@ -799,7 +835,61 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
     if (!follow) return
     const element = list.current
     if (element !== null) element.scrollTop = element.scrollHeight
-  }, [follow, rows.length])
+  }, [follow, newestKey])
+
+  // S22 (issue #104): the page arrived above the operator, so the height it added is added to their
+  // position too. Without this the view jumps to the oldest row of the page they just asked for,
+  // which reads as a repaint under their fingers — the flicker this load must not have. Measured
+  // around the render that appended the rows, and only when a page actually brought some.
+  useLayoutEffect(() => {
+    const before = heightBefore.current
+    heightBefore.current = null
+    const element = list.current
+    if (before === null || element === null) return
+    element.scrollTop += element.scrollHeight - before
+  }, [pages.rows.length])
+
+  // S19 (issue #104): the page before the first one the rail holds. The cursor is the one the page
+  // before it ended on — main's exclusive position of the oldest row loaded — and the rows it brings
+  // join the history the merge already reads, so a frame that is also in the tail stays one row.
+  async function olderPage(): Promise<void> {
+    // No session to ask, a history that cannot be paged (S22) or one that reached the beginning of
+    // the live (S20), and a page already on its way: four reasons to send no second request.
+    if (session === undefined || !railCanPage(pages) || asking.current) return
+    const cursor = pages.next
+    asking.current = true
+    try {
+      const answer = await transcriptPage(session, cursor)
+      // The mount moved to another live while the page was on its way: these rows belong to a thread
+      // this rail no longer draws, and the effect above already reset the history for the new one.
+      if (readingSession.current !== session) return
+      if (answer === null) {
+        // Nothing reached a page at all — a preload older than this renderer, a read that failed —
+        // and asking again on the next scroll would fail exactly the same way. The history stops
+        // being pageable; what it already holds is drawn as it was.
+        setPages(current => ({ ...current, next: null, pageable: false }))
+        return
+      }
+      const older = railHistory(answer.frames)
+      if (older.length > 0 && list.current !== null) heightBefore.current = list.current.scrollHeight
+      setPages(current => railOlderPage(current, { rows: older, next: answer.next }))
+    } finally {
+      asking.current = false
+    }
+  }
+
+  // S19/S21 (issue #104): where the operator is decides the two things a scroll does here.
+  //   - At the top edge, the page before this one is asked for, so the live can be walked back to its
+  //     first comment (criterion 8). Asked for and not waited for: the list never blocks on a page.
+  //   - Away from the bottom, following stops. A row that arrives while somebody reads history must
+  //     not carry them to the end (criterion 10), and the «Seguir» chip is that state: the signal
+  //     this rail respects, painted where the operator already looks instead of kept invisibly.
+  function scrolled(): void {
+    const element = list.current
+    if (element === null) return
+    setFollow(element.scrollHeight - element.scrollTop - element.clientHeight <= RAIL_BOTTOM)
+    if (element.scrollTop <= RAIL_TOP) void olderPage()
+  }
 
   async function retry() {
     setRetrying(true)
@@ -855,6 +945,7 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
               role="log"
               aria-live="polite"
               aria-label="Comentarios del live"
+              onScroll={scrolled}
               className="mt-2.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
             >
               {rows.map(row => (

@@ -222,9 +222,18 @@ export function nameOf(user: RailUser | null): string {
 /** Exposed for the rail's tests: the shapes it can draw, so a stale deployment is provably ignored. */
 export const DRAWN_KINDS = ['comment', 'gift', 'like'] as const
 
+/** The one method of the preload the transcript read needs, so a test can hand in its own. */
+type TranscriptShell = {
+  transcript?(args: { session: string; cursor?: LivefyIngestCursor | null; limit?: number }): Promise<LivefyIngestTranscriptPage>
+}
+
 /**
- * S10 (issue #104): one page of the live's local transcript, newest frame first, asked from main over
- * the IPC the preload exposes.
+ * S10/S19 (issue #104): one page of the live's local transcript, asked from main over the IPC the
+ * preload exposes.
+ *
+ * `cursor` is where the page starts, and it is main's own exclusive position: `null` reads the newest
+ * frames (the page a mount draws), and the `next` a page answered reads the frames strictly older
+ * than the one it names — which is one page before the one on screen, with no frame read twice.
  *
  * `null` means «this shell cannot answer» — a browser build has no preload bridge at all, and a
  * preload older than this renderer has no `transcript` — which is the same fact for the caller: the
@@ -240,14 +249,14 @@ export const DRAWN_KINDS = ['comment', 'gift', 'like'] as const
  */
 export async function transcriptPage(
   session: string,
-  shell: {
-    transcript?(args: { session: string }): Promise<LivefyIngestTranscriptPage>
-  } | undefined = typeof window === 'undefined' ? undefined : window.livefyIngest,
+  cursor: LivefyIngestCursor | null = null,
+  shell: TranscriptShell | undefined = typeof window === 'undefined' ? undefined : window.livefyIngest,
 ): Promise<LivefyIngestTranscriptPage | null> {
   const ask = shell?.transcript
   if (shell === undefined || ask === undefined) return null
   try {
-    return await ask.call(shell, { session })
+    // The first page names no cursor and no size: main's defaults are the newest frames of the live.
+    return await ask.call(shell, cursor === null ? { session } : { session, cursor })
   } catch {
     return null
   }
