@@ -1,5 +1,7 @@
 import { ConvexError, v } from 'convex/values'
 import { query } from './_generated/server'
+import type { QueryCtx } from './_generated/server'
+import type { Id } from './_generated/dataModel'
 import { liveConnection } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
 import { projectEvent, type TimelineItem } from './lib/liveTimeline'
@@ -32,14 +34,17 @@ const failure = v.object({ code: v.string(), meaning: v.string(), at: v.number()
 
 // The witness's answer (see `watch`): the live row's state and nothing else. No page, no comment, no
 // timeline — a few hundred bytes where the rail's page carried ~130 KB, and it re-runs only when
-// the live row itself changes instead of once per written batch.
+// the live row itself changes instead of once per written batch. V4 (issue #110) took the last
+// number out of it: the counter a batch moves now lives in `liveRuntime`, read by `counter` below.
 const watchView = v.object({
   status: liveConnection,
   endedAt: v.optional(v.number()),
   endReason: v.optional(v.string()),
   failure: v.optional(failure),
-  comments: v.number(),
 })
+
+/** The counter alone (V4, S3): the one fact a written batch changes, in its own answer. */
+const counterView = v.object({ comments: v.number() })
 
 const liveView = v.object({
   // The vendor's roomId, which is what the dashboard already publishes to the screen as `liveId`.
@@ -217,7 +222,7 @@ export const feed = query({
         ...(live.endedAt === undefined ? {} : { endedAt: live.endedAt }),
         ...(live.endReason === undefined ? {} : { endReason: live.endReason }),
         ...(live.failure === undefined ? {} : { failure: live.failure }),
-        comments: live.stats?.comments ?? 0,
+        comments: await countedComments(ctx, live._id),
       },
       comments: page.map(row => ({
         id: row._id,
@@ -237,6 +242,20 @@ export const feed = query({
     }
   },
 })
+// T4b: the counters a transmission counted are its own document (V4, issue #110). The row of
+// `lives` changes in transitions; the numbers a batch brings change every flush, so reading them is
+// the only reason a query pays for a batch, and only whoever shows a counter does.
+//
+// A transmission with no `liveRuntime` counted nothing: the document is created by the first batch
+// that writes one, and an old row whose counters were never migrated reads as zero here.
+async function countedComments(ctx: QueryCtx, liveId: Id<'lives'>): Promise<number> {
+  const runtime = await ctx.db
+    .query('liveRuntime')
+    .withIndex('by_live', q => q.eq('liveId', liveId))
+    .first()
+  return runtime?.stats?.comments ?? 0
+}
+
 /**
  * The witness, not the rail (U2a-2, issue #104). One row — the shop's newest transmission — read
  * through the index the dashboard already uses, with the five facts that describe its state.
@@ -280,9 +299,38 @@ export const watch = query({
       ...(live.endedAt === undefined ? {} : { endedAt: live.endedAt }),
       ...(live.endReason === undefined ? {} : { endReason: live.endReason }),
       ...(live.failure === undefined ? {} : { failure: live.failure }),
-      // The reading's own counter, so a finished live can say how much it stored — zero when it kept
-      // no counters, which is what it counted.
-      comments: live.stats?.comments ?? 0,
     }
+  },
+})
+
+/**
+ * The counter, and only the counter (V4, S3 — issue #110). The rail shows «N leídos» from the local
+ * reading when this window has one, so this query is asked only when it does not: a live an earlier
+ * session read, or one read on another machine. It answers with the number the record holds and
+ * reads a document of a few dozen bytes, which is what makes paying a batch affordable — the
+ * alternative was every query in the panel paying it.
+ */
+export const counter = query({
+  args: {},
+  returns: v.union(v.null(), counterView),
+  handler: async ctx => {
+    const ownerId = await requireUser(ctx)
+    const shop = await ctx.db
+      .query('shops')
+      .withIndex('by_owner', q => q.eq('ownerId', ownerId))
+      .first()
+    // The same refusal the other two make: one shop per owner and no argument to name another.
+    if (!shop) throw new ConvexError({ code: 'shop-not-found', field: 'shopId' })
+
+    const live = await ctx.db
+      .query('lives')
+      .withIndex('by_shop_started', q => q.eq('shopId', shop._id))
+      .order('desc')
+      .first()
+    // No transmission is `null`: there is no counter to show, and zero would be a number invented
+    // about a live that does not exist.
+    if (live === null) return null
+
+    return { comments: await countedComments(ctx, live._id) }
   },
 })

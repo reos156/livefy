@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { DashboardStats, LiveStatusView } from './lib/shop-api'
 import type { LiveConnection } from './lib/shop-api'
-import type { LiveFeed, LiveFeedWatch } from './lib/live-feed'
+import type { LiveFeed, LiveFeedCounter, LiveFeedWatch } from './lib/live-feed'
 import type { LineupView, ProductInput, ProductView } from './lib/product-api'
 // The column's failure copy, imported as the values they are: the refusal tests pin the sentence the
 // operator reads to the map that produces it, so a code added to the backend cannot silently read
@@ -60,6 +60,9 @@ const state = vi.hoisted(() => {
     // reactive read the rail still makes (the witness of an ending recorded elsewhere, B3).
     // `undefined` is «the record has not answered», `null` is «this shop has no transmission».
     watch: undefined as LiveFeedWatch | null | undefined,
+    // V4 (issue #110), S3: what `liveFeed:counter` answers — the number the record holds, which the
+    // rail asks for only when this machine has no reading of its own to count with.
+    counter: undefined as LiveFeedCounter | null | undefined,
     // S10/S11 (issue #104): the page the local transcript answers for the live being read, and every
     // call it received. `next` is `null` when nothing older is left on this machine.
     transcriptFrames: [] as { n: number; index: number; at: number; frame: unknown }[],
@@ -184,6 +187,7 @@ vi.mock('convex/react', () => {
       // hands the harness a feed proves the rail ignores it instead of failing on a silent mock.
       if (name === 'liveFeed:feed') return state.feed
       if (name === 'liveFeed:watch') return state.watch
+      if (name === 'liveFeed:counter') return state.counter
       if (name === 'products:list') return state.products
       if (name === 'lineup:current') return state.lineup
       return state.stats
@@ -327,6 +331,7 @@ afterEach(() => {
     feedReads: 0,
     feedHangs: false,
     watch: undefined as LiveFeedWatch | null | undefined,
+    counter: undefined as LiveFeedCounter | null | undefined,
     transcriptFrames: [] as { n: number; index: number; at: number; frame: unknown }[],
     transcriptNext: null as { n: number; index: number } | null,
     transcriptCalls: [] as { session: string; cursor?: unknown; limit?: number }[],
@@ -485,8 +490,9 @@ function ingestStub() {
 //   IPC      the live's local transcript for the first page (S10) and the batches the bridge pushes
 //            for everything after it (S15), both driven through the real bridge by `ingestStub`.
 
-/** The record's live row, as `liveFeed:watch` answers it (S14/B3). */
-const watchOf = (row: Partial<LiveFeedWatch> & { status: LiveConnection }): LiveFeedWatch => ({ comments: 0, ...row })
+/** The record's live row, as `liveFeed:watch` answers it (S14/B3). The counter is not in it: it is
+ * `liveFeed:counter` (V4), which is why a case that needs a number sets `state.counter`. */
+const watchOf = (row: Partial<LiveFeedWatch> & { status: LiveConnection }): LiveFeedWatch => ({ ...row })
 
 /** One chat frame as the socket sends it, with the clock the frame itself carries. */
 const chatFrame = (text: string, { user = 'yuli', at: sentAt = at(20, 44), messageUuid = `m-${text}` } = {}) =>
@@ -1790,7 +1796,9 @@ describe('panel — the live card regions', () => {
   it('says the live ended instead of showing an empty list', async () => {
     // A live this machine never read: the record's live row is the only place its ending is written,
     // and `railStateFor` reads it the same way it reads the ingestor's own facts.
-    state.watch = watchOf({ status: 'ended', endedAt: at(20, 47), endReason: 'STREAM_END', comments: 248 })
+    state.watch = watchOf({ status: 'ended', endedAt: at(20, 47), endReason: 'STREAM_END' })
+    // V4 (issue #110), S3: the number the note prints comes from its own document now.
+    state.counter = { comments: 248 }
     renderWithSurface({ feed: NO_LIVE })
     await act(async () => {})
     const comments = commentsRegion()

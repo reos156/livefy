@@ -54,8 +54,15 @@ export type LiveFeedWatch = {
   endedAt?: number
   endReason?: string
   failure?: { code: string; meaning: string; at: number }
-  comments: number
 }
+
+/**
+ * V4 (issue #110), S3: the counter alone. It is a query of its own because the number changes with
+ * every written batch while the witness above changes twice in a life — keeping them together made
+ * the rail re-read the live row every ~10 s for the whole length of a live. The rail subscribes to
+ * this one only when this window has no reading of its own to count with.
+ */
+export type LiveFeedCounter = { comments: number }
 
 // The person as the rail shows them. It mirrors the server's `liveUser` on purpose: the renderer
 // never imports a Convex validator, and a field added on one side without the other is a type error
@@ -154,6 +161,9 @@ export const liveFeedFunctions = {
   // else. One row, a few hundred bytes, re-run only when that row changes: the subscription duty
   // `feed` used to carry, without the page.
   watch: makeFunctionReference<'query', Record<string, never>, LiveFeedWatch | null>('liveFeed:watch'),
+  // V4 (issue #110), S3: the counter of a live this window is not reading. One small document and no
+  // page, asked only when the local stream has no session to take the number from.
+  counter: makeFunctionReference<'query', Record<string, never>, LiveFeedCounter | null>('liveFeed:counter'),
   // The power control: closing the live surface closes the capture with it, so the rail never shows
   // a live the operator stopped watching.
   stopReading: makeFunctionReference<'mutation', Record<string, never>, { stopped: boolean }>('lives:stopReading'),

@@ -8,7 +8,7 @@ import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLiveIngest, type LiveIngest } from './lib/ingest-client'
 import { clockOf, initialOf, liveFeedFunctions, nameOf, railHistory, railTimeOf, timelineRows, transcriptPage, type RailRow, type RailUser, type TimelineItem } from './lib/live-feed'
-import type { LiveFeed, LiveFeedWatch } from './lib/live-feed'
+import type { LiveFeed, LiveFeedCounter, LiveFeedWatch } from './lib/live-feed'
 import { RAIL_PAGES_NONE, mergeRail, railCanPage, railFirstPage, railIdentity, railOlderPage, railStateFor, type RailPages } from './lib/live-rail'
 import type { IngestFacts, IngestStatus } from './lib/ingest-bridge'
 import { useLiveSurface } from './lib/live-surface'
@@ -573,9 +573,15 @@ type RecordPage = { liveId: string | null; rows: TimelineItem[]; more: boolean }
  * `meaning`, while a reading writes it with the socket's numeric close and its attempts. Mapping one
  * onto the other would invent a close nobody reported.
  */
-function recordFacts(witness: LiveFeedWatch | null | undefined): IngestFacts {
+function recordFacts(
+  witness: LiveFeedWatch | null | undefined,
+  counter: LiveFeedCounter | null | undefined,
+): IngestFacts {
   if (witness === undefined || witness === null) return {}
-  const facts: IngestFacts = { comments: witness.comments }
+  const facts: IngestFacts = {}
+  // V4 (issue #110), S3: the counter is a document of its own and it may still be loading, so it is
+  // copied when it answers. Standing in a zero while it does would print a count the live never had.
+  if (counter !== undefined && counter !== null) facts.comments = counter.comments
   if (witness.endedAt !== undefined) facts.endedAt = witness.endedAt
   if (witness.endReason !== undefined) facts.endReason = witness.endReason
   return facts
@@ -720,6 +726,14 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // stale, and did the reading end somewhere this window did not see.
   const witness = useQuery(liveFeedFunctions.watch)
   const witnessStatus = witness?.status
+  // V4 (issue #110), S3: the counter this window shows when it is not reading the live itself. It is
+  // the one panel subscription a written batch re-runs, so it is not even subscribed while a local
+  // session exists: the bridge publishes that number (`IngestFacts.comments`) and this one would be
+  // a second copy of the same fact, paid for every ~10 s.
+  const counter = useQuery(
+    liveFeedFunctions.counter,
+    session === undefined ? {} : ('skip' as const),
+  )
   const readersOf = ingest.readers
 
   // B3 (S1): the live ends somewhere else — another window on the same shop, another machine
@@ -801,7 +815,7 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // S16: the six readings, from what the ingestor says plus whether a stored thread exists. While
   // this machine has no reading of its own, the record's live row is what they are read against:
   // it is the only place the ending of a live read elsewhere is written.
-  const facts = session === undefined ? recordFacts(witness) : {}
+  const facts = session === undefined ? recordFacts(witness, counter) : {}
   const view: IngestStatus = { ...status, ...facts }
   const state = session === undefined && !answered ? 'loading' : railStateFor({ status: view, hasHistory: pages.rows.length > 0 || inherited.length > 0 })
   // S19/S21 (issue #104): two windows, not one cut. The rows the stream pushed are drawn as the newest
