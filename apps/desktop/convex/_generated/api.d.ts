@@ -13,6 +13,7 @@ import type * as catalogSeed from "../catalogSeed.js";
 import type * as config from "../config.js";
 import type * as dashboard from "../dashboard.js";
 import type * as http from "../http.js";
+import type * as lib_legacyLiveSchema from "../lib/legacyLiveSchema.js";
 import type * as lib_liveConnection from "../lib/liveConnection.js";
 import type * as lib_liveIngest from "../lib/liveIngest.js";
 import type * as lib_liveTimeline from "../lib/liveTimeline.js";
@@ -46,6 +47,7 @@ declare const fullApi: ApiFromModules<{
   config: typeof config;
   dashboard: typeof dashboard;
   http: typeof http;
+  "lib/legacyLiveSchema": typeof lib_legacyLiveSchema;
   "lib/liveConnection": typeof lib_liveConnection;
   "lib/liveIngest": typeof lib_liveIngest;
   "lib/liveTimeline": typeof lib_liveTimeline;
