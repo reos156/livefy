@@ -65,6 +65,14 @@ const state = vi.hoisted(() => {
     transcriptFrames: [] as { n: number; index: number; at: number; frame: unknown }[],
     transcriptNext: null as { n: number; index: number } | null,
     transcriptCalls: [] as { session: string; cursor?: unknown; limit?: number }[],
+    // S19/S20 (issue #104): the older pages the transcript answers, filed under the cursor that names
+    // where each one starts. A test walks the live backwards through them and counts what was asked;
+    // a cursor nobody registered answers empty, which is the end of a history (S20).
+    transcriptOlder: [] as {
+      cursor: { n: number; index: number }
+      frames: { n: number; index: number; at: number; frame: unknown }[]
+      next: { n: number; index: number } | null
+    }[],
     // Issue #59: how many times the power control asked to stop it.
     stopReads: 0,
     // Issue #60: how many times the main-process reader was asked for a socket.
@@ -322,6 +330,11 @@ afterEach(() => {
     transcriptFrames: [] as { n: number; index: number; at: number; frame: unknown }[],
     transcriptNext: null as { n: number; index: number } | null,
     transcriptCalls: [] as { session: string; cursor?: unknown; limit?: number }[],
+    transcriptOlder: [] as {
+      cursor: { n: number; index: number }
+      frames: { n: number; index: number; at: number; frame: unknown }[]
+      next: { n: number; index: number } | null
+    }[],
     stopReads: 0,
     readers: [] as { session: string; liveId: string | null; mine: boolean }[],
     readersReject: false,
@@ -433,11 +446,15 @@ function ingestStub() {
     pending: vi.fn(async (_args: { session: string }): Promise<{ n: number; at: number; frames: string[]; liveId?: string }[]> => []),
     ack: vi.fn(async (_args: { session: string; through: number }): Promise<void> => {}),
     sessions: vi.fn(async (): Promise<{ session: string; liveId?: string; count: number }[]> => []),
-    // S10 (U3, issue #104): the live's local transcript, newest frame first. The frames are the ones
-    // the test stored, so the panel's own projection is what turns them into rows.
+    // S10/S19 (U3, issue #104): the live's local transcript, newest frame first. The frames are the
+    // ones the test stored, so the panel's own projection is what turns them into rows. A page asked
+    // for a cursor is the older one the test filed under it, which is how walking backwards is read.
     transcript: vi.fn(async (args: { session: string; cursor?: { n: number; index: number } | null; limit?: number }): Promise<LivefyIngestTranscriptPage> => {
       state.transcriptCalls.push({ ...args })
-      return { frames: state.transcriptFrames, next: state.transcriptNext }
+      const cursor = args.cursor ?? null
+      if (cursor === null) return { frames: state.transcriptFrames, next: state.transcriptNext }
+      const older = state.transcriptOlder.find(page => page.cursor.n === cursor.n && page.cursor.index === cursor.index)
+      return older === undefined ? { frames: [], next: null } : { frames: older.frames, next: older.next }
     }),
     // S7 (T4): the sessions main is actually reading with. Read from `state` when asked, so a test
     // can change the answer between a mount and a remount, the way a reader that never stopped is.
@@ -3976,8 +3993,8 @@ describe('panel — el riel se dibuja con el stream local', () => {
   })
 
   /** The live is on: the power control opens it and main names the room it is reading. */
-  async function openReading() {
-    const view = renderWithSurface()
+  async function openReading(feed?: LiveFeed) {
+    const view = renderWithSurface(feed === undefined ? {} : { feed })
     fireEvent.click(openLiveButton())
     await act(async () => {})
     await act(async () => {
@@ -4036,5 +4053,223 @@ describe('panel — el riel se dibuja con el stream local', () => {
     expect(within(log).getByText('llega a Córdoba?')).toBeTruthy()
     // S14/S18: a written batch is pushed at the rail; it never becomes a new read of the record.
     expect(state.feedReads).toBe(1)
+  })
+
+  // --- S19/S20/S21/S22: the rail walks the live backwards, and never drags the operator with it ---
+
+  /**
+   * jsdom has no layout, so a test that scrolls says how tall the list is and where it sits. A
+   * browser clamps the position to what fits, which this does too: a following rail then lands on
+   * the bottom edge and an assertion reads a real coordinate instead of an unbounded number.
+   */
+  function layoutOf(log: HTMLElement, top: number, height: number, viewport = 200) {
+    const box = { top, height, viewport }
+    Object.defineProperty(log, 'scrollHeight', { get: () => box.height, configurable: true })
+    Object.defineProperty(log, 'clientHeight', { get: () => box.viewport, configurable: true })
+    Object.defineProperty(log, 'scrollTop', {
+      get: () => box.top,
+      set: (next: number) => { box.top = Math.max(0, Math.min(next, Math.max(0, box.height - box.viewport))) },
+      configurable: true,
+    })
+    return box
+  }
+
+  /** One older page of the transcript, filed under the cursor the page before it ended on (S19). */
+  function olderPageOf(
+    cursor: { n: number; index: number },
+    frames: { at: number; frame: unknown }[],
+    next: { n: number; index: number } | null,
+  ) {
+    state.transcriptOlder.push({
+      cursor,
+      frames: frames.map((entry, index) => ({ n: cursor.n, index, at: entry.at, frame: entry.frame })),
+      next,
+    })
+  }
+
+  // S19 (issue #104): the live stops being a window of forty rows. The page before the one on screen
+  // starts at the cursor the last page ended on — the position of the oldest row it loaded — and the
+  // rows it brings are merged into the same thread, so walking back reaches the first comment.
+  it('asks for the page before the one on screen when the list reaches its top edge', async () => {
+    // The first page holds the newest row and names where the older page starts.
+    state.transcriptFrames = [{ n: 2, index: 1, at: at(20, 46), frame: chat('lo de después', { at: at(20, 46) }) }]
+    state.transcriptNext = { n: 2, index: 1 }
+    olderPageOf({ n: 2, index: 1 }, [{ at: at(20, 44), frame: chat('lo del principio', { at: at(20, 44) }) }], null)
+
+    await openReading()
+    const log = await within(comments()).findByRole('log')
+    expect(within(log).queryByText('lo del principio')).toBeNull()
+    const box = layoutOf(log, 400, 1_000)
+
+    // Twice in the same breath: a page already on its way is one page, not two.
+    box.top = 0
+    fireEvent.scroll(log)
+    fireEvent.scroll(log)
+    await act(async () => {})
+
+    expect(await within(log).findByText('lo del principio')).toBeTruthy()
+    expect(within(log).getByText('lo de después')).toBeTruthy()
+    expect(state.transcriptCalls).toEqual([
+      { session: 's1' },
+      { session: 's1', cursor: { n: 2, index: 1 } },
+    ])
+  })
+
+  // S20 (issue #104): the rail reaches the beginning of the live and says nothing older is left. No
+  // retry, no loop: a page with no cursor is the last question the list asks.
+  it('stops at the beginning of the live, with no retry and no loop', async () => {
+    state.transcriptFrames = [{ n: 6, index: 2, at: at(20, 50), frame: chat('tercera', { at: at(20, 50) }) }]
+    state.transcriptNext = { n: 6, index: 2 }
+    olderPageOf({ n: 6, index: 2 }, [{ at: at(20, 48), frame: chat('segunda', { at: at(20, 48) }) }], { n: 4, index: 0 })
+    olderPageOf({ n: 4, index: 0 }, [{ at: at(20, 46), frame: chat('primera', { at: at(20, 46) }) }], null)
+
+    await openReading()
+    const log = await within(comments()).findByRole('log')
+    layoutOf(log, 0, 1_000)
+
+    fireEvent.scroll(log)
+    await act(async () => {})
+    fireEvent.scroll(log)
+    await act(async () => {})
+    // The cursor moved with the pages: each one asked where the last one ended, and nothing repeated.
+    expect(state.transcriptCalls).toEqual([
+      { session: 's1' },
+      { session: 's1', cursor: { n: 6, index: 2 } },
+      { session: 's1', cursor: { n: 4, index: 0 } },
+    ])
+    expect(within(log).getByText('primera')).toBeTruthy()
+
+    // One more try at the top: the last page named no cursor, so nothing is asked.
+    fireEvent.scroll(log)
+    await act(async () => {})
+    expect(state.transcriptCalls).toHaveLength(3)
+    // The whole live is on screen, so the note that promised more history is gone.
+    expect(within(comments()).queryByText(/Se muestran los últimos/)).toBeNull()
+  })
+
+  // S21, criterion 10 (issue #104): a row that arrives while the operator is reading history must not
+  // carry them to the bottom. The chip that says «Seguir» is the state, and it is what gets respected.
+  it('does not drag the operator to the bottom when a row arrives while they read history', async () => {
+    state.transcriptFrames = [{ n: 3, index: 0, at: at(20, 44), frame: chat('viejo', { at: at(20, 44) }) }]
+
+    const view = await openReading()
+    const log = await within(comments()).findByRole('log')
+    const box = layoutOf(log, 40, 1_000)
+
+    // They scrolled up to read: away from the edge, the chip stops saying «Seguir».
+    fireEvent.scroll(log)
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'Seguir' }).getAttribute('aria-pressed')).toBe('false')
+
+    // A comment arrives while they are still up there, and the list grows below them.
+    box.height = 1_200
+    await emitBatch(view, [chatFrame('nuevo', { at: at(20, 46) })])
+
+    expect(within(log).getByText('nuevo')).toBeTruthy()
+    expect(box.top).toBe(40)
+  })
+
+  // S21 (issue #104): «la ventana sigue pegada al borde del vivo por defecto». With the full forty
+  // rows drawn the count does not change when one arrives, so the window has to follow the row that
+  // did — otherwise the rail stops following exactly when the live is busiest.
+  it('keeps the window at the live’s edge while following, with the full forty rows drawn', async () => {
+    state.transcriptFrames = Array.from({ length: 40 }, (_, index) => ({
+      n: 1,
+      index: 39 - index,
+      at: at(20, 0) + index * 1_000,
+      frame: chat(`comentario ${index}`, { messageUuid: `m-${index}`, at: at(20, 0) + index * 1_000 }),
+    }))
+
+    const view = await openReading()
+    const log = await within(comments()).findByRole('log')
+    expect(within(log).getAllByRole('listitem')).toHaveLength(40)
+    const box = layoutOf(log, 800, 1_000)
+
+    // The comment arrives and the content grows below, which is what moves the bottom edge.
+    box.height = 1_200
+    await emitBatch(view, [chatFrame('el último', { at: at(20, 40) })])
+
+    expect(within(log).getByText('el último')).toBeTruthy()
+    expect(box.top).toBe(1_000)
+  })
+
+  // Criterion 8/9 (issue #104): the live is reachable down to its first comment, in one continuous
+  // thread. A window that cut the whole thread to forty rows would hide the oldest rows of every page
+  // just read, so scrolling back would jump over them instead of drawing them.
+  it('draws every row the pages brought, so the first comment of the live is reachable', async () => {
+    // A first page of 45 stored frames — main's own page is 50 — so the forty-row cut already hid
+    // five of them before the operator scrolled anywhere.
+    state.transcriptFrames = Array.from({ length: 45 }, (_, index) => ({
+      n: 2,
+      index: 44 - index,
+      at: at(20, 0) + index * 1_000,
+      frame: chat(`comentario ${index}`, { messageUuid: `m-${index}`, at: at(20, 0) + index * 1_000 }),
+    }))
+    state.transcriptNext = { n: 2, index: 0 }
+    olderPageOf(
+      { n: 2, index: 0 },
+      Array.from({ length: 10 }, (_, index) => ({
+        at: at(19, 50) + index * 1_000,
+        frame: chat(`viejo ${index}`, { messageUuid: `v-${index}`, at: at(19, 50) + index * 1_000 }),
+      })),
+      null,
+    )
+
+    await openReading()
+    const log = await within(comments()).findByRole('log')
+    const box = layoutOf(log, 0, 1_000)
+
+    // Before the page arrives, the five rows the old window hid are already on screen: the history
+    // the transcript answered is drawn whole, and only the live's edge keeps its forty rows.
+    expect(within(log).getByText('comentario 0')).toBeTruthy()
+    expect(within(log).getAllByRole('listitem')).toHaveLength(45)
+
+    box.top = 0
+    fireEvent.scroll(log)
+    await act(async () => {})
+
+    // The first comment of the live, in the same thread and ordered by the clock of each row.
+    expect(await within(log).findByText('viejo 0')).toBeTruthy()
+    expect(within(log).getAllByRole('listitem')).toHaveLength(55)
+    expect(within(log).getAllByRole('listitem')[0]?.textContent).toContain('viejo 0')
+  })
+
+  // S21 (issue #104): the live's edge is still a window of forty rows. What the stream pushes is
+  // drawn as the newest forty — the same count the rail drew when the record answered the page — so a
+  // long live does not turn the rail into an unbounded list.
+  it('keeps the live’s edge a window of forty rows, as it was before', async () => {
+    const view = await openReading()
+    await emitBatch(view, Array.from({ length: 45 }, (_, index) => chatFrame(`llega ${index}`, {
+      messageUuid: `m-${index}`,
+      at: at(20, 45) + index * 1_000,
+    })))
+
+    const log = await within(comments()).findByRole('log')
+    expect(await within(log).findByText('llega 44')).toBeTruthy()
+    expect(within(log).getAllByRole('listitem')).toHaveLength(40)
+    // The five oldest are outside the window at the edge, exactly as they were before this unit.
+    expect(within(log).queryByText('llega 0')).toBeNull()
+  })
+
+  // S22 (issue #104): a history that came from the record cannot be paged — `liveFeed:feed` answers
+  // one page and names no cursor — so the rail says it cannot go further back instead of asking the
+  // disk for a page of a live this machine does not hold.
+  it('never pages a history that came from the record', async () => {
+    // This machine has no transcript of this live: the record answers the page (S11) for the live
+    // main is reading, which is what makes it this rail's history at all.
+    const view = await openReading(readingFeed({ live: liveOf({ liveId: 'room-7' }), hasMore: true }))
+
+    const log = await within(comments()).findByRole('log')
+    expect(state.feedReads).toBe(1)
+    layoutOf(log, 0, 1_000)
+
+    fireEvent.scroll(log)
+    await act(async () => {})
+    fireEvent.scroll(log)
+    await act(async () => {})
+
+    // The one page the mount asked for, and not a single request after it.
+    expect(state.transcriptCalls).toEqual([{ session: 's1' }])
+    expect(within(log).getByText('hola!! hacen envío a Medellín?')).toBeTruthy()
   })
 })

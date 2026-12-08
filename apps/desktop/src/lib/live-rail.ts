@@ -4,6 +4,12 @@
 // about joining them lives here, with no React, no Convex, no socket and no clock, so the panel that
 // consumes it only has to call it.
 //
+// U2b (S19/S20/S22) added the state of walking that history backwards: the rows read so far, the
+// cursor the older page starts at and whether a page may be asked for at all. It is here for the same
+// reason as the merge — the four ways to stop asking (a live with no older row, a source that takes no
+// cursor, a page already on its way, a shell that cannot answer) are a rule, not a component's
+// business.
+//
 // The types are not redefined: `TimelineItem` and `RailState` are the ones `./live-feed` already
 // draws, and `IngestStatus` is the one `./ingest-bridge` already publishes.
 import type { IngestStatus } from './ingest-bridge'
@@ -49,7 +55,10 @@ export function railIdentity(item: TimelineItem): string {
 }
 
 export type RailMerge = {
-  /** The pages read from Convex, oldest page first as the paging returns them. */
+  /**
+   * Every row the history answered so far — the live's transcript, page by page, and the record's
+   * page when the disk could not answer (S11). Order does not matter: the clock decides it below.
+   */
   history: readonly TimelineItem[]
   /** What the local socket pushed since the panel mounted. */
   tail: readonly TimelineItem[]
@@ -105,6 +114,77 @@ export function mergeRail({ history, tail, withdrawn = [], limit }: RailMerge): 
   merged.sort((left, right) => left.at - right.at)
   const keep = Math.max(0, Math.floor(limit))
   return keep === 0 ? [] : merged.slice(-keep)
+}
+
+/**
+ * One page of the live's history, as the source that answered it hands it over: the rows it drew and
+ * the cursor the page before it starts at. `next` is main's own exclusive position (S10) — `null`
+ * when nothing older is left.
+ */
+export type RailPage = {
+  rows: readonly TimelineItem[]
+  next: LivefyIngestCursor | null
+}
+
+/**
+ * The history the rail holds, page by page, and the one fact that decides whether it may keep
+ * walking backwards (S19/S20/S22, issue #104).
+ *
+ * `rows` grows with every page and is never cut: the window is the merge's job (`mergeRail` keeps the
+ * newest `limit`), and a page the operator already read is not re-read — the rows are the record of
+ * what the transcript answered.
+ */
+export type RailPages = {
+  rows: readonly TimelineItem[]
+  /** Where the next older page starts, or `null` when the source said nothing older is left (S20). */
+  next: LivefyIngestCursor | null
+  /**
+   * Whether this history may be asked for older pages at all. Only the live's own transcript can be:
+   * it is the one source that takes a cursor. `liveFeed:feed` answers one page and names no cursor,
+   * so a history built from it is **not** pageable — inventing pagination for it would ask the disk
+   * for a live this machine does not hold (S22). That is why this flag exists and why the panel
+   * never enables it for the record's page: the rule is written down instead of being silent.
+   */
+  pageable: boolean
+}
+
+/** The state a mount starts in, and the state a history that cannot be paged stays in. */
+export const RAIL_PAGES_NONE: RailPages = { rows: [], next: null, pageable: false }
+
+/**
+ * The history the live's own transcript answered for the first page (S10).
+ *
+ * A page with no rows is not a history: the panel answers that by asking the record instead (S11),
+ * so the state it hands back here is deliberately not pageable — nothing was read, and «ask the disk
+ * for the page before nothing» is not a question.
+ */
+export function railFirstPage(page: RailPage): RailPages {
+  const rows = page.rows.length > 0
+  // A history nobody may page names no cursor either: the flag is the authority, and keeping a
+  // position nothing will ever read is the kind of state that makes a later change look pageable.
+  return { rows: page.rows, next: rows ? page.next : null, pageable: rows }
+}
+
+/**
+ * The history after the page before it came back (S19). Its rows are appended — the merge recognises
+ * the ones it already held by identity, so a repeated frame is one row and not a second rule here —
+ * and its cursor becomes the one the next question names.
+ *
+ * A page with no rows ends the history whatever cursor it repeated: asking that cursor again would
+ * be the loop S20 forbids, so «no rows» is treated as «nothing older is left».
+ */
+export function railOlderPage(pages: RailPages, page: RailPage): RailPages {
+  if (page.rows.length === 0) return { ...pages, next: null, pageable: false }
+  return { rows: [...pages.rows, ...page.rows], next: page.next, pageable: true }
+}
+
+/**
+ * Whether another page may be asked for (S19/S20/S22). One question with two reasons to say no, and
+ * the panel keeps no copy of either: a source that cannot page and a history that reached its
+ * beginning are the same answer to «should I ask?».
+ */
+export function railCanPage(pages: RailPages): boolean {
+  return pages.pageable && pages.next !== null
 }
 
 /** The `endReason` of a vendor end, as `convex/lib/liveIngest.ts` names it for code 4005. */
