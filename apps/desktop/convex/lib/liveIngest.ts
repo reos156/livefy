@@ -97,7 +97,7 @@ export type NormalizedFrame =
   | NormalizedCommentFrame
   | NormalizedEventFrame
 
-/** The counters a session keeps, and the five numbers `lives.stats` stores. */
+/** The counters a session keeps, and the five numbers `liveRuntime.stats` stores (V4, issue #110). */
 export type LiveCounters = {
   comments: number
   gifts: number

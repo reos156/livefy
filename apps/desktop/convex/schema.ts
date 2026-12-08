@@ -140,10 +140,6 @@ export default defineSchema({
     // Why the read stopped — the socket close code or the reason the vendor gave, kept as text
     // because the wire reasons are not a set we own.
     endReason: v.optional(v.string()),
-    // The last frame of any type. A live that stopped reporting is visible by comparing this with
-    // the clock, which is how a stalled socket is told apart from a quiet one without inventing a
-    // seventh state. Absent means no frame ever arrived beyond the handshake.
-    lastEventAt: v.optional(v.number()),
     // The `roomInfo` snapshot: the handshake carries it once and the screenshot-worth facts (title,
     // cover, owner, when it started and finished) are unrecoverable from TikTok afterwards. Absent
     // means the handshake never carried it, so the live is modelled without its room metadata.
@@ -157,14 +153,54 @@ export default defineSchema({
         durationSeconds: v.optional(v.number()),
       }),
     ),
-    // The last `roomUserSeq` reading. Optional because the vendor sends it on a cadence of its own
-    // and a live that was joined between two of them was observed with no viewer count at all.
+    // Why the read failed (transport error, rejected key, plan gate). Absent means this
+    // transmission did not fail — which is what keeps "no se pudo leer" distinct from "no hay
+    // comentarios" (S5): a failure is a row here, an empty comment list is not.
+    failure: v.optional(
+      v.object({
+        code: v.string(),
+        meaning: v.string(),
+        at: v.number(),
+      }),
+    ),
+    // DEPRECATED (V4, issue #110): these three moved to `liveRuntime`. They stay declared while the
+    // rows written before the split still carry them, because Convex validates every existing
+    // document on deploy — removing them in the same deploy that stops writing them is rejected by
+    // the deployment's own data. The removal is its own commit, `refactor(schema)`, and it is the
+    // second half of the release: deploy this, run `liveRuntimeBackfill`, deploy that.
+    // Nothing reads or writes them.
+    lastEventAt: v.optional(v.number()),
     viewers: v.optional(
       v.object({
         viewerCount: v.number(),
         totalViewers: v.optional(v.number()),
       }),
     ),
+    stats: v.optional(
+      v.object({
+        comments: v.number(),
+        gifts: v.number(),
+        likes: v.number(),
+        members: v.number(),
+        shares: v.number(),
+      }),
+    ),
+  })
+    .index('by_shop_status', ['shopId', 'status'])
+    .index('by_room', ['roomId'])
+    .index('by_shop_started', ['shopId', 'startedAt']),
+
+  // V4 (issue #110): what a written batch changes lives here, one document per transmission, and not
+  // on the row above. Convex invalidates a query **by document**, not by field: while the counters
+  // and the audience were columns of `lives`, every query that read the transmission —
+  // `liveFeed.watch`, `lineup.current` — re-ran once per batch for the whole length of a live, even
+  // though each of them answers with facts that change twice in a life. With this split the
+  // transmission's row is written on transitions and this one on every batch, so only whoever shows
+  // a counter pays for it.
+  liveRuntime: defineTable({
+    // The transmission these numbers belong to. One document per live, and the writer keeps it that
+    // way: the batch upserts through this index, so a second copy is never created.
+    liveId: v.id('lives'),
     // Counters per event type, kept live so a dashboard reads one document instead of scanning
     // `liveEvents`. Absent means nothing was counted yet; a type that never happened stays at zero
     // rather than being missing.
@@ -177,20 +213,24 @@ export default defineSchema({
         shares: v.number(),
       }),
     ),
-    // Why the read failed (transport error, rejected key, plan gate). Absent means this
-    // transmission did not fail — which is what keeps "no se pudo leer" distinct from "no hay
-    // comentarios" (S5): a failure is a row here, an empty comment list is not.
-    failure: v.optional(
+    // The last `roomUserSeq` reading. Optional because the vendor sends it on a cadence of its own
+    // and a live that was joined between two of them was observed with no viewer count at all.
+    //
+    // V4 (S6): carried here without a reader — nothing shows the audience today. It is kept because
+    // the history of a live is the one thing that cannot be re-read from TikTok afterwards, and
+    // because the price of keeping it is one number in a document nobody subscribes to.
+    viewers: v.optional(
       v.object({
-        code: v.string(),
-        meaning: v.string(),
-        at: v.number(),
+        viewerCount: v.number(),
+        totalViewers: v.optional(v.number()),
       }),
     ),
-  })
-    .index('by_shop_status', ['shopId', 'status'])
-    .index('by_room', ['roomId'])
-    .index('by_shop_started', ['shopId', 'startedAt']),
+    // The last frame of any type (S6): also carried with no reader. The signal the comment used to
+    // promise — telling a stalled socket from a quiet live by comparing this with the clock — lives
+    // in the renderer instead (`DEAD_READING_MS`, `useLiveRetraction`), over what the local ingestor
+    // reports, which is closer to the socket than this stored copy can ever be.
+    lastEventAt: v.optional(v.number()),
+  }).index('by_live', ['liveId']),
 
   // The normalized `chat` event (S2): one row per comment said or read, carrying the shop and the
   // transmission it belongs to (S3), so "the comments of the 3pm live" needs no join through a

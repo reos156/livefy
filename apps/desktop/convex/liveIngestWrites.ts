@@ -64,6 +64,9 @@ const viewersShape = v.object({
   totalViewers: v.optional(v.number()),
 })
 
+type FailureRow = Infer<typeof failureShape>
+type ViewersRow = Infer<typeof viewersShape>
+
 type Viewers = { viewerCount: number; totalViewers?: number }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -298,15 +301,50 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   const nextStatus: LiveConnectionState =
     isOver(live.status) && !isOver(batch.status) ? live.status : batch.status
 
-  await ctx.db.patch(batch.liveId, {
-    status: nextStatus,
-    stats: addCounters(live.stats, added),
+  // V4 (issue #110), S1: this write is what used to make every reader of the transmission pay for
+  // the batch. Convex invalidates by **document**, so patching `status` with the value it already
+  // held was enough to re-run `liveFeed.watch` and `lineup.current` every flush — ~10 s — for the
+  // whole length of a live, twice over. The row now changes only when the facts it carries change;
+  // the numbers that move with every batch go to `liveRuntime` below.
+  const transition: {
+    status?: LiveConnectionState
+    endedAt?: number
+    endReason?: string
+    failure?: FailureRow
+  } = {}
+  if (nextStatus !== live.status) transition.status = nextStatus
+  if (batch.endedAt !== undefined && batch.endedAt !== live.endedAt) transition.endedAt = batch.endedAt
+  if (batch.endReason !== undefined && batch.endReason !== live.endReason) {
+    transition.endReason = batch.endReason
+  }
+  // A failure is identified by what it says, not by when it was said: a retry that fails the same
+  // way carries a new `at` and the same fact.
+  if (
+    batch.failure !== undefined &&
+    (live.failure === undefined ||
+      live.failure.code !== batch.failure.code ||
+      live.failure.meaning !== batch.failure.meaning)
+  ) {
+    transition.failure = batch.failure
+  }
+  if (Object.keys(transition).length > 0) await ctx.db.patch(batch.liveId, transition)
+
+  // S1/S6: the counters, the audience and the last frame are the batch's own facts, so they are
+  // written where a batch is allowed to change something — one document per transmission, the only
+  // one `liveFeed.counter` subscribes to. Inserted by the first batch of a live and patched
+  // afterwards, so a transmission has at most one of these and a reader that finds none is reading
+  // a live whose counters were never written.
+  const runtime = await ctx.db
+    .query('liveRuntime')
+    .withIndex('by_live', q => q.eq('liveId', batch.liveId))
+    .first()
+  const runtimeFields: { stats: LiveCounters; lastEventAt?: number; viewers?: ViewersRow } = {
+    stats: addCounters(runtime?.stats, added),
     ...(batch.lastEventAt === undefined ? {} : { lastEventAt: batch.lastEventAt }),
     ...(viewers === undefined ? {} : { viewers }),
-    ...(batch.endedAt === undefined ? {} : { endedAt: batch.endedAt }),
-    ...(batch.endReason === undefined ? {} : { endReason: batch.endReason }),
-    ...(batch.failure === undefined ? {} : { failure: batch.failure }),
-  })
+  }
+  if (runtime === null) await ctx.db.insert('liveRuntime', { liveId: batch.liveId, ...runtimeFields })
+  else await ctx.db.patch(runtime._id, runtimeFields)
 
   // S9 (L13): the offer does not outlive the live. Ending the transmission and taking the shop's
   // offer away are one write in one transaction, never a scheduled follow-up that could fail on its
