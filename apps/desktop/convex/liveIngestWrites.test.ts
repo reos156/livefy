@@ -1383,3 +1383,135 @@ describe('a live starting adopts the shop’s prepared list (S8)', () => {
   })
 })
 
+
+// V5 (issue #112): the ranking of the room is worth keeping — who was on top and with how much —
+// but not the pictures. Each entry carries `avatarUrl` and `profilePictureUrl` as the same signed
+// string, and TikTok sets an `x-expires` two days out: a historical row can never use them, while
+// `secUid` is the stable handle an API can be asked about later.
+describe('ingestBatch — the ranking keeps no picture (V5, #112)', () => {
+  const topViewer = (overrides: Record<string, unknown> = {}) => ({
+    rank: 1,
+    score: 4,
+    user: {
+      id: '148738381298937856',
+      uniqueId: 'eimimallmagomez',
+      nickname: 'Amy by Dalustore',
+      secUid: 'MS4wLjABAAAARzjyMHyWRdLRmt_GrWSqxipixFJfE_EKYIELrkzK1So',
+      avatarUrl: 'https://p16-common-sign.tiktokcdn.com/avt.webp?x-expires=1796925600&x-signature=A',
+      profilePictureUrl: 'https://p16-common-sign.tiktokcdn.com/avt.webp?x-expires=1796925600&x-signature=A',
+      enigmaInfo: { isEnigmaMaskOn: false },
+      ...overrides,
+    },
+  })
+
+  const rankingFrame = (topViewers: unknown[], extra: Record<string, unknown> = {}) => ({
+    type: 'roomUserSeq',
+    eventAt: 1_796_000_000_000,
+    receivedAt: 1_796_000_000_040,
+    payload: {
+      event: 'roomUserSeq',
+      data: {
+        type: 'roomUserSeq',
+        createTime: 1_796_000_000_000,
+        msgId: '7716994918878776854',
+        timestamp: 1_796_000_000_700,
+        viewerCount: 45,
+        totalViewers: 1_710,
+        topViewers,
+        ...extra,
+      },
+    },
+  })
+
+  it('stores the ranking with who and how much, and without the two avatar urls', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([topViewer()])] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const data = (row.payload as any).data
+    expect(data.topViewers).toEqual([
+      {
+        rank: 1,
+        score: 4,
+        user: {
+          id: '148738381298937856',
+          uniqueId: 'eimimallmagomez',
+          nickname: 'Amy by Dalustore',
+          secUid: 'MS4wLjABAAAARzjyMHyWRdLRmt_GrWSqxipixFJfE_EKYIELrkzK1So',
+          enigmaInfo: { isEnigmaMaskOn: false },
+        },
+      },
+    ])
+    expect(data.topViewers[0].user).not.toHaveProperty('avatarUrl')
+    expect(data.topViewers[0].user).not.toHaveProperty('profilePictureUrl')
+  })
+
+  it('keeps every other field of the frame exactly as it arrived', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([topViewer()])] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const data = (row.payload as any).data
+    // The audience the transmission reports comes from these two, so they must survive untouched.
+    expect(data.viewerCount).toBe(45)
+    expect(data.totalViewers).toBe(1_710)
+    expect(data.createTime).toBe(1_796_000_000_000)
+    expect(data.msgId).toBe('7716994918878776854')
+    expect(data.timestamp).toBe(1_796_000_000_700)
+    expect(data.type).toBe('roomUserSeq')
+    expect((row.payload as any).event).toBe('roomUserSeq')
+  })
+
+  it('does not invent fields a ranked user never carried', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const bare = { rank: 2, score: 1, user: { id: '1', uniqueId: 'u', nickname: 'N' } }
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([bare])] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const kept = (row.payload as any).data.topViewers[0]
+    expect(kept).toEqual({ rank: 2, score: 1, user: { id: '1', uniqueId: 'u', nickname: 'N' } })
+    expect(kept.user).not.toHaveProperty('enigmaInfo')
+    expect(kept.user).not.toHaveProperty('secUid')
+  })
+
+  it('leaves a frame with no ranking alone instead of adding an empty one', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const frame = rankingFrame([])
+    delete (frame.payload.data as Record<string, unknown>).topViewers
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [frame] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    expect((row.payload as any).data).not.toHaveProperty('topViewers')
+  })
+
+  // Criterio 4 de #112, medido con el mismo método que el issue —la longitud del payload guardado—
+  // pero dentro del test, para que no dependa de volver a medir un vivo.
+  it('stores a five-viewer frame under the size the issue promised', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const five = Array.from({ length: 5 }, (_, index) => topViewer({ rank: index + 1, score: 10 - index }))
+    const frame = rankingFrame(five)
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [frame] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const stored = JSON.stringify(row.payload).length
+    // ≤ 1.500 B: lo que mide una fila recortada con el ranking completo (hoy, en un vivo real, 4.448 B).
+    expect(stored).toBeLessThanOrEqual(1500)
+    // Y el mismo frame sin recortar pesa más de la mitad otra vez: eso es lo que este recorte ahorra.
+    expect(JSON.stringify(frame.payload).length).toBeGreaterThan(stored * 1.5)
+  })
+
+  it('still records the audience the frame reported, from the same batch', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([topViewer()])] as never }))
+
+    // The trim is a write-time concern: `viewersFrom` reads the batch, so the audience is the same
+    // number it was before the trim existed.
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 45, totalViewers: 1_710 })
+  })
+})
