@@ -93,7 +93,7 @@ const GIFT_FIELDS = [
 ] as const
 const LIKE_FIELDS = ['likeCount', 'totalLikes'] as const
 
-/** The fields of `data` a type keeps, when the type keeps a closed list of them. */
+/** The fields of a `data` object a type keeps, when the type keeps a closed list of them. */
 function onlyFields(data: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
   const kept: Record<string, unknown> = {}
   for (const field of fields) {
@@ -104,9 +104,38 @@ function onlyFields(data: Record<string, unknown>, fields: readonly string[]): R
 }
 
 /**
+ * The fields of a ranked viewer that survive the write: who it was and how much, never a picture.
+ * `secUid` is here because it is the stable handle an API can be asked about later, unlike the
+ * avatar urls, which are signed and expire.
+ */
+const TOP_VIEWER_FIELDS = ['id', 'uniqueId', 'nickname', 'enigmaInfo', 'secUid'] as const
+
+/**
+ * The room's ranking as it is worth keeping (V5, issue #112): `rank`, `score` and a slimmer user.
+ *
+ * Each entry carries `avatarUrl` and `profilePictureUrl` as the **same** signed URL with an
+ * `x-expires` two days out — 550 B of the ~807 B an entry weighs, and worthless the moment the row
+ * is historical. Measured on 400 real rows: 4.448 B per row before, 1.459 B after.
+ *
+ * A value that is not a list is returned untouched, and an entry that is not an object with a user
+ * object is left as it came: the trim never invents a shape the vendor did not send.
+ */
+function trimTopViewers(value: unknown): unknown {
+  if (!Array.isArray(value)) return value
+  return value.map(entry => {
+    if (!isObject(entry) || !isObject(entry.user)) return entry
+    return { ...entry, user: onlyFields(entry.user, TOP_VIEWER_FIELDS) }
+  })
+}
+
+/**
  * The frame as it is stored: the frame as it arrived, minus what nothing reads, with the two types
  * the rail draws cut down to the facts they are drawn from (S2, S3) and every other type keeping
  * its named fields exactly as they came (S1).
+ *
+ * V5 (issue #112) adds one case to that default: a `roomUserSeq` keeps its named fields, but its
+ * ranking loses the two avatar urls. Only that type carries `topViewers` today, and a type that
+ * gains one later gains it here.
  *
  * A payload that is not an object with an object `data` is returned untouched. `payload` is `v.any()`
  * and the capture holds envelopes that carry no `data` at all (`roomInfo`), so the trim cannot assume
@@ -118,10 +147,14 @@ function trimPayload(type: string, payload: unknown): unknown {
   let data: Record<string, unknown>
   if (type === 'gift') data = onlyFields(source, GIFT_FIELDS)
   else if (type === 'like') data = onlyFields(source, LIKE_FIELDS)
-  else
+  else {
     data = Object.fromEntries(
       Object.entries(source).filter(([field]) => field !== 'user' && field !== 'extras'),
     )
+    if (type === 'roomUserSeq' && data.topViewers !== undefined) {
+      data.topViewers = trimTopViewers(data.topViewers)
+    }
+  }
   // `event` is the vendor's own name for the frame and is kept whenever it is there; a payload that
   // carried none gets none invented for it.
   return payload.event === undefined ? { data } : { event: payload.event, data }
