@@ -65,7 +65,9 @@ export const archiveSource = internalQuery({
         ...(live.failure === undefined ? {} : { failure: live.failure }),
       },
       ...(shop?.tiktokBotHandle === undefined ? {} : { handle: shop.tiktokBotHandle }),
-      prefix: archivePrefixOf(live.shopId, liveId),
+      // V6, ajuste del 2026-12-14: the shop goes by its id — what a pipeline joins on and what never
+      // changes — and the live by when it started. The readable facts travel in `meta.json`.
+      prefix: archivePrefixOf(live.shopId, live.startedAt),
       runtime:
         runtime === null
           ? null

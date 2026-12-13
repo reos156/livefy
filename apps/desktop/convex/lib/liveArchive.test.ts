@@ -8,6 +8,7 @@ import {
   commentLine,
   eventLine,
   jsonlBody,
+  liveStamp,
 } from './liveArchive'
 import type { Doc } from '../_generated/dataModel'
 
@@ -43,14 +44,23 @@ const event = (overrides: Partial<Doc<'liveEvents'>> = {}): Doc<'liveEvents'> =>
     ...overrides,
   }) as unknown as Doc<'liveEvents'>
 
-describe('archivePrefixOf / archiveKeysOf — where the three objects live (S1)', () => {
-  it('puts every transmission under its shop, with one prefix each', () => {
-    expect(archivePrefixOf('k173', 'm17cs')).toBe('shop=k173/live=m17cs/')
-    expect(archiveKeysOf('shop=k173/live=m17cs/')).toEqual({
-      meta: 'shop=k173/live=m17cs/meta.json',
-      comments: 'shop=k173/live=m17cs/comments.jsonl.gz',
-      events: 'shop=k173/live=m17cs/events.jsonl.gz',
+describe('the prefix — a key a person can read (S1, ajuste del 2026-12-13)', () => {
+  // 2026-12-13 22:31:11 UTC = 17:31:11 in Bogotá, which is the clock the operator reads.
+  const startedAt = Date.UTC(2026, 11, 13, 22, 31, 11)
+
+  it('names the shop by its id and the live by when it started', () => {
+    expect(archivePrefixOf('k173', startedAt)).toBe('shop=k173/live=20261213173111/')
+    expect(archiveKeysOf('shop=k173/live=20261213173111/')).toEqual({
+      meta: 'shop=k173/live=20261213173111/meta.json',
+      comments: 'shop=k173/live=20261213173111/comments.jsonl.gz',
+      events: 'shop=k173/live=20261213173111/events.jsonl.gz',
     })
+  })
+
+  it('reads the live in the operator clock, fixed UTC-5, and keeps the epoch in the meta', () => {
+    expect(liveStamp(Date.UTC(2026, 11, 13, 22, 31, 11))).toBe('20261213173111')
+    // Same instant, midnight UTC: the segment is the previous evening in Bogotá.
+    expect(liveStamp(Date.UTC(2026, 11, 14, 3, 0, 0))).toBe('20261213220000')
   })
 })
 
@@ -67,6 +77,7 @@ describe('archiveMeta — the manifest (S2)', () => {
   it('carries the version, the shop, the live, the counters and the counts', () => {
     const meta = archiveMeta({
       shopId: 'k173',
+      liveId: 'm17cs-live',
       shopHandle: 'balespi.import1',
       live,
       runtime: { stats: { comments: 3, gifts: 1, likes: 0, members: 2, shares: 0 } },
@@ -80,6 +91,7 @@ describe('archiveMeta — the manifest (S2)', () => {
       archivedAt: 1_796_000_300_000,
       shop: { id: 'k173', handle: 'balespi.import1' },
       live: {
+        id: 'm17cs-live',
         roomId: '7717',
         channelHandle: 'balespi.import1',
         status: 'disconnected',
@@ -95,6 +107,7 @@ describe('archiveMeta — the manifest (S2)', () => {
   it('omits what the row never carried instead of writing a null (S2)', () => {
     const meta = archiveMeta({
       shopId: 'k173',
+      liveId: 'm17cs-live',
       shopHandle: undefined,
       live: { ...live, endedAt: undefined, endReason: undefined },
       runtime: null,

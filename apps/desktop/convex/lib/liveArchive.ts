@@ -8,12 +8,32 @@ import type { Doc } from '../_generated/dataModel'
 export const ARCHIVE_FORMAT_VERSION = 1
 
 /**
- * Where a closed live's archive lives (S1): one prefix per transmission, under its shop. The shop is
- * in the key on purpose — a bucket listing groups itself by tenant, and a future export can be
- * scoped to one shop without reading every object.
+ * Where a closed live's archive lives (S1): one prefix per transmission, under its shop.
+ *
+ * The key mixes the two things each half needs (ajuste del 2026-12-14): the shop goes by its
+ * **Convex id**, which is what a pipeline joins on and what never changes, and the live goes by the
+ * moment it started in the operator's clock, which is what a person reads. `meta.json` carries the
+ * readable half — the shop's handle and the live's own `channelHandle` and `id` — so the folder is
+ * legible without the path having to be canonical.
+ *
+ * The stamp has second precision. Two transmissions of one shop starting in the same second would
+ * share a prefix; a shop reads one live at a time, and `live.id` in the meta names the one that
+ * wrote it, so a collision is detectable instead of silent.
  */
-export function archivePrefixOf(shopId: string, liveId: string): string {
-  return `shop=${shopId}/live=${liveId}/`
+export function archivePrefixOf(shopId: string, startedAt: number): string {
+  return `shop=${shopId}/live=${liveStamp(startedAt)}/`
+}
+
+/** The offset of the clock the operator reads, in milliseconds: Colombia is a fixed UTC-5. */
+const OPERATOR_OFFSET_MS = 5 * 60 * 60 * 1000
+
+/**
+ * The live's start as a readable stamp, `yyyymmddhhmmss`, **in the operator's clock** (UTC-5, no
+ * daylight saving in Colombia). `meta.json` still carries the epoch milliseconds, so a pipeline
+ * never has to parse the folder name to know when the transmission started.
+ */
+export function liveStamp(startedAt: number): string {
+  return new Date(startedAt - OPERATOR_OFFSET_MS).toISOString().replace(/[-:T]/g, '').slice(0, 14)
 }
 
 /** The three objects of a transmission's archive, named after the prefix (S1). */
@@ -39,6 +59,7 @@ export type ArchiveRuntime = Pick<Doc<'liveRuntime'>, 'stats' | 'viewers' | 'las
  */
 export function archiveMeta(input: {
   shopId: string
+  liveId: string
   shopHandle: string | undefined
   live: ArchiveLive
   runtime: ArchiveRuntime
@@ -55,6 +76,9 @@ export function archiveMeta(input: {
       ...(input.shopHandle === undefined ? {} : { handle: input.shopHandle }),
     },
     live: {
+      // V6, ajuste del 2026-12-13: the readable prefix no longer names the transmission, so the meta
+      // does. This is what ties a folder back to the row that produced it.
+      id: input.liveId,
       roomId: live.roomId,
       channelHandle: live.channelHandle,
       status: live.status,

@@ -43,7 +43,7 @@ async function seeded(
   const shopId = await t.run(async ctx =>
     ctx.db.insert('shops', {
       ownerId: 'owner-1',
-      name: 'Tienda Uno',
+      name: 'Mundo Hogar Bogotá',
       description: 'Ropa urbana',
       categorySlugs: ['ropa-y-accesorios'],
       paymentMethodSlugs: ['nequi'],
@@ -60,8 +60,9 @@ async function seeded(
       roomId: '7711752005601594113',
       channelHandle: 'balespi.import1',
       status,
-      startedAt: 1_796_000_000_000,
-      endedAt: 1_796_000_297_000,
+      // 2026-12-13 22:31:11 UTC = 17:31:11 in Bogotá, the clock the prefix reads.
+      startedAt: Date.UTC(2026, 11, 13, 22, 31, 11),
+      endedAt: Date.UTC(2026, 11, 13, 22, 36, 11),
       endReason: 'STOPPED',
     }),
   )
@@ -84,8 +85,8 @@ async function seeded(
         receivedAt: sentAt + 40,
       }),
     )
-  await comment('uuid-1', 1_796_000_000_100)
-  await comment('uuid-2', 1_796_000_000_200)
+  await comment('uuid-1', Date.UTC(2026, 11, 13, 22, 31, 11) + 100)
+  await comment('uuid-2', Date.UTC(2026, 11, 13, 22, 31, 11) + 200)
   const event = (sequence: number, type: string) =>
     t.run(async ctx =>
       ctx.db.insert('liveEvents', {
@@ -93,8 +94,8 @@ async function seeded(
         liveId,
         type,
         sequence,
-        eventAt: 1_796_000_000_000 + sequence,
-        receivedAt: 1_796_000_000_040 + sequence,
+        eventAt: Date.UTC(2026, 11, 13, 22, 31, 11) + sequence,
+        receivedAt: Date.UTC(2026, 11, 13, 22, 31, 51) + sequence,
         payload: { event: type, data: { giftName: 'Rosa' } },
       }),
     )
@@ -131,7 +132,8 @@ describe('archiveLive — the three objects and the pointer (S1, S4)', () => {
     const result = await t.action(internal.liveArchive.archiveLive, { liveId })
 
     expect(result).toMatchObject({ archived: true, comments: 2, events: 2 })
-    const prefix = `shop=${shopId}/live=${liveId}/`
+    // The key is read by a person: the shop by its name, the live by when it started (Bogotá clock).
+    const prefix = `shop=${shopId}/live=20261213173111/`
     expect(result.prefix).toBe(prefix)
 
     // Three PUTs, in order, under the shop's prefix.

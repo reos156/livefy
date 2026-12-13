@@ -7,7 +7,7 @@ código. Rama `feat/archivo-vivo-cerrado`, cortada de `https-origin/main` (`9cc1
 
 ## Specs
 
-- **S1 (los tres objetos)** Archivar un vivo escribe en R2, bajo `shop=<shopId>/live=<liveId>/`:
+- **S1 (los tres objetos)** Archivar un vivo escribe en R2, bajo `shop=<shopId>/live=<yyyymmddhhmmss>/`:
   `meta.json` (objeto único), `comments.jsonl.gz` y `events.jsonl.gz`.
 - **S2 (formato)** UTF-8 sin BOM; `.jsonl.gz` es JSON Lines con gzip, un objeto por línea terminado
   en `\n`, sin array envolvente; `meta.json` es un objeto JSON sin comprimir. Los nombres de campo
@@ -79,3 +79,11 @@ código. Rama `feat/archivo-vivo-cerrado`, cortada de `https-origin/main` (`9cc1
   audiencia 222 en 85 frames, sin columnas inventadas.
 - **L10** (trampa de herramienta): `wrangler r2 object get` usa un R2 **local simulado** por defecto;
   sin `--remote` escribe archivos de 0 B, que parecen un archivado fallido.
+- **L11** (ajuste del humano, 2026-12-14, tres iteraciones del prefijo): primero «con el nombre de la
+  tienda» y la fecha; después «no sea el nombre … sino el canal de tiktok desde el cual se hace el
+  live»; y al final «volvamos al shop= con el ID de la tienda de convex, y podemos mantener el live=
+  con el timestamp … y mantengamos el meta.json». Estado final: `shop=<shopId>/live=<yyyymmddhhmmss>/`,
+  con el `stamp` en el reloj del operador (UTC-5 fijo) y el `meta.json` conservando `shop.id`,
+  `shop.handle`, `live.id`, `live.channelHandle` y `live.roomId`. Los tres prefijos de las iteraciones
+  anteriores se borraron del bucket para no dejar formatos conviviendo. Verificado en dev: el mismo
+  vivo quedó en `shop=k173…/live=20261209164951/` con 32 comentarios y 245 eventos.
