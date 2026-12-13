@@ -119,6 +119,7 @@ export const archiveLive = internalAction({
 
       const meta = archiveMeta({
         shopId: source.live.shopId,
+        liveId,
         shopHandle: source.handle,
         live: source.live as never,
         runtime: source.runtime as never,
