@@ -163,6 +163,12 @@ export default defineSchema({
         at: v.number(),
       }),
     ),
+    // V6 (issue #116), S4: the durable archive of a closed transmission. Written by the archive
+    // action only after the three objects reached R2, and read by the purge of #102 as the licence
+    // to delete anything. Absent means «nobody archived this live», never «it is archived».
+    // `archivePrefix` is kept so a reader never rebuilds the key from the shop and the live.
+    archivedAt: v.optional(v.number()),
+    archivePrefix: v.optional(v.string()),
   })
     .index('by_shop_status', ['shopId', 'status'])
     .index('by_room', ['roomId'])
@@ -208,6 +214,18 @@ export default defineSchema({
     // in the renderer instead (`DEAD_READING_MS`, `useLiveRetraction`), over what the local ingestor
     // reports, which is closer to the socket than this stored copy can ever be.
     lastEventAt: v.optional(v.number()),
+  }).index('by_live', ['liveId']),
+
+  // V6 (issue #116), S6: an archive that could not be written. One document per transmission — a
+  // panel can list them without the table growing with every attempt — and `attempts` is what tells
+  // a transient failure from one that keeps happening. A successful archive deletes the document.
+  archiveFailures: defineTable({
+    liveId: v.id('lives'),
+    shopId: v.id('shops'),
+    at: v.number(),
+    code: v.string(),
+    message: v.string(),
+    attempts: v.number(),
   }).index('by_live', ['liveId']),
 
   // The normalized `chat` event (S2): one row per comment said or read, carrying the shop and the

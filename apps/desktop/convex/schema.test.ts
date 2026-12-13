@@ -11,6 +11,7 @@ function fieldNames(
     | 'tiktokConnections'
     | 'lives'
     | 'liveRuntime'
+    | 'archiveFailures'
     | 'liveComments'
     | 'liveEvents'
     | 'channelAccounts'
@@ -32,6 +33,8 @@ describe('Clerk-only application schema', () => {
       'lives',
       // V4 (issue #110): what a written batch changes, one document per transmission.
       'liveRuntime',
+      // V6 (issue #116): the archive that could not be written, one document per transmission.
+      'archiveFailures',
       'liveComments',
       'liveEvents',
       'products',
@@ -129,6 +132,9 @@ describe('reading a live (R3.1, issue #45)', () => {
     // V4 (issue #110): the counters and the audience are no longer columns of the transmission, so
     // this is what a query that reads `lives` pays for — facts that change in transitions.
     expect(fieldNames('lives')).toEqual([
+      // V6 (issue #116): the pointer to the durable archive, absent until the three objects exist.
+      'archivePrefix',
+      'archivedAt',
       'channelHandle',
       'endReason',
       'endedAt',
@@ -156,6 +162,16 @@ describe('reading a live (R3.1, issue #45)', () => {
     expect(fieldNames('liveRuntime')).toEqual(['lastEventAt', 'liveId', 'stats', 'viewers'])
     const { indexes } = schema.tables.liveRuntime as unknown as {
       indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live'])
+  })
+
+  // V6 (issue #116), S6: one document per transmission whose archive could not be written, so a
+  // panel can list them and `attempts` tells a transient failure from one that keeps happening.
+  it('records the archives that could not be written, one per transmission', () => {
+    expect(fieldNames('archiveFailures')).toEqual(['at', 'attempts', 'code', 'liveId', 'message', 'shopId'])
+    const { indexes } = schema.tables.archiveFailures as unknown as {
+      indexes: { indexDescriptor: string }[]
     }
     expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live'])
   })
