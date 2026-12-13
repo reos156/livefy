@@ -69,3 +69,13 @@ código. Rama `feat/archivo-vivo-cerrado`, cortada de `https-origin/main` (`9cc1
 - **L8** (estado): `tsc` de convex limpio, `tsc` de la app limpio, **56 archivos / 1486 tests** en
   verde, dev desplegado. La corrida real contra un vivo cerrado responde `archive-not-configured`,
   que es S7 funcionando. **T5 (subida real) queda esperando el bucket y las credenciales.**
+- **L9** (verificación, parent, 2026-12-13): R2 habilitado por el humano, bucket `livefy-archive`
+  creado, las cuatro `R2_*` cargadas. Corrida real sobre `m170te47pfzz…`: `{archived: true,
+  comments: 32, events: 245}`; los tres objetos descargados del bucket remoto miden 643 B / 5.938 B /
+  40.267 B y sus líneas son exactamente 32 y 245, como declara `meta.json`. `events` viene ascendente
+  de 1 a 245; los `roomUserSeq` del archivo **no traen `avatarUrl`** (el recorte de #112 viaja al
+  archivo); las filas de comentarios **sí** llevan `user.avatarUrl`, porque es la columna `liveUser`.
+  Consultas de DuckDB sobre el objeto descargado: comentarios por minuto (7/8/13/4) y pico de
+  audiencia 222 en 85 frames, sin columnas inventadas.
+- **L10** (trampa de herramienta): `wrangler r2 object get` usa un R2 **local simulado** por defecto;
+  sin `--remote` escribe archivos de 0 B, que parecen un archivado fallido.
