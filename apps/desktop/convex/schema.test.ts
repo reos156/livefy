@@ -139,6 +139,8 @@ describe('reading a live (R3.1, issue #45)', () => {
       'endReason',
       'endedAt',
       'failure',
+      // V1 (issue #102): the retention sweep finished with this transmission.
+      'purgedAt',
       'room',
       'roomId',
       'shopId',
@@ -152,6 +154,8 @@ describe('reading a live (R3.1, issue #45)', () => {
       'by_shop_status',
       'by_room',
       'by_shop_started',
+      // V1 (issue #102): the retention sweep's candidate range.
+      'by_ended_at',
     ])
   })
 

@@ -11,6 +11,7 @@
 import type * as catalog from "../catalog.js";
 import type * as catalogSeed from "../catalogSeed.js";
 import type * as config from "../config.js";
+import type * as crons from "../crons.js";
 import type * as dashboard from "../dashboard.js";
 import type * as http from "../http.js";
 import type * as lib_legacyLiveSchema from "../lib/legacyLiveSchema.js";
@@ -26,6 +27,7 @@ import type * as lib_tiktools from "../lib/tiktools.js";
 import type * as lineup from "../lineup.js";
 import type * as liveArchive from "../liveArchive.js";
 import type * as liveArchiveData from "../liveArchiveData.js";
+import type * as liveEventsRetention from "../liveEventsRetention.js";
 import type * as liveFeed from "../liveFeed.js";
 import type * as liveIngest from "../liveIngest.js";
 import type * as liveIngestWrites from "../liveIngestWrites.js";
@@ -48,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   catalog: typeof catalog;
   catalogSeed: typeof catalogSeed;
   config: typeof config;
+  crons: typeof crons;
   dashboard: typeof dashboard;
   http: typeof http;
   "lib/legacyLiveSchema": typeof lib_legacyLiveSchema;
@@ -63,6 +66,7 @@ declare const fullApi: ApiFromModules<{
   lineup: typeof lineup;
   liveArchive: typeof liveArchive;
   liveArchiveData: typeof liveArchiveData;
+  liveEventsRetention: typeof liveEventsRetention;
   liveFeed: typeof liveFeed;
   liveIngest: typeof liveIngest;
   liveIngestWrites: typeof liveIngestWrites;

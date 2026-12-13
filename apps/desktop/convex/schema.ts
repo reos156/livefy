@@ -169,10 +169,18 @@ export default defineSchema({
     // `archivePrefix` is kept so a reader never rebuilds the key from the shop and the live.
     archivedAt: v.optional(v.number()),
     archivePrefix: v.optional(v.string()),
+    // V1 (issue #102): the retention sweep already finished with this transmission and only the
+    // rail's floor is left. It exists to keep the sweep moving — a purged live still has its
+    // `endedAt`, so without this marker it would stay a candidate and the sweep would look at it
+    // forever instead of advancing to the next one (S5).
+    purgedAt: v.optional(v.number()),
   })
     .index('by_shop_status', ['shopId', 'status'])
     .index('by_room', ['roomId'])
-    .index('by_shop_started', ['shopId', 'startedAt']),
+    .index('by_shop_started', ['shopId', 'startedAt'])
+    // The retention sweep's candidate range (S1). An optional field, so a transmission whose end was
+    // never observed is absent from this index and can never be swept by accident.
+    .index('by_ended_at', ['endedAt']),
 
   // V4 (issue #110): what a written batch changes lives here, one document per transmission, and not
   // on the row above. Convex invalidates a query **by document**, not by field: while the counters

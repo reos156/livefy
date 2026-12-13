@@ -23,12 +23,18 @@ import { requireUser } from './lib/requireUser'
 
 // The rail's page. It is the newest page, not the first: the operator asked about the live that is
 // happening now, and the oldest comments of a long live are the ones nobody scrolls back to.
-const LIMIT = 40
+//
+// V1 (issue #102) reads it as the retention floor: the sweep keeps exactly this many of the newest
+// frames per interaction type, so it is exported rather than copied into a second constant.
+export const LIMIT = 40
 
 // T3 (issue #59, R3.4): the interaction types the timeline draws. Everything else the vendor sends
 // is stored raw and skipped — that list is open-ended, this one is not. `member` left it in R3.6
 // (issue #68): a join is not drawn, and the frame keeps being stored all the same.
-const INTERACTION_TYPES = ['gift', 'like'] as const
+//
+// V1 (issue #102): exported for the same reason as `LIMIT` — these are the types the retention floor
+// protects, and a second list would drift from the one the rail actually reads.
+export const INTERACTION_TYPES = ['gift', 'like'] as const
 
 const failure = v.object({ code: v.string(), meaning: v.string(), at: v.number() })
 
