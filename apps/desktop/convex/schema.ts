@@ -180,7 +180,11 @@ export default defineSchema({
     .index('by_shop_started', ['shopId', 'startedAt'])
     // The retention sweep's candidate range (S1). An optional field, so a transmission whose end was
     // never observed is absent from this index and can never be swept by accident.
-    .index('by_ended_at', ['endedAt']),
+    .index('by_ended_at', ['endedAt'])
+    // V1 (issue #118), S8: the idle sweep asks for the transmissions in reading and nothing else.
+    // `by_shop_status` cannot answer that without a shop, and the sweep has no shop: it walks the
+    // whole deployment for the reads that died, which is why the state alone is the key.
+    .index('by_status', ['status']),
 
   // V4 (issue #110): what a written batch changes lives here, one document per transmission, and not
   // on the row above. Convex invalidates a query **by document**, not by field: while the counters

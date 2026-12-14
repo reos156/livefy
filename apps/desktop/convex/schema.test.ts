@@ -156,6 +156,8 @@ describe('reading a live (R3.1, issue #45)', () => {
       'by_shop_started',
       // V1 (issue #102): the retention sweep's candidate range.
       'by_ended_at',
+      // V1 (issue #118): the transmissions in reading, found by state alone by the idle sweep.
+      'by_status',
     ])
   })
 
