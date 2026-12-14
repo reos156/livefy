@@ -28,6 +28,34 @@ const CODES = {
   upload: 'archive-upload-failed',
 } as const
 
+/** The code every failure that is not an upload gets: the action's own catch-all. */
+const ARCHIVE_FAILED = 'archive-failed'
+
+/**
+ * The failures worth another attempt (S3, V8 #119): an upload that answered non-2xx, and whatever
+ * the work threw. The network and the bucket are transient — the same three objects can succeed a
+ * minute later, and the prefix does not change between attempts (it comes from `startedAt`).
+ *
+ * The three semantic codes are deliberately absent: a live that does not exist, one being read and a
+ * deployment without credentials answer the same on every attempt, so retrying them only delays the
+ * failure row the operator reads and multiplies the jobs in the queue.
+ */
+const TRANSIENT_CODES: readonly string[] = [CODES.upload, ARCHIVE_FAILED]
+
+/**
+ * How a transient failure is retried (S3): the action chains itself, and this is the wait before each
+ * retry — one minute, five, fifteen. The ladder is the whole bound: `attempt` counts the retries
+ * already made, so `RETRY_DELAYS[attempt]` is undefined past the last one and the chain stops.
+ *
+ * A cron would be the other way to do this, and L4 says why not: the action already answers
+ * `{ archived: false, code }` for the caller to decide on, and the sweep of
+ * `liveArchiveBackfill.archiveClosedBatch` covers the transmission whose attempts ran out (S4).
+ */
+const RETRY_DELAYS_MS = [60_000, 300_000, 900_000] as const
+
+/** How many times a transient failure is retried before the sweep is the only thing left (S3, S4). */
+const MAX_ATTEMPTS = RETRY_DELAYS_MS.length
+
 type R2Config = {
   accountId: string
   bucket: string
@@ -80,9 +108,15 @@ async function putObject(config: R2Config, key: string, body: Buffer, contentTyp
  * still running, a `liveId` that does not exist, a deployment without credentials and an upload that
  * failed all come back as a `code`, because the caller is a scheduled job that has to decide about a
  * retry. A failed upload is recorded before answering (S6).
+ *
+ * V8 (issue #119), S3/S4: a transient failure re-enqueues this same action with `attempt + 1` and a
+ * growing wait, up to `MAX_ATTEMPTS` retries. Every attempt records the failure, so an exhausted
+ * transmission is one `archiveFailures` row with the last code and message and no `archivedAt` — the
+ * sweep of `liveArchiveBackfill.archiveClosedBatch` is what picks it up afterwards, instead of the
+ * failure being swallowed.
  */
 export const archiveLive = internalAction({
-  args: { liveId: v.id('lives') },
+  args: { liveId: v.id('lives'), attempt: v.optional(v.number()) },
   returns: v.object({
     archived: v.boolean(),
     code: v.optional(v.string()),
@@ -92,7 +126,7 @@ export const archiveLive = internalAction({
   }),
   handler: async (
     ctx,
-    { liveId },
+    { liveId, attempt = 0 },
   ): Promise<{
     archived: boolean
     code?: string
@@ -150,7 +184,7 @@ export const archiveLive = internalAction({
       return { archived: true, prefix: source.prefix, comments: comments.length, events: events.length }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      const code = message.startsWith(CODES.upload) ? CODES.upload : 'archive-failed'
+      const code = message.startsWith(CODES.upload) ? CODES.upload : ARCHIVE_FAILED
       await ctx.runMutation(internal.liveArchiveData.recordArchiveFailure, {
         liveId,
         shopId: source.live.shopId,
@@ -158,6 +192,15 @@ export const archiveLive = internalAction({
         code,
         message,
       })
+      // S3: a transient failure answers differently from a semantic one. The upload and the
+      // catch-all are worth another attempt while the ladder has room; a refusal, a missing live and
+      // a deployment without credentials are the same answer every time and are never retried.
+      if (TRANSIENT_CODES.includes(code) && attempt < MAX_ATTEMPTS) {
+        await ctx.scheduler.runAfter(RETRY_DELAYS_MS[attempt], internal.liveArchive.archiveLive, {
+          liveId,
+          attempt: attempt + 1,
+        })
+      }
       // Answered, not thrown: the caller is a scheduled job of #102 that has to know the outcome to
       // decide about the retry, and an action that throws gives it nothing to branch on. The failure
       // is already recorded where a panel can see it.
