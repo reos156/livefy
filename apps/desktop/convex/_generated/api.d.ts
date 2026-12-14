@@ -34,6 +34,7 @@ import type * as liveFeed from "../liveFeed.js";
 import type * as liveIngest from "../liveIngest.js";
 import type * as liveIngestWrites from "../liveIngestWrites.js";
 import type * as liveRuntimeBackfill from "../liveRuntimeBackfill.js";
+import type * as liveStallSweep from "../liveStallSweep.js";
 import type * as lives from "../lives.js";
 import type * as migrations from "../migrations.js";
 import type * as products from "../products.js";
@@ -75,6 +76,7 @@ declare const fullApi: ApiFromModules<{
   liveIngest: typeof liveIngest;
   liveIngestWrites: typeof liveIngestWrites;
   liveRuntimeBackfill: typeof liveRuntimeBackfill;
+  liveStallSweep: typeof liveStallSweep;
   lives: typeof lives;
   migrations: typeof migrations;
   products: typeof products;
