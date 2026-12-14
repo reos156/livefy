@@ -156,6 +156,12 @@ export const markArchived = internalMutation({
  * The failure upsert, as a plain function so the retention sweep of V1 (issue #102) records a blocked
  * live through the same shape instead of growing a second copy of it. One document per transmission
  * and `attempts` counting how often it happened, which is what makes the alarm countable.
+ *
+ * A row is never rewritten under a different code: two producers share this table — the archive's own
+ * failure and the retention sweep's block — and whichever came first is the one that explains the
+ * live. Overwriting `archive-failed` with `purge-blocked-no-archive` would lose the reason the archive
+ * never happened, which is exactly what the panel exists to show; a code that already exists wins and
+ * only its counter moves.
  */
 export async function recordArchiveFailureRow(
   ctx: MutationCtx,
@@ -169,6 +175,7 @@ export async function recordArchiveFailureRow(
     await ctx.db.insert('archiveFailures', { ...input, attempts: 1 })
     return
   }
+  if (existing.code !== input.code) return
   await ctx.db.patch(existing._id, {
     at: input.at,
     code: input.code,

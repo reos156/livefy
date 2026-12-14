@@ -94,7 +94,15 @@ async function purgeBatch(ctx: MutationCtx, liveId: Id<'lives'>): Promise<number
  * transmission is what keeps the deletion meaningful.
  */
 export const purgeTick = internalMutation({
-  args: { depth: v.optional(v.number()), before: v.optional(v.number()) },
+  args: {
+    depth: v.optional(v.number()),
+    before: v.optional(v.number()),
+    // The transmissions already examined at the `before` boundary. `endedAt` has millisecond
+    // precision and is not unique, so a strict `<` cursor steps over every transmission sharing the
+    // boundary's millisecond — a live that would then never be purged at all. The page is re-fetched
+    // inclusively (`lte`) and these ids are what keeps the walk moving through a tie.
+    seen: v.optional(v.array(v.id('lives'))),
+  },
   returns: v.object({
     now: v.number(),
     cutoff: v.number(),
@@ -105,8 +113,10 @@ export const purgeTick = internalMutation({
     more: v.boolean(),
     /** Where the next step resumes, or null when this step was the last one. */
     cursor: v.union(v.null(), v.number()),
+    /** The ids examined at that cursor, so the next step does not re-examine them. */
+    seen: v.array(v.id('lives')),
   }),
-  handler: async (ctx, { depth, before }) => {
+  handler: async (ctx, { depth, before, seen }) => {
     const now = Date.now()
     const cutoff = now - RETENTION_MS
     const step = depth ?? 0
@@ -118,17 +128,23 @@ export const purgeTick = internalMutation({
 
     // The candidate range comes from the index, and it excludes by construction every transmission
     // whose end was never observed: an absent optional field is not in the index at all.
-    const candidates = await ctx.db
+    const examined = new Set<string>(seen ?? [])
+    const fetched = await ctx.db
       .query('lives')
-      .withIndex('by_ended_at', q => q.lt('endedAt', upper))
+      .withIndex('by_ended_at', q => (before === undefined ? q.lt('endedAt', cutoff) : q.lte('endedAt', before)))
       .order('desc')
       .filter(q => q.eq(q.field('purgedAt'), undefined))
-      .take(CANDIDATES)
+      .take(CANDIDATES + examined.size)
+    // The window is widened by exactly the ids already examined, so the ones behind a tie are still
+    // fetched: a page that came back empty after the exclusion is the only end of the walk.
+    const candidates = fetched.filter(row => !examined.has(row._id)).slice(0, CANDIDATES)
 
     const skipped: { liveId: Id<'lives'>; code: string }[] = []
+    const looked: Id<'lives'>[] = []
     let target: Doc<'lives'> | null = null
     let cursor: number | null = null
     for (const row of candidates) {
+      looked.push(row._id)
       cursor = row.endedAt ?? cursor
       const reason = classify(row, now)
       if (reason === 'eligible') {
@@ -152,14 +168,33 @@ export const purgeTick = internalMutation({
       skipped.push({ liveId: row._id, code: reason })
     }
 
+    // The walk is over: everything at this boundary was already examined.
+    if (candidates.length === 0) {
+      return {
+        now,
+        cutoff,
+        liveId: null,
+        deleted: 0,
+        finished: false,
+        skipped,
+        more: false,
+        cursor: null,
+        seen: [],
+      }
+    }
+
+    const nextSeen = [...examined, ...looked].map(id => id as Id<'lives'>)
+
     if (target === null) {
-      // Nothing sweepable in this page: continue below it, which is the only way the sweep reaches a
-      // transmission hidden behind ten blocked ones.
+      // Nothing sweepable in this page: continue at the same boundary carrying the ids already looked
+      // at, which is the only way the sweep both reaches a transmission hidden behind ten blocked
+      // ones and steps through a millisecond shared by more transmissions than a page holds.
       const more = cursor !== null && cursor > 0 && step < MAX_CHAIN
       if (more) {
         await ctx.scheduler.runAfter(0, internal.liveEventsRetention.purgeTick, {
           depth: step + 1,
           before: cursor as number,
+          seen: nextSeen,
         })
       }
       return {
@@ -171,6 +206,7 @@ export const purgeTick = internalMutation({
         skipped,
         more,
         cursor: more ? cursor : null,
+        seen: more ? nextSeen : [],
       }
     }
 
@@ -184,10 +220,16 @@ export const purgeTick = internalMutation({
     // the rest of that live to be swept next, so advancing here would strand it: measured by a test
     // that expects 500 frames to take three steps, not one.
     const resumeAt = finished ? (target.endedAt ?? cutoff) : (before ?? cutoff)
+    // A batch that filled up must be allowed to look at that same transmission again, so the target
+    // is not carried into the exclusion set while it still has rows to sweep.
+    const seenAfterTarget: Id<'lives'>[] = finished
+      ? nextSeen
+      : nextSeen.filter(id => id !== target._id)
     if (more) {
       await ctx.scheduler.runAfter(0, internal.liveEventsRetention.purgeTick, {
         depth: step + 1,
         before: resumeAt,
+        seen: seenAfterTarget,
       })
     }
     return {
@@ -199,6 +241,7 @@ export const purgeTick = internalMutation({
       skipped,
       more,
       cursor: more ? resumeAt : null,
+      seen: more ? seenAfterTarget : [],
     }
   },
 })

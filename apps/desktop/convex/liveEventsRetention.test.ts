@@ -1,6 +1,6 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { convexTest } from 'convex-test'
 import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
@@ -24,6 +24,7 @@ type Tick = {
   skipped: Skip[]
   more: boolean
   cursor: number | null
+  seen: Id<'lives'>[]
 }
 
 type PlanLive = {
@@ -39,9 +40,11 @@ type PlanLive = {
 
 type Plan = { now: number; cutoff: number; retentionMs: number; lives: PlanLive[] }
 
-const purgeTick = makeFunctionReference<'mutation', { before?: number }, Tick>(
-  'liveEventsRetention:purgeTick',
-)
+const purgeTick = makeFunctionReference<
+  'mutation',
+  { before?: number; depth?: number; seen?: Id<'lives'>[] },
+  Tick
+>('liveEventsRetention:purgeTick')
 const purgePlan = makeFunctionReference<'query', Record<string, never>, Plan>(
   'liveEventsRetention:purgePlan',
 )
@@ -107,11 +110,16 @@ async function seed(t: Test, row: Seed) {
 async function drain(t: Test) {
   const ticks: Tick[] = []
   let before: number | undefined
+  let seen: Id<'lives'>[] | undefined
   for (let i = 0; i < 80; i += 1) {
-    const tick = await t.mutation(purgeTick, before === undefined ? {} : { before })
+    const tick = await t.mutation(purgeTick, {
+      ...(before === undefined ? {} : { before }),
+      ...(seen === undefined ? {} : { seen }),
+    })
     ticks.push(tick)
     if (!tick.more || tick.cursor === null) break
     before = tick.cursor
+    seen = tick.seen
   }
   return ticks
 }
@@ -402,6 +410,108 @@ describe('nothing starves behind a blocked transmission', () => {
     // Every blocked transmission was examined and recorded exactly once, not a subset of the first page.
     expect(new Set(ticks.flatMap(tick => tick.skipped.map(skip => skip.liveId)))).toEqual(new Set(blocked))
     expect(await failures(t)).toHaveLength(blocked.length)
+  })
+})
+
+describe('a millisecond shared by more transmissions than a page holds', () => {
+  it('still reaches an archived transmission inside the tie', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow('user_purge')))
+    const start = Date.now()
+    // Twelve transmissions with the *same* `endedAt`: a strict `<` cursor would step over the whole
+    // group after one page and the archived one would never be purged. `endedAt` is written with
+    // `Date.now()`, so this is rare — and permanent when it happens.
+    const shared = start - 3 * DAY
+    const ids: Id<'lives'>[] = []
+    for (let i = 0; i < 12; i += 1) {
+      ids.push(
+        await t.run(async ctx =>
+          ctx.db.insert('lives', {
+            shopId,
+            roomId: `tie-${i}`,
+            channelHandle: 'balespi.import1',
+            status: 'disconnected' as const,
+            startedAt: start - 4 * DAY,
+            endedAt: shared,
+            ...(i === 0 ? { archivedAt: start - 2 * DAY } : {}),
+          }),
+        ),
+      )
+    }
+    for (const id of ids) {
+      await t.run(async ctx => {
+        await ctx.db.insert('liveEvents', {
+          shopId,
+          liveId: id,
+          type: 'member',
+          sequence: 1,
+          eventAt: 1,
+          receivedAt: 1,
+          payload: { data: {} },
+        })
+      })
+    }
+
+    await drain(t)
+
+    // Only the archived transmission of the tie is sweepable; the other eleven are refused by S2 and
+    // keep their frame. Reaching the archived one at all is what the tie-breaking cursor is for.
+    expect(await remaining(t, ids[0])).toHaveLength(0)
+    expect((await live(t, ids[0]))?.purgedAt).toEqual(expect.any(Number))
+    for (const id of ids.slice(1)) {
+      expect(await remaining(t, id)).toHaveLength(1)
+      expect((await live(t, id))?.purgedAt).toBeUndefined()
+    }
+    expect(await failures(t)).toHaveLength(ids.length - 1)
+  })
+})
+
+describe('the chain', () => {
+  it('stops scheduling when the depth cap is reached', async () => {
+    const t = convexTest(schema, modules)
+    const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow('user_purge')))
+    for (const roomId of ['deep-a', 'deep-b']) {
+      await t.run(async ctx =>
+        ctx.db.insert('lives', {
+          shopId,
+          roomId,
+          channelHandle: 'balespi.import1',
+          status: 'ended' as const,
+          startedAt: 1,
+          endedAt: Date.now() - 3 * DAY,
+          archivedAt: Date.now() - 2 * DAY,
+        }),
+      )
+    }
+
+    const chained = await t.mutation(purgeTick, { depth: 49 })
+    expect(chained.more).toBe(true)
+    expect(chained.cursor).toEqual(expect.any(Number))
+
+    const capped = await t.mutation(purgeTick, { depth: 50 })
+    expect(capped.liveId).toEqual(expect.anything())
+    expect(capped.more).toBe(false)
+    expect(capped.cursor).toBeNull()
+  })
+
+  it('is wired to the scheduler, not only to the cursor the tests carry', async () => {
+    const t = convexTest(schema, modules)
+    const { liveId } = await seed(t, {
+      status: 'ended',
+      endedAt: oldEnd(),
+      archivedAt: Date.now() - DAY,
+      events: Array.from({ length: 420 }, (_, i) => ({ type: 'member', sequence: 1 + i })),
+    })
+
+    // One call only: everything after it is the chain the deployment runs by itself, which needs the
+    // timers the `runAfter(0, …)` schedule sits on.
+    vi.useFakeTimers()
+    await t.mutation(purgeTick, {})
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+    vi.useRealTimers()
+
+    expect(await remaining(t, liveId)).toHaveLength(0)
+    expect((await live(t, liveId))?.purgedAt).toEqual(expect.any(Number))
   })
 })
 

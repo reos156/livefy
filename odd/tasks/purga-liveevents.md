@@ -95,4 +95,21 @@ retención por vivo terminado, un cron que la ejecuta y la guarda que la ata al 
   líneas por el tamaño del test, no del comportamiento; no se parte porque separar los tests del
   código que prueban deja el primer commit sin verificación. La forma de entrega —un PR o dos
   rebanadas— se decide al publicar, y queda anotada acá.
+- **L12** (verificación independiente, parent, 2026-12-13): `gentle-ai-verify` falló con un defecto del
+  proveedor (`400 reasoning_effort must be one of 'low','high','max'`), no con el código; corrió
+  `jd-judge-a` en su lugar, read-only. Veredicto: 577/577 tests, `tsc` de convex y de la app en 0,
+  **cero defectos bloqueantes**, S1-S9 conformes, y un WARNING real: el cursor con `<` estricto saltea
+  para siempre toda transmisión que comparta el milisegundo exacto de `endedAt` con el borde de la
+  página. Más tres sugerencias: cota de 16 MB por filas y no por bytes, la fila de `archiveFailures`
+  que la purga podía reescribir, y huecos de test (empates, tope de profundidad, el encadenado real).
+- **L13** (correcciones del parent sobre esos hallazgos): el cursor gana `seen` (ids ya examinados en
+  el borde) y pasa a `lte`, así que un empate se recorre en vez de saltearse; el upsert compartido ya
+  **no reescribe** una fila con otro `code` (gana el diagnóstico que llegó primero); y se agregan tres
+  tests: empate de 12 transmisiones con un archivado dentro, tope de profundidad, y el encadenado real
+  del `ctx.scheduler` con temporizadores falsos. Queda declarado como riesgo residual que la cota de
+  16 MB es por cantidad de filas: un `payload` promedio mayor a ~57 KB la rompería, y el vocabulario
+  de TikTok está muy lejos de eso.
+- **L14** (forma de entrega, parent): dos commits en la rama — `99ae4e5` el barrido (848 líneas) y
+  `61602e3` las correcciones de la verificación (186). El primer slice pasa la guía de ~400 líneas por
+  el tamaño del test, no del comportamiento; el segundo es revisable solo. Un PR, dos commits.
 
