@@ -1,5 +1,7 @@
 import { v } from 'convex/values'
 import { internalMutation, internalQuery } from './_generated/server'
+import type { MutationCtx } from './_generated/server'
+import type { Id } from './_generated/dataModel'
 import { archivePrefixOf, commentLine, eventLine } from './lib/liveArchive'
 
 // V6 (issue #116): the database half of the archive. It lives apart from `liveArchive.ts` because a
@@ -150,6 +152,38 @@ export const markArchived = internalMutation({
  * how often it happened. It never marks the archive — the live stays unarchived and the purge keeps
  * waiting, which is the whole point of S6.
  */
+/**
+ * The failure upsert, as a plain function so the retention sweep of V1 (issue #102) records a blocked
+ * live through the same shape instead of growing a second copy of it. One document per transmission
+ * and `attempts` counting how often it happened, which is what makes the alarm countable.
+ *
+ * A row is never rewritten under a different code: two producers share this table — the archive's own
+ * failure and the retention sweep's block — and whichever came first is the one that explains the
+ * live. Overwriting `archive-failed` with `purge-blocked-no-archive` would lose the reason the archive
+ * never happened, which is exactly what the panel exists to show; a code that already exists wins and
+ * only its counter moves.
+ */
+export async function recordArchiveFailureRow(
+  ctx: MutationCtx,
+  input: { liveId: Id<'lives'>; shopId: Id<'shops'>; at: number; code: string; message: string },
+): Promise<void> {
+  const existing = await ctx.db
+    .query('archiveFailures')
+    .withIndex('by_live', q => q.eq('liveId', input.liveId))
+    .first()
+  if (existing === null) {
+    await ctx.db.insert('archiveFailures', { ...input, attempts: 1 })
+    return
+  }
+  if (existing.code !== input.code) return
+  await ctx.db.patch(existing._id, {
+    at: input.at,
+    code: input.code,
+    message: input.message,
+    attempts: existing.attempts + 1,
+  })
+}
+
 export const recordArchiveFailure = internalMutation({
   args: {
     liveId: v.id('lives'),
@@ -160,15 +194,7 @@ export const recordArchiveFailure = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { liveId, shopId, at, code, message }) => {
-    const existing = await ctx.db
-      .query('archiveFailures')
-      .withIndex('by_live', q => q.eq('liveId', liveId))
-      .first()
-    if (existing === null) {
-      await ctx.db.insert('archiveFailures', { liveId, shopId, at, code, message, attempts: 1 })
-      return null
-    }
-    await ctx.db.patch(existing._id, { at, code, message, attempts: existing.attempts + 1 })
+    await recordArchiveFailureRow(ctx, { liveId, shopId, at, code, message })
     return null
   },
 })
