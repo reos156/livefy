@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as archiveSchedule from "../archiveSchedule.js";
 import type * as catalog from "../catalog.js";
 import type * as catalogSeed from "../catalogSeed.js";
 import type * as config from "../config.js";
@@ -26,6 +27,7 @@ import type * as lib_tiktokQr from "../lib/tiktokQr.js";
 import type * as lib_tiktools from "../lib/tiktools.js";
 import type * as lineup from "../lineup.js";
 import type * as liveArchive from "../liveArchive.js";
+import type * as liveArchiveBackfill from "../liveArchiveBackfill.js";
 import type * as liveArchiveData from "../liveArchiveData.js";
 import type * as liveEventsRetention from "../liveEventsRetention.js";
 import type * as liveFeed from "../liveFeed.js";
@@ -47,6 +49,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  archiveSchedule: typeof archiveSchedule;
   catalog: typeof catalog;
   catalogSeed: typeof catalogSeed;
   config: typeof config;
@@ -65,6 +68,7 @@ declare const fullApi: ApiFromModules<{
   "lib/tiktools": typeof lib_tiktools;
   lineup: typeof lineup;
   liveArchive: typeof liveArchive;
+  liveArchiveBackfill: typeof liveArchiveBackfill;
   liveArchiveData: typeof liveArchiveData;
   liveEventsRetention: typeof liveEventsRetention;
   liveFeed: typeof liveFeed;

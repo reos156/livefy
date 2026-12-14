@@ -1,9 +1,10 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { convexTest } from 'convex-test'
 import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
+import { archivePrefixOf } from './lib/liveArchive'
 import type { Id } from './_generated/dataModel'
 
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
@@ -86,6 +87,13 @@ const isReading = makeFunctionReference<'query', { liveId: Id<'lives'> }, boolea
 const supersedeReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>; at: number }, null>(
   'liveIngestWrites:supersedeReading',
 )
+
+// The public door and the ending that happens most: `src/lib/ingest-client.ts` calls it when the
+// vendor announces the end of the stream. It takes the transmission and resolves the shop from the
+// identity, so the case below has to carry one.
+const finish = makeFunctionReference<'mutation', { liveId: Id<'lives'> }, null>('liveIngest:finish')
+const ISSUER = 'https://fixture.clerk.accounts.dev'
+const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
 
 const shopRow = {
   ownerId: 'https://fixture.clerk.accounts.dev|user_first',
@@ -1513,5 +1521,219 @@ describe('ingestBatch — the ranking keeps no picture (V5, #112)', () => {
     // The trim is a write-time concern: `viewersFrom` reads the batch, so the audience is the same
     // number it was before the trim existed.
     expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 45, totalViewers: 1_710 })
+  })
+})
+
+// V8 (issue #119), S1, S2, S8: the trigger of the archive, exercised from the four writes that end a
+// transmission. Nothing here asserts on the scheduler itself: the bucket is stubbed and the queue is
+// drained with fake timers, so what each case proves is the observable one — the live really ends up
+// archived because the route ended it, and a second enqueue does not write a second file.
+//
+// `liveArchive.archiveLive` had no caller at all before this (L3 of the task): one of seventeen
+// transmissions in `polite-parrot-887` had an `archivedAt`, and it was the one archived by hand. A
+// route missing from this block is a live that never archives, which is why each of the four has its
+// own case instead of one case covering the helper.
+
+const ARCHIVE_ENV = ['R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'] as const
+const savedArchiveEnv = new Map<string, string | undefined>()
+
+beforeEach(() => {
+  for (const name of ARCHIVE_ENV) savedArchiveEnv.set(name, process.env[name])
+})
+
+afterEach(() => {
+  for (const name of ARCHIVE_ENV) {
+    const value = savedArchiveEnv.get(name)
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  vi.unstubAllGlobals()
+})
+
+/** The four variables the action needs before it touches the network at all (S7 of #116). */
+function configureR2() {
+  process.env.R2_ACCOUNT_ID = 'acct'
+  process.env.R2_BUCKET = 'livefy-archive'
+  process.env.R2_ACCESS_KEY_ID = 'key-id'
+  process.env.R2_SECRET_ACCESS_KEY = 'secret'
+}
+
+/** The network, replaced: every PUT is recorded and answered with `status`. */
+function stubBucket(status = 200) {
+  const calls: { url: string; method: string }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input as string, init)
+      calls.push({ url: request.url, method: request.method })
+      return new Response(status === 200 ? null : 'denied', { status })
+    }),
+  )
+  return calls
+}
+
+/**
+ * A start time of this block's own, and the reason it exists: an archive's prefix is
+ * `shop=<id>/live=<stamp>/`, and `convexTest` numbers documents with the same counter in every
+ * instance — so every case in this file shares a shop id. The stamp is what makes this
+ * transmission's three objects filterable: a live another case ended still has its `runAfter(0, …)`
+ * on the real clock and can write while this queue drains.
+ */
+const STARTED_AT = 1_796_000_123_000
+
+const archivePutsOf = (calls: { url: string; method: string }[], shopId: Id<'shops'>) =>
+  calls.filter(call => call.url.includes(archivePrefixOf(shopId, STARTED_AT)))
+
+/** Moves the transmission under test onto this block's start time, so its prefix is its own. */
+async function startAt(t: Test, liveId: Id<'lives'>) {
+  await t.run(async ctx => ctx.db.patch(liveId, { startedAt: STARTED_AT }))
+}
+
+/**
+ * Runs one write and then the archive it enqueued. `runAfter(0, …)` is a timer, so the queue is
+ * driven with fake timers — the way `liveEventsRetention.test.ts` runs the purge chain — and only
+ * what the route put in it runs.
+ */
+async function archiveQueue(t: Test, run: () => Promise<unknown>) {
+  vi.useFakeTimers()
+  try {
+    await run()
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+describe('every ending schedules the archive (V8, S1)', () => {
+  it('archives the transmission the batch that ends it closes, and enqueues nothing while it runs', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    // An attempt to read is not an ending: the batch writes, and the queue stays empty.
+    await archiveQueue(t, () => t.mutation(ingestBatch, batchFor(shopId, liveId, { status: 'reconnecting' })))
+    expect(archivePutsOf(calls, shopId)).toHaveLength(0)
+    expect((await liveOf(t, liveId))?.archivedAt).toBeUndefined()
+
+    await archiveQueue(t, () =>
+      t.mutation(
+        ingestBatch,
+        batchFor(shopId, liveId, { status: 'ended', endedAt: 1_796_000_009_000, endReason: 'STREAM_END' }),
+      ),
+    )
+
+    // The three objects of the archive, and the pointer only after them.
+    expect(archivePutsOf(calls, shopId).map(call => call.method)).toEqual(['PUT', 'PUT', 'PUT'])
+    const live = await liveOf(t, liveId)
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+  })
+
+  it('archives the transmission the shop supersedes', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    await archiveQueue(t, () => t.mutation(supersedeReading, { liveId, at: 1_796_000_003_000 }))
+
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    const live = await liveOf(t, liveId)
+    expect(live?.endReason).toBe('SUPERSEDED')
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+  })
+
+  it('archives the transmission a failure ends, and not the one whose failure keeps it alive', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    // `reconnecting` is a read being retried, not an ending: no archive is enqueued.
+    await archiveQueue(t, () =>
+      t.mutation(recordFailure, {
+        liveId,
+        status: 'reconnecting',
+        code: 'transport-down',
+        meaning: 'the socket dropped and is being retried',
+        at: 1_796_000_002_000,
+      }),
+    )
+    expect(archivePutsOf(calls, shopId)).toHaveLength(0)
+    expect((await liveOf(t, liveId))?.archivedAt).toBeUndefined()
+
+    await archiveQueue(t, () =>
+      t.mutation(recordFailure, {
+        liveId,
+        status: 'suspended-risk',
+        code: 'suspended-risk',
+        meaning: 'TikTok refused the reading',
+        at: 1_796_000_003_000,
+      }),
+    )
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    expect(typeof (await liveOf(t, liveId))?.archivedAt).toBe('number')
+  })
+
+  it('archives the transmission the operator stops', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    await archiveQueue(t, () => t.mutation(stopReading, { liveId, at: 1_796_000_003_000 }))
+
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    const live = await liveOf(t, liveId)
+    expect(live).toMatchObject({ status: 'disconnected', endReason: 'STOPPED' })
+    expect(typeof live?.archivedAt).toBe('number')
+  })
+
+  // The public door, and the ending that actually happens most: `liveIngest:finish` is what
+  // `src/lib/ingest-client.ts` calls when the vendor announces the end of the stream, so a trigger
+  // missing here would leave the ordinary case — a live that simply finished — without an archive.
+  it('archives the transmission the vendor ends, through the public finish', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    await archiveQueue(t, () => t.withIdentity(operator('user_first')).mutation(finish, { liveId }))
+
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    const live = await liveOf(t, liveId)
+    expect(live).toMatchObject({ status: 'ended', endReason: 'STREAM_END' })
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+  })
+
+  // S2: no deduplication state is added for this. Two jobs for one transmission are harmless — the
+  // prefix comes from `startedAt` and `markArchived` is a patch — so the guarantee is #116's, and
+  // this is what proves it holds through the trigger: two archives, three objects.
+  it('does not write a second archive when the same transmission is enqueued twice', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    // One queue holding two jobs for the same live: the operator's stop, twice.
+    vi.useFakeTimers()
+    try {
+      await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+      await t.mutation(stopReading, { liveId, at: 1_796_000_004_000 })
+      await t.finishAllScheduledFunctions(vi.runAllTimers)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Two runs wrote the same three keys: one prefix, never two.
+    expect(archivePutsOf(calls, shopId)).toHaveLength(6)
+    expect(new Set(archivePutsOf(calls, shopId).map(call => call.url)).size).toBe(3)
+    const live = await liveOf(t, liveId)
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+    expect((await t.run(async ctx => ctx.db.query('archiveFailures').collect()))).toHaveLength(0)
   })
 })

@@ -6,6 +6,7 @@ import { counterFor, type LiveCounters } from './lib/liveIngest'
 import { isOver, isReading as readingState, liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
 import { adoptPreparedLineup, clearLineup, clearOffer, preparedLineupOf } from './lib/products'
+import { scheduleArchive } from './archiveSchedule'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
 // has no `ctx.db`, so everything it read off the socket arrives here in batches through
@@ -398,6 +399,10 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   if (isOver(nextStatus)) {
     await clearOffer(ctx, batch.shopId, Date.now())
     await clearLineup(ctx, batch.liveId)
+    // V8 (issue #119), S1: the transmission just became terminal, and a closed one leaves its
+    // history in R2 before the retention guard of #102 will ever let it go. Same transaction as the
+    // ending: the enqueue is a `runAfter(0, …)`, so the upload begins only once this write commits.
+    await scheduleArchive(ctx, batch.liveId)
   }
 
   return { insertedComments, duplicateComments, insertedEvents: batch.events.length, nextSequence: sequence }
@@ -450,6 +455,10 @@ export const supersedeReading = internalMutation({
     await clearOffer(ctx, live.shopId, superseded.at)
     // P3 (issue #76), S1: and so does the live's list — superseded is one of the endings.
     await clearLineup(ctx, superseded.liveId)
+    // V8 (issue #119), S1: one of the four endings, so one of the four triggers. `supersedeReading`
+    // is a route without a `batch` and without a `failure`; forgetting it here is a live closed by
+    // the shop changing channel that never archives.
+    await scheduleArchive(ctx, superseded.liveId)
     return null
   },
 })
@@ -485,6 +494,10 @@ export const recordFailure = internalMutation({
     if (isOver(failure.status)) {
       await clearOffer(ctx, live.shopId, failure.at)
       await clearLineup(ctx, failure.liveId)
+      // V8 (issue #119), S1: a failure that ends the reading ends the transmission, and a terminal
+      // transmission is archived like any other. A `reconnecting` failure ends nothing, so it must
+      // not enqueue an upload of a live that is still happening.
+      await scheduleArchive(ctx, failure.liveId)
     }
     return null
   },
@@ -582,6 +595,9 @@ export const stopReading = internalMutation({
     await clearOffer(ctx, live.shopId, stopped.at)
     // P3 (issue #76), S1: and the live's list goes with it, in the same transaction.
     await clearLineup(ctx, stopped.liveId)
+    // V8 (issue #119), S1: the operator's stop is an ending too, and the transmission keeps its
+    // history in R2 exactly like the three the backend closes by itself.
+    await scheduleArchive(ctx, stopped.liveId)
     return null
   },
 })
