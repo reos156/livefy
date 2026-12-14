@@ -241,6 +241,13 @@ describe('lives.stopReading — the power control closes the capture', () => {
         channelHandle: 'balespi.import1',
         status: 'connected' as const,
         startedAt: 1_000,
+      }),
+    )
+    // V4 (issue #110): the counters are the batch's own document, and closing the reading is not a
+    // write about them.
+    await t.run(async ctx =>
+      ctx.db.insert('liveRuntime', {
+        liveId,
         stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
       }),
     )
@@ -252,8 +259,11 @@ describe('lives.stopReading — the power control closes the capture', () => {
     expect(after?.endReason).toBe('STOPPED')
     // A stop is not a failure: nobody failed, somebody closed the viewer.
     expect(after).not.toHaveProperty('failure')
-    // And what was read stays read.
-    expect(after?.stats?.comments).toBe(3)
+    // And what was read stays read, where it was counted.
+    const runtime = await t.run(async ctx =>
+      ctx.db.query('liveRuntime').withIndex('by_live', q => q.eq('liveId', liveId)).first(),
+    )
+    expect(runtime?.stats?.comments).toBe(3)
   })
 
   // S9 (L13): «mientras no haya un live no puede haber un producto ofreciéndose». Closing the viewer

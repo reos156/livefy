@@ -20,6 +20,7 @@ import {
   type IngestStatus,
   type IngestTicket,
   type IngestWrite,
+  type RailUpdate,
 } from './ingest-bridge'
 import { liveStartRefusal } from './product-api'
 
@@ -60,6 +61,14 @@ export type LiveIngest = {
    * hook starts at `idle` on every mount, and `sessions()` reports the pending outbox instead (S7).
    */
   readers: () => Promise<IngestReaders | null>
+  /**
+   * S5/S15 (issue #104): the rail's channel. Every batch the bridge writes while the panel is open
+   * is pushed to the listener as the rows it added, with the retractions published so far; the
+   * returned function stops that delivery and nothing else. Nothing is buffered for a listener that
+   * arrives late — the rail builds its history from its own page — so a mount that subscribes is a
+   * mount that draws from now on.
+   */
+  subscribe: (listener: (update: RailUpdate) => void) => () => void
 }
 
 /** No main process, no reading: the one state this side of the bridge can state on its own. */
@@ -170,5 +179,13 @@ export function useLiveIngest(): LiveIngest {
     await bridge.resume(session, liveId)
   }, [bridge])
 
-  return { start, stop, resume, status, readers }
+  // S15 (issue #104): the panel's lifetime is the subscription's lifetime. A build with no bridge
+  // (the browser preview) has nothing to receive, and answering an unsubscribe function instead of
+  // `undefined` is what keeps the rail's effect free of a second case.
+  const subscribe = useCallback((listener: (update: RailUpdate) => void): (() => void) => {
+    if (bridge === null) return () => {}
+    return bridge.subscribe(listener)
+  }, [bridge])
+
+  return { start, stop, resume, status, readers, subscribe }
 }

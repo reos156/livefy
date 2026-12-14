@@ -5,6 +5,7 @@ import { convexTest } from 'convex-test'
 import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
 import type { Id } from './_generated/dataModel'
+import { normalizeUser } from './lib/liveIngest'
 
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
 
@@ -77,6 +78,9 @@ async function seeded(row: ReturnType<typeof shopRow>) {
 
 // One transmission as the reading would have left it. `roomId` is the vendor's, and it is what the
 // dashboard already publishes to the screen as `liveId`.
+//
+// V4 (issue #110): the counters are not here. A batch writes them to `liveRuntime`, so a case that
+// wants a counted live inserts one with `counted` below.
 type LiveRow = {
   shopId: Id<'shops'>
   roomId: string
@@ -86,7 +90,6 @@ type LiveRow = {
   endedAt?: number
   endReason?: string
   failure?: { code: string; meaning: string; at: number }
-  stats: { comments: number; gifts: number; likes: number; members: number; shares: number }
 }
 
 const liveRow = (
@@ -99,11 +102,20 @@ const liveRow = (
   channelHandle: 'balespi.import1',
   status: overrides.status ?? 'connected',
   startedAt,
-  stats: { comments: 0, gifts: 0, likes: 0, members: 0, shares: 0 },
 })
 
 async function transmission(t: Test, row: LiveRow) {
   return await t.run(async ctx => ctx.db.insert('lives', row))
+}
+
+/** V4: the document a written batch keeps the counters in — one per transmission. */
+async function counted(t: Test, liveId: Id<'lives'>, comments: number) {
+  return await t.run(async ctx =>
+    ctx.db.insert('liveRuntime', {
+      liveId,
+      stats: { comments, gifts: 0, likes: 0, members: 0, shares: 0 },
+    }),
+  )
 }
 
 const user = (handle: string) => ({
@@ -115,8 +127,14 @@ const user = (handle: string) => ({
 })
 
 // The person inside an interaction frame, in the vendor's own field names: `payload.data.user` is the
-// raw object, and the projection reads it through the same `normalizeUser` a comment goes through.
+// raw object an old-shape row still carries. It is a fixture of the old shape, not something the
+// projection reads (S4): the fixture below is the same person as the `user` column.
 const giftUser = { id: 'uid-gifter', uniqueId: 'gifter', nickname: 'Gifter', isAnonymous: false }
+
+// The same person as `liveEvents.user` stores them, which is what the projection reads now (S4): the
+// writer normalizes the frame's own `data.user` into the column.
+const gifter = normalizeUser(giftUser)
+if (gifter === null) throw new Error('the fixture gift user is not a person a vendor frame could name')
 
 const commentRow = (
   shopId: Id<'shops'>,
@@ -208,13 +226,13 @@ describe('liveFeed.feed — the transmission the rail speaks about', () => {
 
   it('carries the failure, the end and the reading’s own counter when it has them', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
-    await transmission(t, {
+    const liveId = await transmission(t, {
       ...liveRow(shopId, 1_000, { status: 'suspended-risk' }),
       endedAt: 1_500,
       endReason: 'CLOSE_REASON',
       failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
-      stats: { comments: 7, gifts: 0, likes: 0, members: 0, shares: 0 },
     })
+    await counted(t, liveId, 7)
 
     const answer = await t.withIdentity(first).query(feed, {})
 
@@ -293,10 +311,8 @@ describe('liveFeed.feed — a comment the platform withdrew', () => {
   // may draw it, and `hasMore` counts what the rail will actually show.
   it('draws neither the rail row nor the timeline row of a marked comment, and keeps the row', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
-    const liveId = await transmission(t, {
-      ...liveRow(shopId, 1_000),
-      stats: { comments: 3, gifts: 0, likes: 0, members: 0, shares: 0 },
-    })
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await counted(t, liveId, 3)
     await said(t, commentRow(shopId, liveId, 100, { text: 'primero' }))
     await said(t, commentRow(shopId, liveId, 200, { text: 'borrado', deletedAt: 250 }))
     await said(t, commentRow(shopId, liveId, 300, { text: 'tercero' }))
@@ -413,6 +429,83 @@ describe('feed — the timeline, one thread ordered by time (S1)', () => {
   })
 })
 
+// S5 (issue #103): the trim is a rule of the write, not a migration. A row the previous writer
+// stored — the whole vendor frame, `data.user` and `data.extras` included — keeps drawing exactly
+// what it drew, because the person was always also in the `user` column. These fixtures stay in the
+// old shape on purpose: rewriting them to the trimmed shape would delete the case they prove.
+describe('feed — a row written before the trim still draws as it did (S5)', () => {
+  it('draws an old-shape gift row exactly like the trimmed row the writer stores now', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+
+    // The frame the previous writer stored whole: the person is in `data.user` — the copy the
+    // projection used to read — and the opaque protobuf blob is still there.
+    await t.run(async ctx =>
+      ctx.db.insert('liveEvents', {
+        ...eventRow(shopId, liveId, 'gift', 200, {
+          giftName: 'Rosa',
+          diamondCount: 1,
+          repeatCount: 3,
+          combo: 2,
+          createTime: 1_796_000_000_000,
+          user: giftUser,
+          extras: '0a1e0801100118c0843d',
+        }),
+        user: gifter,
+      }),
+    )
+    // The same gift as the writer stores it now: trimmed, the person only in the column.
+    await t.run(async ctx =>
+      ctx.db.insert('liveEvents', {
+        ...eventRow(shopId, liveId, 'gift', 300, {
+          giftName: 'Rosa',
+          diamondCount: 1,
+          repeatCount: 3,
+          combo: 2,
+          createTime: 1_796_000_000_000,
+        }),
+        user: gifter,
+      }),
+    )
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    const [old, current] = answer.timeline
+    expect(old).toMatchObject({ kind: 'gift', at: 200, giftName: 'Rosa', diamondCount: 1, repeatCount: 3, user: gifter })
+    // S5: the untrimmed row projects to the very same item as the trimmed one — nothing is
+    // reinterpreted, and the only differences are its own id and when the gift happened.
+    expect(old).toEqual({ ...current, id: expect.any(String), at: 200 })
+    // And the row itself is untouched: the trim applies to writes, never to rows already stored.
+    const stored = await t.run(async ctx => ctx.db.query('liveEvents').collect())
+    expect(stored.find(row => row.eventAt === 200)?.payload).toMatchObject({
+      event: 'gift',
+      data: { user: giftUser, extras: '0a1e0801100118c0843d' },
+    })
+  })
+
+  it('draws an old-shape like row with both counters and the person the frame kept', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await t.run(async ctx =>
+      ctx.db.insert('liveEvents', {
+        ...eventRow(shopId, liveId, 'like', 300, {
+          likeCount: 4,
+          totalLikes: 90,
+          user: giftUser,
+          extras: '0a1e0801100118c0843d',
+        }),
+        user: gifter,
+      }),
+    )
+
+    const answer = await t.withIdentity(first).query(feed, {})
+
+    expect(answer.timeline).toEqual([
+      { kind: 'like', id: expect.any(String), at: 300, user: gifter, likeCount: 4, totalLikes: 90 },
+    ])
+  })
+})
+
 describe('feed — the timeline skips what it cannot draw (S5)', () => {
   it('never shows an unmodelled type, however many arrived', async () => {
     const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
@@ -491,5 +584,134 @@ describe('feed — the shop cannot be named by a caller (S6)', () => {
     await expect(
       t.query(feed as unknown as Parameters<typeof t.query>[0], { shopId: 'anything' } as never),
     ).rejects.toThrow(/shopId/)
+  })
+})
+
+// U2a-2 (issue #104): the rail's one reactive read after it stopped subscribing to `feed`. It is the
+// witness of a reading that ended somewhere else (B3, issue #96), so its whole contract is shape and
+// source: the newest `lives` row of the calling shop, four facts, and no page. V4 (issue #110) also
+// took the counter out of it: that number moves with every batch, and the witness must not.
+type Watch = {
+  status: Status
+  endedAt?: number
+  endReason?: string
+  failure?: { code: string; meaning: string; at: number }
+}
+
+const watch = makeFunctionReference<'query', Record<string, never>, Watch | null>('liveFeed:watch')
+type Counter = { comments: number }
+const counterOf = makeFunctionReference<'query', Record<string, never>, Counter | null>('liveFeed:counter')
+
+describe('liveFeed.watch — the witness, one row and nothing else', () => {
+  it('answers the newest transmission of the shop with its state and no page at all', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, liveRow(shopId, 1_000, { roomId: 'room-old', status: 'ended' }))
+    const liveId = await transmission(t, liveRow(shopId, 2_000, { roomId: 'room-new' }))
+    // A thread exists in the record; the witness must not carry a byte of it.
+    await said(t, commentRow(shopId, liveId, 100))
+    await happened(t, eventRow(shopId, liveId, 'gift', 200, { giftName: 'Rosa' }))
+
+    const answer = await t.withIdentity(first).query(watch, {})
+
+    // Exactly the facts of the live row: the shape is the promise (a few hundred bytes, not a page).
+    // And no counter: that number changes every flush, so it answers from its own document (V4).
+    expect(answer).toEqual({ status: 'connected' })
+  })
+
+  it('carries the end, the reason and the failure when the row has them', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, {
+      ...liveRow(shopId, 1_000, { status: 'suspended-risk' }),
+      endedAt: 1_500,
+      endReason: 'STOPPED',
+      failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
+    })
+    // A counted live whose counter the witness still must not carry.
+    await counted(t, liveId, 7)
+
+    const answer = await t.withIdentity(first).query(watch, {})
+
+    expect(answer).toEqual({
+      status: 'suspended-risk',
+      endedAt: 1_500,
+      endReason: 'STOPPED',
+      failure: { code: 'plan-gate', meaning: 'the plan does not include reading', at: 1_400 },
+    })
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 7 })
+  })
+
+  // The distinction the rail paints «La lectura está detenida» with: our own stop is written as
+  // `disconnected` + `STOPPED`, and the vendor's end as `ended` + `STREAM_END`. The witness carries
+  // both untouched, so the screen never has to guess which one happened.
+  it('leaves the two endings as the writers wrote them', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, { ...liveRow(shopId, 1_000, { status: 'disconnected' }), endReason: 'STOPPED' })
+    expect(await t.withIdentity(first).query(watch, {})).toMatchObject({ status: 'disconnected', endReason: 'STOPPED' })
+
+    const other = await seeded(shopRow(second.tokenIdentifier, 'otra.tienda'))
+    await transmission(other.t, { ...liveRow(other.shopId, 1_000, { status: 'ended' }), endReason: 'STREAM_END' })
+    expect(await other.t.withIdentity(second).query(watch, {})).toMatchObject({ status: 'ended', endReason: 'STREAM_END' })
+  })
+
+  it('answers null for a shop that never had a transmission', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await t.withIdentity(first).query(watch, {})).toBeNull()
+  })
+
+  it('rejects a caller whose own shop does not exist, the way the dashboard does', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).query(watch, {}))).toEqual({
+      code: 'shop-not-found',
+      field: 'shopId',
+    })
+  })
+})
+
+// V4 (issue #110), S3: the counter alone, in its own answer. The rail asks for it only when this
+// window has no reading of its own to count with — a live an earlier session read, or one read on
+// another machine — so this is the one query the panel subscribes to that a written batch re-runs,
+// and it pays a document of a few dozen bytes instead of the transmission and its page.
+describe('liveFeed.counter — the number alone', () => {
+  it('answers the counter the batch wrote in its own document', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const liveId = await transmission(t, liveRow(shopId, 1_000))
+    await counted(t, liveId, 248)
+
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 248 })
+  })
+
+  it('answers zero for a transmission nothing was counted on', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    await transmission(t, liveRow(shopId, 1_000))
+
+    // A live with no `liveRuntime` counted nothing. Zero is what it counted, not a missing answer.
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 0 })
+  })
+
+  it('answers the newest transmission’s counter, not the biggest of the shop', async () => {
+    const { t, shopId } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+    const old = await transmission(t, liveRow(shopId, 1_000, { roomId: 'room-old', status: 'ended' }))
+    const newest = await transmission(t, liveRow(shopId, 2_000, { roomId: 'room-new' }))
+    await counted(t, old, 900)
+    await counted(t, newest, 4)
+
+    expect(await t.withIdentity(first).query(counterOf, {})).toEqual({ comments: 4 })
+  })
+
+  it('answers null for a shop that never had a transmission', async () => {
+    const { t } = await seeded(shopRow(first.tokenIdentifier, 'balespi.import1'))
+
+    expect(await t.withIdentity(first).query(counterOf, {})).toBeNull()
+  })
+
+  it('rejects a caller whose own shop does not exist', async () => {
+    const { t } = await seeded(shopRow(second.tokenIdentifier, 'balespi.import1'))
+
+    expect(await rejection(() => t.withIdentity(first).query(counterOf, {}))).toEqual({
+      code: 'shop-not-found',
+      field: 'shopId',
+    })
   })
 })

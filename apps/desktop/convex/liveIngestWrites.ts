@@ -6,6 +6,7 @@ import { counterFor, type LiveCounters } from './lib/liveIngest'
 import { isOver, isReading as readingState, liveConnection, type LiveConnectionState } from './lib/liveConnection'
 import { liveUser } from './lib/liveUser'
 import { adoptPreparedLineup, clearLineup, clearOffer, preparedLineupOf } from './lib/products'
+import { scheduleArchive } from './archiveSchedule'
 
 // T4b (issue #45): the persistence half of the reading. The producer is an action, and an action
 // has no `ctx.db`, so everything it read off the socket arrives here in batches through
@@ -40,7 +41,10 @@ export const ingestComment = v.object({
 })
 
 // One normalized event: the vendor's type as it arrived, the person when it named one, and the
-// envelope untouched. Exported for the same reason as the comment shape above.
+// frame it carried. Exported for the same reason as the comment shape above.
+//
+// What the frame keeps is decided at the write, not by the producer: the row stores what is read
+// (`trimPayload`), so a type that gains a reader later gains it here and nowhere else.
 export const ingestEvent = v.object({
   type: v.string(),
   tiktokMsgId: v.optional(v.string()),
@@ -61,10 +65,100 @@ const viewersShape = v.object({
   totalViewers: v.optional(v.number()),
 })
 
+type FailureRow = Infer<typeof failureShape>
+type ViewersRow = Infer<typeof viewersShape>
+
 type Viewers = { viewerCount: number; totalViewers?: number }
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+// S1-S3 (issue #103): what one stored frame is allowed to keep. Measured on the fixture deployment
+// (L2), most of a row was what nothing reads — `data.extras`, the vendor's opaque protobuf, 4.181 B
+// of a 5.990 B `member` row, and `data.user`, a second copy of the `user` column the row already
+// carries (817 B on a like). That is why the trim is per type: the two types the rail draws need
+// less than the frame said, and an unmodelled type keeps every named field it came with — keeping
+// an unmodelled row readable is the whole reason `payload` is unmodelled.
+const GIFT_FIELDS = [
+  'giftName',
+  'diamondCount',
+  'repeatCount',
+  'combo',
+  'createTime',
+  // The two ids a gift keeps for reconciliation: `giftId` names the catalogue item and
+  // `transactionId` is the vendor's key for the transaction. Gifts are money, and without these two
+  // the row could never be matched against TikTok or against a payment later.
+  'giftId',
+  'transactionId',
+] as const
+const LIKE_FIELDS = ['likeCount', 'totalLikes'] as const
+
+/** The fields of a `data` object a type keeps, when the type keeps a closed list of them. */
+function onlyFields(data: Record<string, unknown>, fields: readonly string[]): Record<string, unknown> {
+  const kept: Record<string, unknown> = {}
+  for (const field of fields) {
+    // Absent stays absent: a zero written here would be a count the vendor never reported.
+    if (data[field] !== undefined) kept[field] = data[field]
+  }
+  return kept
+}
+
+/**
+ * The fields of a ranked viewer that survive the write: who it was and how much, never a picture.
+ * `secUid` is here because it is the stable handle an API can be asked about later, unlike the
+ * avatar urls, which are signed and expire.
+ */
+const TOP_VIEWER_FIELDS = ['id', 'uniqueId', 'nickname', 'enigmaInfo', 'secUid'] as const
+
+/**
+ * The room's ranking as it is worth keeping (V5, issue #112): `rank`, `score` and a slimmer user.
+ *
+ * Each entry carries `avatarUrl` and `profilePictureUrl` as the **same** signed URL with an
+ * `x-expires` two days out — 550 B of the ~807 B an entry weighs, and worthless the moment the row
+ * is historical. Measured on 400 real rows: 4.448 B per row before, 1.459 B after.
+ *
+ * A value that is not a list is returned untouched, and an entry that is not an object with a user
+ * object is left as it came: the trim never invents a shape the vendor did not send.
+ */
+function trimTopViewers(value: unknown): unknown {
+  if (!Array.isArray(value)) return value
+  return value.map(entry => {
+    if (!isObject(entry) || !isObject(entry.user)) return entry
+    return { ...entry, user: onlyFields(entry.user, TOP_VIEWER_FIELDS) }
+  })
+}
+
+/**
+ * The frame as it is stored: the frame as it arrived, minus what nothing reads, with the two types
+ * the rail draws cut down to the facts they are drawn from (S2, S3) and every other type keeping
+ * its named fields exactly as they came (S1).
+ *
+ * V5 (issue #112) adds one case to that default: a `roomUserSeq` keeps its named fields, but its
+ * ranking loses the two avatar urls. Only that type carries `topViewers` today, and a type that
+ * gains one later gains it here.
+ *
+ * A payload that is not an object with an object `data` is returned untouched. `payload` is `v.any()`
+ * and the capture holds envelopes that carry no `data` at all (`roomInfo`), so the trim cannot assume
+ * the shape it was promised — trimming one would destroy everything it said.
+ */
+function trimPayload(type: string, payload: unknown): unknown {
+  if (!isObject(payload) || !isObject(payload.data)) return payload
+  const source = payload.data
+  let data: Record<string, unknown>
+  if (type === 'gift') data = onlyFields(source, GIFT_FIELDS)
+  else if (type === 'like') data = onlyFields(source, LIKE_FIELDS)
+  else {
+    data = Object.fromEntries(
+      Object.entries(source).filter(([field]) => field !== 'user' && field !== 'extras'),
+    )
+    if (type === 'roomUserSeq' && data.topViewers !== undefined) {
+      data.topViewers = trimTopViewers(data.topViewers)
+    }
+  }
+  // `event` is the vendor's own name for the frame and is kept whenever it is there; a payload that
+  // carried none gets none invented for it.
+  return payload.event === undefined ? { data } : { event: payload.event, data }
 }
 
 /**
@@ -202,6 +296,8 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
       liveId: batch.liveId,
       sequence,
       ...event,
+      // S1-S3: the row keeps what is read, never the whole frame it arrived in.
+      payload: trimPayload(event.type, event.payload),
     })
     sequence += 1
   }
@@ -239,15 +335,50 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   const nextStatus: LiveConnectionState =
     isOver(live.status) && !isOver(batch.status) ? live.status : batch.status
 
-  await ctx.db.patch(batch.liveId, {
-    status: nextStatus,
-    stats: addCounters(live.stats, added),
+  // V4 (issue #110), S1: this write is what used to make every reader of the transmission pay for
+  // the batch. Convex invalidates by **document**, so patching `status` with the value it already
+  // held was enough to re-run `liveFeed.watch` and `lineup.current` every flush — ~10 s — for the
+  // whole length of a live, twice over. The row now changes only when the facts it carries change;
+  // the numbers that move with every batch go to `liveRuntime` below.
+  const transition: {
+    status?: LiveConnectionState
+    endedAt?: number
+    endReason?: string
+    failure?: FailureRow
+  } = {}
+  if (nextStatus !== live.status) transition.status = nextStatus
+  if (batch.endedAt !== undefined && batch.endedAt !== live.endedAt) transition.endedAt = batch.endedAt
+  if (batch.endReason !== undefined && batch.endReason !== live.endReason) {
+    transition.endReason = batch.endReason
+  }
+  // A failure is identified by what it says, not by when it was said: a retry that fails the same
+  // way carries a new `at` and the same fact.
+  if (
+    batch.failure !== undefined &&
+    (live.failure === undefined ||
+      live.failure.code !== batch.failure.code ||
+      live.failure.meaning !== batch.failure.meaning)
+  ) {
+    transition.failure = batch.failure
+  }
+  if (Object.keys(transition).length > 0) await ctx.db.patch(batch.liveId, transition)
+
+  // S1/S6: the counters, the audience and the last frame are the batch's own facts, so they are
+  // written where a batch is allowed to change something — one document per transmission, the only
+  // one `liveFeed.counter` subscribes to. Inserted by the first batch of a live and patched
+  // afterwards, so a transmission has at most one of these and a reader that finds none is reading
+  // a live whose counters were never written.
+  const runtime = await ctx.db
+    .query('liveRuntime')
+    .withIndex('by_live', q => q.eq('liveId', batch.liveId))
+    .first()
+  const runtimeFields: { stats: LiveCounters; lastEventAt?: number; viewers?: ViewersRow } = {
+    stats: addCounters(runtime?.stats, added),
     ...(batch.lastEventAt === undefined ? {} : { lastEventAt: batch.lastEventAt }),
     ...(viewers === undefined ? {} : { viewers }),
-    ...(batch.endedAt === undefined ? {} : { endedAt: batch.endedAt }),
-    ...(batch.endReason === undefined ? {} : { endReason: batch.endReason }),
-    ...(batch.failure === undefined ? {} : { failure: batch.failure }),
-  })
+  }
+  if (runtime === null) await ctx.db.insert('liveRuntime', { liveId: batch.liveId, ...runtimeFields })
+  else await ctx.db.patch(runtime._id, runtimeFields)
 
   // S9 (L13): the offer does not outlive the live. Ending the transmission and taking the shop's
   // offer away are one write in one transaction, never a scheduled follow-up that could fail on its
@@ -268,6 +399,10 @@ export async function writeBatch(ctx: MutationCtx, batch: Batch): Promise<BatchR
   if (isOver(nextStatus)) {
     await clearOffer(ctx, batch.shopId, Date.now())
     await clearLineup(ctx, batch.liveId)
+    // V8 (issue #119), S1: the transmission just became terminal, and a closed one leaves its
+    // history in R2 before the retention guard of #102 will ever let it go. Same transaction as the
+    // ending: the enqueue is a `runAfter(0, …)`, so the upload begins only once this write commits.
+    await scheduleArchive(ctx, batch.liveId)
   }
 
   return { insertedComments, duplicateComments, insertedEvents: batch.events.length, nextSequence: sequence }
@@ -320,6 +455,10 @@ export const supersedeReading = internalMutation({
     await clearOffer(ctx, live.shopId, superseded.at)
     // P3 (issue #76), S1: and so does the live's list — superseded is one of the endings.
     await clearLineup(ctx, superseded.liveId)
+    // V8 (issue #119), S1: one of the four endings, so one of the four triggers. `supersedeReading`
+    // is a route without a `batch` and without a `failure`; forgetting it here is a live closed by
+    // the shop changing channel that never archives.
+    await scheduleArchive(ctx, superseded.liveId)
     return null
   },
 })
@@ -355,6 +494,10 @@ export const recordFailure = internalMutation({
     if (isOver(failure.status)) {
       await clearOffer(ctx, live.shopId, failure.at)
       await clearLineup(ctx, failure.liveId)
+      // V8 (issue #119), S1: a failure that ends the reading ends the transmission, and a terminal
+      // transmission is archived like any other. A `reconnecting` failure ends nothing, so it must
+      // not enqueue an upload of a live that is still happening.
+      await scheduleArchive(ctx, failure.liveId)
     }
     return null
   },
@@ -452,6 +595,9 @@ export const stopReading = internalMutation({
     await clearOffer(ctx, live.shopId, stopped.at)
     // P3 (issue #76), S1: and the live's list goes with it, in the same transaction.
     await clearLineup(ctx, stopped.liveId)
+    // V8 (issue #119), S1: the operator's stop is an ending too, and the transmission keeps its
+    // history in R2 exactly like the three the backend closes by itself.
+    await scheduleArchive(ctx, stopped.liveId)
     return null
   },
 })

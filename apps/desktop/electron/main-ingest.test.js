@@ -22,6 +22,7 @@ const INGEST_CHANNELS = [
   'livefy:ingest-stop',
   'livefy:ingest-pending',
   'livefy:ingest-ack',
+  'livefy:ingest-transcript',
   'livefy:ingest-sessions',
   'livefy:ingest-readers',
 ]
@@ -524,6 +525,102 @@ it('acknowledges through a number and drains what it covers', async () => {
   }
 })
 
+// S9 and S10 (U3, issue #104): the transcript is the second table of the session's own file. The
+// acknowledgement writes it there, and this channel answers one page of it — newest frame first, with
+// the cursor the following page starts at. A page is a read: asking it twice changes nothing.
+it('answers a page of the transcript the acknowledgement wrote, newest frame first', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-42' })
+  const first = h.appendStored(session, [{ event: 'chat', comment: 'uno' }])
+  const second = h.appendStored(session, [
+    { event: 'chat', comment: 'dos' },
+    { event: 'chat', comment: 'tres' },
+  ])
+
+  // Before the acknowledgement there is no transcript: those frames are pending, not history.
+  expect(await h.invoke('livefy:ingest-transcript', { session })).toEqual({ frames: [], next: null })
+
+  await h.invoke('livefy:ingest-ack', { session, through: second.n })
+
+  expect(await h.invoke('livefy:ingest-transcript', { session })).toEqual({
+    frames: [
+      { n: second.n, index: 1, at: second.at, frame: { event: 'chat', comment: 'tres' } },
+      { n: second.n, index: 0, at: second.at, frame: { event: 'chat', comment: 'dos' } },
+      { n: first.n, index: 0, at: first.at, frame: { event: 'chat', comment: 'uno' } },
+    ],
+    next: null,
+  })
+
+  // The size and the cursor are honoured as given, and the page carries everything a projection
+  // needs: the frame as it was stored, where it sits, and when its batch was sealed.
+  const page = await h.invoke('livefy:ingest-transcript', { session, limit: 2 })
+  expect(page).toEqual({
+    frames: [
+      { n: second.n, index: 1, at: second.at, frame: { event: 'chat', comment: 'tres' } },
+      { n: second.n, index: 0, at: second.at, frame: { event: 'chat', comment: 'dos' } },
+    ],
+    next: { n: second.n, index: 0 },
+  })
+  expect(await h.invoke('livefy:ingest-transcript', { session, limit: 2, cursor: page.next })).toEqual({
+    frames: [{ n: first.n, index: 0, at: first.at, frame: { event: 'chat', comment: 'uno' } }],
+    next: null,
+  })
+
+  // A session nobody started, a cursor that cannot be one and a size the page refuses: all of them
+  // are refused at the boundary, before the file is touched.
+  expect(() => h.invoke('livefy:ingest-transcript', { session: STRANGER })).toThrow('Denied')
+  for (const cursor of [{ n: 0, index: 0 }, { n: 1 }, { n: 1.5, index: 0 }, { n: 1, index: -1 }, 'first', 3]) {
+    expect(() => h.invoke('livefy:ingest-transcript', { session, cursor })).toThrow('Denied')
+  }
+  for (const limit of [0, -1, 1.5, 501, '50', Number.NaN]) {
+    expect(() => h.invoke('livefy:ingest-transcript', { session, limit })).toThrow('Denied')
+  }
+})
+
+// S12 (U3, issue #104): the transcript answers for the live being read and for nothing else. Starting
+// a reading of another live drops what the previous one left on disk; the batches nobody acknowledged
+// are not touched, because those are the durability the outbox promises.
+it('drops the previous transcript when a reading of another live starts', async () => {
+  const h = await booted()
+  const first = await h.start()
+  await h.invoke('livefy:ingest-attach', { session: first.session, liveId: 'live-1' })
+  const written = h.appendStored(first.session, [{ event: 'chat', comment: 'uno' }])
+  await h.invoke('livefy:ingest-ack', { session: first.session, through: written.n })
+  expect((await h.invoke('livefy:ingest-transcript', { session: first.session })).frames).toHaveLength(1)
+
+  const second = await h.start('otro.canal', 'second-ticket')
+  await settle()
+
+  // The live being read is the second one, so the first one's history is gone — and its outbox is not.
+  expect(second.session).not.toBe(first.session)
+  expect(await h.invoke('livefy:ingest-transcript', { session: first.session })).toEqual({ frames: [], next: null })
+  expect(await h.invoke('livefy:ingest-transcript', { session: second.session })).toEqual({ frames: [], next: null })
+})
+
+// S12, the same rule inside one file: a session that attaches to another live is reading another live,
+// so the transcript of the one it was on goes.
+it('drops the transcript when the same session attaches to another live', async () => {
+  const h = await booted()
+  const { session } = await h.start()
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-1' })
+  const written = h.appendStored(session, [{ event: 'chat', comment: 'uno' }])
+  await h.invoke('livefy:ingest-ack', { session, through: written.n })
+  expect((await h.invoke('livefy:ingest-transcript', { session })).frames).toHaveLength(1)
+
+  // Attaching again to the live it is already on is not another reading: nothing is dropped.
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-1' })
+  expect((await h.invoke('livefy:ingest-transcript', { session })).frames).toHaveLength(1)
+
+  const later = h.appendStored(session, [{ event: 'chat', comment: 'dos' }])
+  await h.invoke('livefy:ingest-attach', { session, liveId: 'live-2' })
+  expect(await h.invoke('livefy:ingest-transcript', { session })).toEqual({ frames: [], next: null })
+  // The batch that nobody acknowledged is still pending, and still names the live it belongs to.
+  expect(await h.invoke('livefy:ingest-pending', { session })).toEqual([
+    { n: later.n, at: later.at, frames: [{ event: 'chat', comment: 'dos' }], liveId: 'live-2' },
+  ])
+})
+
 it('stops the readers of a closing window and keeps their rows on disk', async () => {
   const h = await booted()
   const { session } = await h.start()
@@ -660,7 +757,7 @@ it('exposes the ingest bridge and one subscription for the three push channels',
 
   const [name, api] = exposeInMainWorld.mock.calls.at(-1)
   expect(name).toBe('livefyIngest')
-  expect(Object.keys(api)).toEqual(['start', 'attach', 'stop', 'pending', 'ack', 'sessions', 'readers', 'onEvent'])
+  expect(Object.keys(api)).toEqual(['start', 'attach', 'stop', 'pending', 'ack', 'sessions', 'readers', 'transcript', 'onEvent'])
 
   const request = { session: STRANGER, liveId: 'live-1', through: 3 }
   for (const [method, channel] of [
@@ -669,6 +766,7 @@ it('exposes the ingest bridge and one subscription for the three push channels',
     ['stop', 'livefy:ingest-stop'],
     ['pending', 'livefy:ingest-pending'],
     ['ack', 'livefy:ingest-ack'],
+    ['transcript', 'livefy:ingest-transcript'],
   ]) {
     invoke.mockClear()
     api[method](request)

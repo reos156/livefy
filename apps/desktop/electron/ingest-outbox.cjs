@@ -3,14 +3,22 @@
 // deletes it. `node:sqlite` ships with the packaged runtime (Electron 41.10.7 / Node 24.18.0), so
 // this adds no dependency and needs no native rebuild.
 //
-// The two tables are the issue's own:
+// The tables are the issue's own; `transcript` is the third, added by U3 of issue #104:
 //   batches(n INTEGER PRIMARY KEY, live_id TEXT NOT NULL, created INTEGER NOT NULL, frames TEXT NOT NULL)
+//   transcript(n INTEGER PRIMARY KEY, live_id TEXT NOT NULL, created INTEGER NOT NULL, frames TEXT NOT NULL)
 //   meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)
 //
 // `n` is the order the consumer reads batches in and the value it acknowledges. It is the primary
 // key of the whole file, so it is one counter shared by every live in it: `live_id` is what decides
 // who owns a row, `n` only has to keep increasing. `meta` keeps one watermark per live under
 // `acked_through:<liveId>`, and a batch of a live stops being pending when its `n` passes it.
+//
+// `transcript` is the same row one moment later (U3 of issue #104, S9). The rail pages a live's
+// history instead of reading it again from Convex, and the history is the batches that were already
+// acknowledged. So an acknowledgement copies the row into `transcript` and then deletes it from
+// `batches`, in that order and in one transaction: the queue of pending rows keeps exactly the
+// meaning it had, and a frame nobody acknowledged is never in the transcript either. `n` is the
+// primary key there too, which is what makes an acknowledgement that arrives twice copy once.
 //
 // The counter itself lives in `meta` under `last_n` and not in `max(n)`. An acknowledgement deletes
 // the rows it covers, so a number read back from the table collapses to 1 as soon as the last batch
@@ -28,6 +36,13 @@ const SCHEMA = `
     created INTEGER NOT NULL,
     frames TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS transcript (
+    n INTEGER PRIMARY KEY,
+    live_id TEXT NOT NULL,
+    created INTEGER NOT NULL,
+    frames TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS transcript_by_live ON transcript (live_id, n);
   CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
 
@@ -36,7 +51,20 @@ const SET_META = `
   ON CONFLICT(key) DO UPDATE SET value = excluded.value
 `
 
+// The copy an acknowledgement makes before the deletion it has always made. `OR IGNORE` is the
+// whole of the repeated-ack rule: `n` is the primary key of both tables, so the second copy of the
+// same batch inserts nothing instead of adding a second row nobody could tell apart.
+const COPY_TO_TRANSCRIPT = `
+  INSERT OR IGNORE INTO transcript (n, live_id, created, frames)
+  SELECT n, live_id, created, frames FROM batches WHERE live_id = ? AND n <= ?
+`
+
 const LAST_NUMBER = 'last_n'
+
+// One page of the transcript is read to be projected, not to be counted: fifty frames is roughly
+// what a screenful of history holds, and the cap keeps a renderer from turning a scroll into a stall.
+const TRANSCRIPT_PAGE = 50
+const TRANSCRIPT_MAX_PAGE = 500
 
 // One watermark per live. `meta` has a single `key` column, so the live id goes inside the key
 // rather than in a second column: two lives sharing one outbox must not share the mark, or one of
@@ -53,9 +81,36 @@ function requireText(value, name) {
 }
 
 /**
- * Opens (and creates) the outbox at `dbPath` for one live and answers the five operations the
- * reader needs. Nothing here retries and nothing here is asynchronous: `append` returning is the
- * durability point, because the insert is committed before it does.
+ * The place a page starts: a batch ordinal and a position inside that batch's frames. `index` is the
+ * stored position, so a page can end in the middle of a batch — the case a cursor made of batch
+ * numbers alone would duplicate or skip.
+ */
+function requireCursor(cursor) {
+  if (cursor === undefined || cursor === null) return null
+  if (typeof cursor !== 'object' || Array.isArray(cursor)) {
+    throw new TypeError('transcript: cursor must be an object with n and index')
+  }
+  if (!Number.isInteger(cursor.n) || cursor.n < 1) {
+    throw new TypeError('transcript: cursor.n must be a positive integer')
+  }
+  if (!Number.isInteger(cursor.index) || cursor.index < 0) {
+    throw new TypeError('transcript: cursor.index must be a non-negative integer')
+  }
+  return { n: cursor.n, index: cursor.index }
+}
+
+function requirePageSize(limit) {
+  const size = limit === undefined || limit === null ? TRANSCRIPT_PAGE : limit
+  if (!Number.isInteger(size) || size < 1 || size > TRANSCRIPT_MAX_PAGE) {
+    throw new TypeError(`transcript: limit must be an integer between 1 and ${TRANSCRIPT_MAX_PAGE}`)
+  }
+  return size
+}
+
+/**
+ * Opens (and creates) the outbox at `dbPath` for one live and answers the operations the reader
+ * needs. Nothing here retries and nothing here is asynchronous: `append` returning is the durability
+ * point, because the insert is committed before it does.
  */
 function createOutbox({ dbPath, liveId } = {}) {
   requireText(dbPath, 'dbPath')
@@ -79,8 +134,25 @@ function createOutbox({ dbPath, liveId } = {}) {
     insert: db.prepare('INSERT INTO batches (n, live_id, created, frames) VALUES (?, ?, ?, ?)'),
     pending: db.prepare('SELECT n, created, frames FROM batches WHERE live_id = ? AND n > ? ORDER BY n'),
     count: db.prepare('SELECT COUNT(*) AS total FROM batches WHERE live_id = ? AND n > ?'),
+    copy: db.prepare(COPY_TO_TRANSCRIPT),
     covered: db.prepare('DELETE FROM batches WHERE live_id = ? AND n <= ?'),
+    // `limit + 1` rows: a page that comes back full still has to know whether anything older is
+    // left, and one spare row answers that without a second query.
+    transcriptAll: db.prepare(
+      'SELECT n, created, frames FROM transcript WHERE live_id = ? ORDER BY n DESC LIMIT ?'
+    ),
+    transcriptFrom: db.prepare(
+      'SELECT n, created, frames FROM transcript WHERE live_id = ? AND n <= ? ORDER BY n DESC LIMIT ?'
+    ),
+    discardTranscript: db.prepare('DELETE FROM transcript'),
+    pruneForeignTranscript: db.prepare('DELETE FROM transcript WHERE live_id <> ?'),
   }
+
+  // S12 (U3, issue #104): the transcript answers for the live being read and for nothing else. A
+  // file that was written by another live (`live_id`) has its transcript dropped here, before the
+  // first page can be asked for it; without this rule the file grows with every live that ever
+  // shared it. `batches` is not touched: pending writes are durability, not history.
+  statements.pruneForeignTranscript.run(liveId)
 
   function storedNumber(key) {
     const row = statements.meta.get(key)
@@ -129,15 +201,17 @@ function createOutbox({ dbPath, liveId } = {}) {
   }
 
   /**
-   * Acknowledges everything up to `through` for this live. The watermark and the deletion are one
-   * transaction: a crash between them cannot leave a batch delivered, deleted from the numbering's
-   * point of view, and still pending.
+   * Acknowledges everything up to `through` for this live. The copy into the transcript, the
+   * watermark and the deletion are one transaction: a crash between them cannot leave a batch
+   * delivered, deleted from the numbering's point of view, and still pending — nor acknowledged and
+   * missing from both tables.
    */
   function ack(through) {
     if (typeof through !== 'number' || !Number.isFinite(through)) {
       throw new TypeError('ack: through must be a finite number')
     }
     transaction(() => {
+      statements.copy.run(liveId, through)
       statements.setMeta.run(watermarkKey(liveId), String(through))
       statements.covered.run(liveId, through)
     })
@@ -157,11 +231,57 @@ function createOutbox({ dbPath, liveId } = {}) {
     return Number(statements.count.get(liveId, mark()).total)
   }
 
+  /**
+   * One page of this live's transcript, newest frame first (S10, issue #104). `cursor` is exclusive:
+   * the page holds the frames strictly older than the frame it names, so concatenating pages neither
+   * repeats nor skips one. `next` is the cursor the page after this one starts at, or `null` when
+   * nothing older is left. Frames travel exactly as they were stored: this file never interprets
+   * one, and the renderer projects them the way it projects the ones that arrive live.
+   */
+  function transcript(request = {}) {
+    const { cursor, limit } = request === null ? {} : request
+    const at = requireCursor(cursor)
+    const size = requirePageSize(limit)
+    const rows = at === null
+      ? statements.transcriptAll.all(liveId, size + 1)
+      : statements.transcriptFrom.all(liveId, at.n, size + 1)
+    const frames = []
+    let next = null
+    for (const row of rows) {
+      const stored = JSON.parse(row.frames)
+      const n = Number(row.n)
+      const created = Number(row.created)
+      // The cursor resuming inside this batch: the page continues at the frame just before the one
+      // the previous page stopped on.
+      let index = stored.length - 1
+      if (at !== null && n === at.n) index = Math.min(index, at.index - 1)
+      for (; index >= 0; index -= 1) {
+        if (frames.length === size) {
+          const last = frames[frames.length - 1]
+          next = { n: last.n, index: last.index }
+          break
+        }
+        frames.push({ n, index, at: created, frame: stored[index] })
+      }
+      if (next !== null) break
+    }
+    return { frames, next }
+  }
+
+  /**
+   * Drops every transcript row in this file and answers how many it removed (S12, issue #104). This is
+   * what a reading of another live calls: the transcript is the live in progress, and a transcript of
+   * a live nobody is reading again is only the file growing. Pending batches are untouched.
+   */
+  function discardTranscript() {
+    return Number(statements.discardTranscript.run().changes)
+  }
+
   function close() {
     db.close()
   }
 
-  return { append, ack, pending, count, close }
+  return { append, ack, pending, count, transcript, discardTranscript, close }
 }
 
 module.exports = { createOutbox }

@@ -53,6 +53,10 @@ vi.mock('convex/react', async () => {
     useEffect(() => { listeners.add(update); return () => { listeners.delete(update) } }, [])
     return state
   },
+  // U2a-2 (issue #104): the rail no longer subscribes to the feed. It asks for one punctual page of the
+  // record (S11) and subscribes to the live row (`liveFeed:watch`, absent from `answers`). This suite is
+  // about routing, and its shop has no live, so the page it gets is the empty one.
+  useConvex: () => ({ query: async () => ({ live: null, comments: [], timeline: [], hasMore: false }) }),
   useQuery: (ref: object) => answers[referenced(ref)]?.(),
   useMutation: () => data.mutation,
   // Each action answers its own contract; the connection is the screen's own business now that

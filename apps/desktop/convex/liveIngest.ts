@@ -5,6 +5,7 @@ import type { MutationCtx } from './_generated/server'
 import type { Doc, Id } from './_generated/dataModel'
 import { clearLineup, clearOffer } from './lib/products'
 import { requireUser } from './lib/requireUser'
+import { scheduleArchive } from './archiveSchedule'
 import { batchResultShape, ingestComment, ingestEvent, writeBatch } from './liveIngestWrites'
 
 // T3 (issue #60): with the socket in Electron's main process, the renderer is what writes. The
@@ -156,6 +157,9 @@ export const finish = mutation({
     // ends it, so the next live starts with nothing to offer — never by a later job that could fail
     // on its own and leave one live's products listed for the next one.
     await clearLineup(ctx, over.liveId)
+    // V8 (issue #119), S1: the vendor ended the stream — the ordinary ending — so this is where the
+    // transmission's history is enqueued for R2, like the four endings of `liveIngestWrites`.
+    await scheduleArchive(ctx, over.liveId)
     return null
   },
 })

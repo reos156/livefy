@@ -2,6 +2,8 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { projectEvent } from './liveTimeline'
+import { normalizeUser } from './liveIngest'
+import type { LiveUser } from './liveUser'
 
 // T2 (issue #59, R3.4): the projection is proven against the real reading, frame by frame, never
 // against a shape this test invented. `fixtures/tiktools/interactions.json` holds sanitized `gift`,
@@ -29,12 +31,19 @@ function derived(payload: any, mutate: (copy: any) => void) {
   return copy
 }
 
-const project = (frame: Frame, overrides: Partial<{ id: string; type: string; payload: unknown; eventAt: number }> = {}) =>
+const project = (
+  frame: Frame,
+  overrides: Partial<{ id: string; type: string; payload: unknown; eventAt: number; user: LiveUser | null }> = {},
+) =>
   projectEvent({
     id: overrides.id ?? 'row-1',
     type: overrides.type ?? frame.event,
     payload: overrides.payload ?? frame.payload,
     eventAt: overrides.eventAt ?? frame.receivedAt,
+    // S4 (issue #103): the person arrives from the row's `user` column now, never from the payload.
+    // A row of the fixture's frame holds exactly what the writer normalizes out of `data.user`, so
+    // the default here is that normalized person; a case about the column itself overrides it.
+    user: overrides.user === undefined ? normalizeUser((frame.payload as any)?.data?.user) : overrides.user,
   })
 
 describe('the interactions fixture is worth testing against', () => {
@@ -155,6 +164,67 @@ describe('projectEvent — a frame that cannot carry its kind’s minimum fact',
     expect(project(frame, { payload: leaving })).toBeNull()
     expect(project(frame, { payload: joining })).toBeNull()
     expect(project(frame, { payload: silent })).toBeNull()
+  })
+})
+
+// S4 (issue #103): the person is the row's, not the frame's. `liveEvents.user` already carried the
+// normalized person for every frame that named one (the writer normalized `data.user` into it), and
+// `payload.data.user` was a second copy of the same fact — so the projection reads the column.
+describe('projectEvent — the person of a row comes from the column (S4)', () => {
+  it('draws the row’s user on a frame the trim left without one', () => {
+    const frame = firstOf('gift')
+    // A row as the writer stores it now: `data.user` is gone and the person survives in the column.
+    const trimmed = derived(frame.payload, copy => {
+      delete copy.data.user
+      delete copy.data.extras
+    })
+
+    const item = project(frame, { id: 'event-gift', payload: trimmed, user: normalizeUser(frame.payload.data.user) })
+
+    expect(item).toMatchObject({
+      kind: 'gift',
+      id: 'event-gift',
+      at: frame.receivedAt,
+      giftName: frame.payload.data.giftName,
+      user: { handle: frame.payload.data.user.uniqueId },
+    })
+  })
+
+  it('draws the row’s user and not the one an old-shape frame still names', () => {
+    const frame = firstOf('like')
+
+    // The frame still carries its person, which is what the projection used to read. The column is
+    // the answer now, so a row with nobody in it draws nobody — and the like is still drawn.
+    const item = project(frame, { payload: frame.payload, user: null })
+
+    expect(item).toMatchObject({ kind: 'like', user: null, likeCount: frame.payload.data.likeCount })
+  })
+
+  it('keeps both counters of a trimmed like row that names nobody', () => {
+    const frame = firstOf('like')
+    const trimmed = derived(frame.payload, copy => {
+      delete copy.data.user
+    })
+
+    const item = project(frame, { payload: trimmed, user: null })
+
+    expect(item).toEqual({
+      kind: 'like',
+      id: 'row-1',
+      at: frame.receivedAt,
+      user: null,
+      likeCount: frame.payload.data.likeCount,
+      totalLikes: frame.payload.data.totalLikes,
+    })
+  })
+
+  it('still drops a gift with no name although the row carries a user', () => {
+    const frame = firstOf('gift')
+    const payload = derived(frame.payload, copy => {
+      delete copy.data.giftName
+    })
+
+    expect(project(frame, { payload, user: normalizeUser(frame.payload.data.user) })).toBeNull()
   })
 })
 

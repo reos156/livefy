@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from 'cn'
 import { ChevronsDownIcon, ChevronsUpIcon, CircleCheckIcon, MessageSquareIcon, PowerIcon, RadioIcon, TriangleAlertIcon } from 'lucide-react'
-import { useAction, useMutation, useQuery } from 'convex/react'
+import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/spinner'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLiveIngest, type LiveIngest } from './lib/ingest-client'
-import { clockOf, initialOf, liveFeedFunctions, nameOf, railStateOf, timelineRows, type RailRow, type RailUser } from './lib/live-feed'
+import { clockOf, initialOf, liveFeedFunctions, nameOf, railHistory, railTimeOf, timelineRows, transcriptPage, type RailRow, type RailUser, type TimelineItem } from './lib/live-feed'
+import type { LiveFeed, LiveFeedCounter, LiveFeedWatch } from './lib/live-feed'
+import { RAIL_PAGES_NONE, mergeRail, railCanPage, railFirstPage, railIdentity, railOlderPage, railStateFor, type RailPages } from './lib/live-rail'
+import type { IngestFacts, IngestStatus } from './lib/ingest-bridge'
 import { useLiveSurface } from './lib/live-surface'
 import { LIVE_WITHOUT_PRODUCTS, lineupFunctions } from './lib/product-api'
 import { liveStatusMessage } from './lib/shop-api'
@@ -538,6 +541,53 @@ function RailRowView({ row }: { row: RailRow }) {
 }
 
 /**
+ * The newest rows of the live the rail draws: the same forty `liveFeed`'s page was cut to
+ * (`convex/liveFeed.ts`'s `LIMIT`), so the window the operator knows did not change with the source.
+ *
+ * S19 (issue #104): it bounds the live's edge and not the history. The pages read backwards are drawn
+ * above it — «el scroll agrega historia arriba» — and a row the operator walked back to is never cut
+ * out from under them.
+ */
+const RAIL_LIMIT = 40
+
+/**
+ * S19/S21 (issue #104): how close to an edge a scroll counts as being at it. The top is a hair
+ * tolerant so the older page is asked for before the operator reads a gap; «at the bottom» is a band
+ * because a scroll position never lands on the exact pixel, and a following rail that missed it once
+ * would stop following for the rest of the live.
+ */
+const RAIL_TOP = 2
+const RAIL_BOTTOM = 24
+
+/** S11 (issue #104): the record's fallback page, with the live it belongs to. */
+type RecordPage = { liveId: string | null; rows: TimelineItem[]; more: boolean }
+
+/**
+ * The record's live row, as the states are read against it while this machine has no reading of its
+ * own (S16). Only facts travel: `status` is not a state of the ingestor's vocabulary, and turning it
+ * into one would be a second rule for the same six readings — the one `./live-rail` owns. What
+ * matters here is the ending (`endedAt`/`endReason` are what tell a live the vendor finished from a
+ * reading that was cut) and the counter the note prints.
+ *
+ * `failure` is deliberately left out: the record writes a failure with a string code and an English
+ * `meaning`, while a reading writes it with the socket's numeric close and its attempts. Mapping one
+ * onto the other would invent a close nobody reported.
+ */
+function recordFacts(
+  witness: LiveFeedWatch | null | undefined,
+  counter: LiveFeedCounter | null | undefined,
+): IngestFacts {
+  if (witness === undefined || witness === null) return {}
+  const facts: IngestFacts = {}
+  // V4 (issue #110), S3: the counter is a document of its own and it may still be loading, so it is
+  // copied when it answers. Standing in a zero while it does would print a count the live never had.
+  if (counter !== undefined && counter !== null) facts.comments = counter.comments
+  if (witness.endedAt !== undefined) facts.endedAt = witness.endedAt
+  if (witness.endReason !== undefined) facts.endReason = witness.endReason
+  return facts
+}
+
+/**
  * The rail (R3.3, issue #58): what the reading actually heard, and the states that keep «no se pudo
  * leer» from ever looking like «no hay comentarios».
  *
@@ -546,14 +596,118 @@ function RailRowView({ row }: { row: RailRow }) {
  * already read — because the opposite mistake, reading old comments as if they were arriving, is
  * the one that costs the operator a customer.
  */
+
 function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => Promise<unknown> }) {
-  const feed = useQuery(liveFeedFunctions.feed)
+  // S14/S15 (issue #104): the thread is this machine's now. The first page is the live's own local
+  // transcript (S10), the record answers it only when the disk cannot (S11), and everything that
+  // arrives while the panel is open is pushed by the bridge (S15). Exactly one subscription is left
+  // — `watch`, one row — because a reading that ended somewhere else is a fact the local stream
+  // cannot know (B3, issue #96).
+  const convex = useConvex()
+  // The client, read through a ref so the callbacks below keep one identity: `convex` may hand back
+  // a different object on a render, and an effect that depended on it would reset the thread — and
+  // then reset it again on the render that reset caused.
+  const client = useRef(convex)
+  client.current = convex
+  const status = ingest.status
+  const session = status.session
   // Following is the default: the operator wants the newest message, not the oldest. The chip turns
   // it off so someone reading back is not dragged to the bottom on every arrival.
   const [follow, setFollow] = useState(true)
   const [retrying, setRetrying] = useState(false)
   const [retryFailed, setRetryFailed] = useState(false)
   const list = useRef<HTMLUListElement | null>(null)
+
+  // S15: the queue the stream pushes. It is neither a window nor a history: what arrives is appended
+  // and the merge decides what the rail shows. Nothing is buffered for a listener that arrives late,
+  // so a mount draws its own first page and then everything from that moment on.
+  //
+  // S3: the retracted comments arrive with it as the set published so far, and the merge hides the
+  // rows they name — in the page and in the tail, so a comment stored before the withdrawal cannot
+  // survive on screen just because this mount never saw the frame that retracted it.
+  const [tail, setTail] = useState<TimelineItem[]>([])
+  const [withdrawn, setWithdrawn] = useState<string[]>([])
+  // S19: one older page in flight at a time, and the height the list had before it arrived so the
+  // operator's row does not move under their eyes.
+  const asking = useRef(false)
+  const heightBefore = useRef<number | null>(null)
+  // Which session the history belongs to, read after an await to tell a page of this live from one
+  // that landed after the mount moved on.
+  const readingSession = useRef<string | undefined>(session)
+  readingSession.current = session
+  const subscribe = ingest.subscribe
+  useEffect(() => subscribe(update => {
+    setTail(current => [...current, ...update.rows.map(row => row.item)])
+    setWithdrawn(update.withdrawn)
+  }), [subscribe])
+
+  // S10/S11/S19: the history. `pages` is what this machine's transcript answered — the first page and
+  // every older one the operator walked back to — `page` is the record's fallback, asked for once per
+  // mount and only when the disk cannot answer, and `answered` is whether the question is settled at
+  // all. Until it is, the rail says it is looking, exactly as it did while `feed` was `undefined`; it
+  // never claims «no hay vivo» about a question nobody answered.
+  const [pages, setPages] = useState<RailPages>(RAIL_PAGES_NONE)
+  const [page, setPage] = useState<RecordPage | null>(null)
+  const [answered, setAnswered] = useState(false)
+  const record = useRef<Promise<RecordPage | null> | null>(null)
+  const askRecord = useCallback(async (): Promise<RecordPage | null> => {
+    // One read per mount (S14): a second look — a session that appeared after the mount — reuses the
+    // answer instead of asking again, and a write never asks at all.
+    record.current ??= client.current.query(liveFeedFunctions.feed, {}).then(
+      (answer: LiveFeed | null) => answer === null
+        ? null
+        : { liveId: answer.live?.liveId ?? null, rows: answer.timeline, more: answer.hasMore },
+      // A page that could not be read is not «no history»: it is no answer, and the rail keeps
+      // looking instead of claiming something about the shop.
+      () => null,
+    )
+    return await record.current
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    // The thread belongs to the session that reads it: a new session is a new live, and nothing the
+    // previous one left is this live's thread — including how far back it had been read.
+    setPages(RAIL_PAGES_NONE)
+    setTail([])
+    setWithdrawn([])
+    setAnswered(false)
+    void (async () => {
+      if (session !== undefined) {
+        const answer = await transcriptPage(session)
+        if (!alive) return
+        const rows = railHistory(answer?.frames ?? [])
+        // A page with rows is the whole first page: the record is not read at all (S11).
+        if (answer !== null && rows.length > 0) {
+          // S19: the cursor the page ended on is where the page before it starts, so the rail keeps
+          // it instead of the frames' positions.
+          setPages(railFirstPage({ rows, next: answer.next }))
+          setAnswered(true)
+          return
+        }
+      }
+      // S11: this machine does not hold the live — one an earlier session read, one read elsewhere,
+      // or one that has not written an acknowledged frame yet — so the record answers the page, once.
+      const fallback = await askRecord()
+      if (!alive || fallback === null) return
+      setPage(fallback)
+      // S22: the record's page is one page. `liveFeed:feed` takes no cursor, so a history built from
+      // it is not pageable and the rail never asks the disk for a page of a live it does not hold:
+      // it says it cannot go further back, here and in `railCanPage`, instead of leaving it silent.
+      setPages(RAIL_PAGES_NONE)
+      setAnswered(true)
+    })()
+    return () => { alive = false }
+  }, [session, askRecord])
+
+  // The record's page belongs to the live it was fetched for (S11): a session reading another live
+  // does not inherit it. With no session there is nothing to compare against, and it is the only
+  // history this mount has.
+  const inherited = page === null
+    ? []
+    : session === undefined || (page.liveId !== null && page.liveId === status.roomId)
+      ? page.rows
+      : []
 
   // A transmission left `connected` by a run that ended without the power control — the app closed
   // from a terminal, the machine crashed — is not a reading, and the rail would present its old
@@ -566,48 +720,62 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // used to read as «nobody is reading» and closed the operator's live with no click at all.
   const stopStale = useMutation(liveFeedFunctions.stopReading)
   const healed = useRef(false)
-  const feedStatus = feed?.live?.status
+  // S14/B3 (issue #104): the one subscription left, and it carries no rows. `watch` is the record's
+  // live row — a few hundred bytes that re-runs only when that row changes — and it is read here for
+  // the same three questions `feed` used to answer: is a live happening, is this window's socket
+  // stale, and did the reading end somewhere this window did not see.
+  const witness = useQuery(liveFeedFunctions.watch)
+  const witnessStatus = witness?.status
+  // V4 (issue #110), S3: the counter this window shows when it is not reading the live itself. It is
+  // the one panel subscription a written batch re-runs, so it is not even subscribed while a local
+  // session exists: the bridge publishes that number (`IngestFacts.comments`) and this one would be
+  // a second copy of the same fact, paid for every ~10 s.
+  const counter = useQuery(
+    liveFeedFunctions.counter,
+    session === undefined ? {} : ('skip' as const),
+  )
   const readersOf = ingest.readers
 
   // B3 (S1): the live ends somewhere else — another window on the same shop, another machine
-  // against the same Convex — and the feed says so while this window's socket keeps reading it.
+  // against the same Convex — and the record says so while this window's socket keeps reading it.
   // The rail already paints the end; what was missing is this window letting go of the socket it
   // still holds, which nothing else closes: the reader only ends itself on a `streamEnd` frame, on
   // the vendor's close, or on the power control. `disconnected` is the rail's «stopped» — the
   // reading was cut and did not come back — so the same rule covers both without a seventh state.
   //
-  // The transmission is deliberately left alone: its end is already written in the feed, and
+  // The transmission is deliberately left alone: its end is already written in the record, and
   // marking it again would invent a stop nobody asked for. A bridge that was remounted after the
   // reading started owns no session, so this is a no-op there instead of a blind close.
   //
   // The claim is per end and not per mount: the release belongs to the transition into the end, so
   // a mount that begins on a live already over spends nothing, and the live the operator opens
   // later in that same mount is still let go when it ends.
-  const lastFeedStatus = useRef<string | undefined>(undefined)
+  const lastWitnessStatus = useRef<string | undefined>(undefined)
   const stopIngest = ingest.stop
   useEffect(() => {
-    if (feedStatus === undefined) return
-    const previous = lastFeedStatus.current
-    lastFeedStatus.current = feedStatus
-    if (feedStatus !== 'ended' && feedStatus !== 'disconnected') return
+    if (witnessStatus === undefined) return
+    const previous = lastWitnessStatus.current
+    lastWitnessStatus.current = witnessStatus
+    if (witnessStatus !== 'ended' && witnessStatus !== 'disconnected') return
     if (previous === 'ended' || previous === 'disconnected') return
     void stopIngest().catch(() => undefined)
-  }, [feedStatus, stopIngest])
+  }, [witnessStatus, stopIngest])
 
   // S2 (B4): a panel that mounted over a reading main never stopped adopts it instead of ignoring
   // it — `private-access.tsx` unmounts the panel while `useConvexAuth` reports `isLoading ||
   // isRefreshing`, and main keeps the socket and the outbox. A remounted panel that owns nothing
   // used to drop every batch and leave main blocked on a `deliver` nobody was going to acknowledge.
   //
-  // S7: the trigger lives here and not in `useLiveIngest`, because the feed is what says whether a
-  // live is happening and this is the one component where the feed and the reading are visible
-  // together. Adoption is due only while the feed names a live that is happening (`connected`,
+  // S7: the trigger lives here and not in `useLiveIngest`, because the record is what says whether
+  // a live is happening and this is the one component where that and the reading are visible
+  // together. Adoption is due only while the record names a live that is happening (`connected`,
   // `reconnecting`): never on `ended`/`disconnected`/`offline`/`failed`, because a live that is
-  // over must not be reopened, and never while the feed has not answered — undecided is a wait, not
-  // a no. The rule stays «the feed names a happening live» and not «the feed is not at the end»: an
-  // `open` publishes `connecting` at once while the feed only catches up after the handshake and
-  // the attach, so a feed one step behind must not stop the reading the operator just opened — that
-  // is B1's defect, and the transition rule above keeps its shape untouched for the same reason.
+  // over must not be reopened, and never while the record has not answered — undecided is a wait,
+  // not a no. The rule stays «the record names a happening live» and not «the record is not at the
+  // end»: an `open` publishes `connecting` at once while the record only catches up after the
+  // handshake and the attach, so a record one step behind must not stop the reading the operator
+  // just opened — that is B1's defect, and the transition rule above keeps its shape untouched for
+  // the same reason.
   //
   // S3: exactly one own entry, or nothing. No answer (`null` is «unknown», never «none»), no own
   // entry, or several own ones: this window cannot tell which reading the panel was showing, and
@@ -615,7 +783,7 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
   // window (S1). Claimed once per mount, like the heal above.
   const adopted = useRef(false)
   const adopt = ingest.resume
-  const happening = feedStatus === 'connected' || feedStatus === 'reconnecting'
+  const happening = witnessStatus === 'connected' || witnessStatus === 'reconnecting'
   useEffect(() => {
     if (!happening || adopted.current) return
     adopted.current = true
@@ -630,8 +798,8 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
 
   useEffect(() => {
     if (healed.current) return
-    if (feedStatus !== 'connected' && feedStatus !== 'reconnecting') return
-    // Claimed before the look, so one mount heals a transmission at most once even if the feed
+    if (witnessStatus !== 'connected' && witnessStatus !== 'reconnecting') return
+    // Claimed before the look, so one mount heals a transmission at most once even if the record
     // flaps back to `connected` before the answer arrives.
     healed.current = true
     void (async () => {
@@ -642,20 +810,100 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
       if (readers === null || readers.length > 0) return
       await stopStale({}).catch(() => undefined)
     })()
-  }, [feedStatus, stopStale, readersOf])
+  }, [witnessStatus, stopStale, readersOf])
 
-  const state = railStateOf(feed)
-  const live = feed?.live ?? null
-  const comments = feed?.comments ?? []
-  // One thread: comments, gifts and runs of likes in the order things happened.
-  const rows = timelineRows(feed?.timeline ?? [])
-  const total = live?.comments ?? 0
+  // S16: the six readings, from what the ingestor says plus whether a stored thread exists. While
+  // this machine has no reading of its own, the record's live row is what they are read against:
+  // it is the only place the ending of a live read elsewhere is written.
+  const facts = session === undefined ? recordFacts(witness, counter) : {}
+  const view: IngestStatus = { ...status, ...facts }
+  const state = session === undefined && !answered ? 'loading' : railStateFor({ status: view, hasHistory: pages.rows.length > 0 || inherited.length > 0 })
+  // S19/S21 (issue #104): two windows, not one cut. The rows the stream pushed are drawn as the newest
+  // forty — the same window at the live's edge the rail drew when the record answered it, and the
+  // bound that keeps a long live from growing without end — and the history read backwards is drawn on
+  // top of them **without a cut**. Cutting the thread as a whole would drop the oldest row of the page
+  // the operator just asked for, and the live would then be reachable only in holes (criterion 9).
+  const stored = [...pages.rows, ...inherited]
+  const arriving = tail.slice(-RAIL_LIMIT)
+  const thread = mergeRail({ history: stored, tail: arriving, withdrawn, limit: stored.length + arriving.length })
+  const rows = timelineRows(thread)
+  // S21 (issue #104): the newest row the window draws, as its own identity — not the number of rows.
+  // With the full forty drawn, an arrival changes which row is last and never the count, and
+  // following has to move with the row or it stops following exactly when the live is busiest.
+  const newest = thread.at(-1)
+  const newestKey = newest === undefined ? null : railIdentity(newest)
+  const total = view.comments ?? 0
+  // The note that promises history left to read: the transcript named the cursor the older page
+  // starts at, or the record says it holds pages this build cannot page (S22).
+  const more = railCanPage(pages) || (inherited.length > 0 && page !== null && page.more)
+  const startedAt = railTimeOf(view.startedAt)
+  const endedAt = railTimeOf(view.endedAt)
+  const failure = view.failure
+  const failedAt = failure === undefined ? null : railTimeOf(failure.at)
+  // «La lectura está detenida» is our own stop saying so, and it is the pair the writers publish —
+  // `idle` with the ingestor's clean-close reason (`NORMAL`), or the record's `STOPPED` — never the
+  // string alone: a vendor 1000 close is also `NORMAL`, and «alguien la detuvo» would be false.
+  const stoppedByHand = view.state === 'idle' && (view.endReason === 'NORMAL' || view.endReason === 'STOPPED')
 
   useEffect(() => {
     if (!follow) return
     const element = list.current
     if (element !== null) element.scrollTop = element.scrollHeight
-  }, [follow, comments.length])
+  }, [follow, newestKey])
+
+  // S22 (issue #104): the page arrived above the operator, so the height it added is added to their
+  // position too. Without this the view jumps to the oldest row of the page they just asked for,
+  // which reads as a repaint under their fingers — the flicker this load must not have. Measured
+  // around the render that appended the rows, and only when a page actually brought some.
+  useLayoutEffect(() => {
+    const before = heightBefore.current
+    heightBefore.current = null
+    const element = list.current
+    if (before === null || element === null) return
+    element.scrollTop += element.scrollHeight - before
+  }, [pages.rows.length])
+
+  // S19 (issue #104): the page before the first one the rail holds. The cursor is the one the page
+  // before it ended on — main's exclusive position of the oldest row loaded — and the rows it brings
+  // join the history the merge already reads, so a frame that is also in the tail stays one row.
+  async function olderPage(): Promise<void> {
+    // No session to ask, a history that cannot be paged (S22) or one that reached the beginning of
+    // the live (S20), and a page already on its way: four reasons to send no second request.
+    if (session === undefined || !railCanPage(pages) || asking.current) return
+    const cursor = pages.next
+    asking.current = true
+    try {
+      const answer = await transcriptPage(session, cursor)
+      // The mount moved to another live while the page was on its way: these rows belong to a thread
+      // this rail no longer draws, and the effect above already reset the history for the new one.
+      if (readingSession.current !== session) return
+      if (answer === null) {
+        // Nothing reached a page at all — a preload older than this renderer, a read that failed —
+        // and asking again on the next scroll would fail exactly the same way. The history stops
+        // being pageable; what it already holds is drawn as it was.
+        setPages(current => ({ ...current, next: null, pageable: false }))
+        return
+      }
+      const older = railHistory(answer.frames)
+      if (older.length > 0 && list.current !== null) heightBefore.current = list.current.scrollHeight
+      setPages(current => railOlderPage(current, { rows: older, next: answer.next }))
+    } finally {
+      asking.current = false
+    }
+  }
+
+  // S19/S21 (issue #104): where the operator is decides the two things a scroll does here.
+  //   - At the top edge, the page before this one is asked for, so the live can be walked back to its
+  //     first comment (criterion 8). Asked for and not waited for: the list never blocks on a page.
+  //   - Away from the bottom, following stops. A row that arrives while somebody reads history must
+  //     not carry them to the end (criterion 10), and the «Seguir» chip is that state: the signal
+  //     this rail respects, painted where the operator already looks instead of kept invisibly.
+  function scrolled(): void {
+    const element = list.current
+    if (element === null) return
+    setFollow(element.scrollHeight - element.scrollTop - element.clientHeight <= RAIL_BOTTOM)
+    if (element.scrollTop <= RAIL_TOP) void olderPage()
+  }
 
   async function retry() {
     setRetrying(true)
@@ -681,7 +929,7 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
           <span className="text-[0.7rem] text-muted-foreground tabular-nums">{total} leídos</span>
         ) : null}
         <span className="flex-1" />
-        {state === 'reading' && comments.length > 0 ? (
+        {state === 'reading' && rows.length > 0 ? (
           <Button
             type="button"
             size="sm"
@@ -702,7 +950,7 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
       ) : state === 'reading' ? (
         rows.length === 0 ? (
           <RailNote icon={<MessageSquareIcon className="size-4" />} title="Todavía no hay comentarios">
-            {live === null ? 'Los que lleguen aparecen acá.' : `Estamos leyendo desde las ${clockOf(live.startedAt)}. Los que lleguen aparecen acá.`}
+            {startedAt === null ? 'Los que lleguen aparecen acá.' : `Estamos leyendo desde las ${clockOf(startedAt)}. Los que lleguen aparecen acá.`}
           </RailNote>
         ) : (
           <>
@@ -711,13 +959,14 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
               role="log"
               aria-live="polite"
               aria-label="Comentarios del live"
+              onScroll={scrolled}
               className="mt-2.5 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1"
             >
               {rows.map(row => (
                 <RailRowView key={row.id} row={row} />
               ))}
             </ul>
-            {feed?.hasMore ? (
+            {more ? (
               <p className="mt-1 text-[0.65rem] text-muted-foreground">
                 Se muestran los últimos {rows.length} de {total}.
               </p>
@@ -731,16 +980,16 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
       ) : state === 'ended' ? (
         <RailNote
           icon={<CircleCheckIcon className="size-4" />}
-          title={live?.endedAt === undefined ? 'El live terminó' : `El live terminó a las ${clockOf(live.endedAt)}`}
+          title={endedAt === null ? 'El live terminó' : `El live terminó a las ${clockOf(endedAt)}`}
         >
           {total === 0 ? 'No se guardó ningún comentario.' : `Se guardaron los ${total} comentarios. Ya no entran nuevos.`}
         </RailNote>
       ) : state === 'stopped' ? (
         <RailNote
           icon={<RadioIcon className="size-4" />}
-          title={live?.endReason === 'STOPPED' ? 'La lectura está detenida' : 'La lectura se detuvo'}
+          title={stoppedByHand ? 'La lectura está detenida' : 'La lectura se detuvo'}
         >
-          {live?.endReason === 'STOPPED'
+          {stoppedByHand
             ? 'Nadie falló: alguien la detuvo. Los comentarios leídos quedan guardados.'
             : 'La conexión se cerró y no volvió. Los comentarios leídos quedan guardados.'}
         </RailNote>
@@ -749,9 +998,9 @@ function LiveComments({ ingest, onRetry }: { ingest: LiveIngest; onRetry: () => 
           <TriangleAlertIcon className="size-4 text-warning" aria-hidden="true" />
           <p className="text-xs font-medium text-foreground">No pudimos leer los comentarios</p>
           <p className="max-w-[34ch] text-xs text-muted-foreground">No es que no haya: es que la lectura se cortó.</p>
-          {live?.failure === undefined ? null : (
+          {failure === undefined ? null : (
             <p className="text-[0.65rem] text-warning">
-              {live.failure.meaning} · {clockOf(live.failure.at)}
+              {failure.message ?? failure.reason}{failedAt === null ? null : ` · ${clockOf(failedAt)}`}
             </p>
           )}
           <Button type="button" size="sm" variant="outline" disabled={retrying} onClick={() => void retry()}>

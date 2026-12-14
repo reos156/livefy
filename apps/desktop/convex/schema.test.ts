@@ -10,6 +10,8 @@ function fieldNames(
     | 'paymentMethods'
     | 'tiktokConnections'
     | 'lives'
+    | 'liveRuntime'
+    | 'archiveFailures'
     | 'liveComments'
     | 'liveEvents'
     | 'channelAccounts'
@@ -29,6 +31,10 @@ describe('Clerk-only application schema', () => {
       'paymentMethods',
       'dialCodes',
       'lives',
+      // V4 (issue #110): what a written batch changes, one document per transmission.
+      'liveRuntime',
+      // V6 (issue #116): the archive that could not be written, one document per transmission.
+      'archiveFailures',
       'liveComments',
       'liveEvents',
       'products',
@@ -125,19 +131,23 @@ describe('reading a live (R3.1, issue #45)', () => {
   // both children hang from it, so "the comments of the 3pm live" is a question the database can
   // answer without a join through a string a client supplied.
   it('stores the transmission with its lifecycle, the room snapshot and its failure', () => {
+    // V4 (issue #110): the counters and the audience are no longer columns of the transmission, so
+    // this is what a query that reads `lives` pays for — facts that change in transitions.
     expect(fieldNames('lives')).toEqual([
+      // V6 (issue #116): the pointer to the durable archive, absent until the three objects exist.
+      'archivePrefix',
+      'archivedAt',
       'channelHandle',
       'endReason',
       'endedAt',
       'failure',
-      'lastEventAt',
+      // V1 (issue #102): the retention sweep finished with this transmission.
+      'purgedAt',
       'room',
       'roomId',
       'shopId',
       'startedAt',
-      'stats',
       'status',
-      'viewers',
     ])
     const { indexes } = schema.tables.lives as unknown as {
       indexes: { indexDescriptor: string; fields: string[] }[]
@@ -146,7 +156,32 @@ describe('reading a live (R3.1, issue #45)', () => {
       'by_shop_status',
       'by_room',
       'by_shop_started',
+      // V1 (issue #102): the retention sweep's candidate range.
+      'by_ended_at',
+      // V1 (issue #118): the transmissions in reading, found by state alone by the idle sweep.
+      'by_status',
     ])
+  })
+
+  // V4 (issue #110), S1/S6: everything a written batch changes, in one document per transmission,
+  // reachable from the live alone. The counters are read by the panel; the audience and the last
+  // frame are carried without a reader, because the history of a live cannot be re-read later.
+  it('keeps what a batch changes in one document per transmission', () => {
+    expect(fieldNames('liveRuntime')).toEqual(['lastEventAt', 'liveId', 'stats', 'viewers'])
+    const { indexes } = schema.tables.liveRuntime as unknown as {
+      indexes: { indexDescriptor: string; fields: string[] }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live'])
+  })
+
+  // V6 (issue #116), S6: one document per transmission whose archive could not be written, so a
+  // panel can list them and `attempts` tells a transient failure from one that keeps happening.
+  it('records the archives that could not be written, one per transmission', () => {
+    expect(fieldNames('archiveFailures')).toEqual(['at', 'attempts', 'code', 'liveId', 'message', 'shopId'])
+    const { indexes } = schema.tables.archiveFailures as unknown as {
+      indexes: { indexDescriptor: string }[]
+    }
+    expect(indexes.map(index => index.indexDescriptor)).toEqual(['by_live'])
   })
 
   // S5: the transmission publishes the same six connection states the panel already distinguishes,

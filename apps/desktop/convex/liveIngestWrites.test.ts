@@ -1,9 +1,10 @@
 // @vitest-environment node
 /// <reference types="vite/client" />
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { convexTest } from 'convex-test'
 import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
+import { archivePrefixOf } from './lib/liveArchive'
 import type { Id } from './_generated/dataModel'
 
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
@@ -87,6 +88,13 @@ const supersedeReading = makeFunctionReference<'mutation', { liveId: Id<'lives'>
   'liveIngestWrites:supersedeReading',
 )
 
+// The public door and the ending that happens most: `src/lib/ingest-client.ts` calls it when the
+// vendor announces the end of the stream. It takes the transmission and resolves the shop from the
+// identity, so the case below has to carry one.
+const finish = makeFunctionReference<'mutation', { liveId: Id<'lives'> }, null>('liveIngest:finish')
+const ISSUER = 'https://fixture.clerk.accounts.dev'
+const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
+
 const shopRow = {
   ownerId: 'https://fixture.clerk.accounts.dev|user_first',
   name: 'Tienda Uno',
@@ -116,6 +124,27 @@ const eventOf = (type: string, eventAt = 1_796_000_000_000): EventArg => ({
   eventAt,
   receivedAt: eventAt + 40,
   payload: { event: type, data: { type, action: type === 'social' ? 'share' : undefined } },
+})
+
+// A frame shaped like the real reading leaves it: the vendor's named fields, the person it names,
+// and the two things S1 stops storing — `data.user`, a second copy of the row's `user` column, and
+// `data.extras`, the opaque protobuf measured at ~4 KB of a ~6 KB row. The committed fixtures have
+// both sanitized away, so the shape is written here instead of read from them.
+const EXTRAS = '0a1e0801100118c0843d'
+const vendorFrameOf = (type: string, data: Record<string, unknown>, eventAt = 1_796_000_000_000): EventArg => ({
+  type,
+  eventAt,
+  receivedAt: eventAt + 40,
+  user,
+  payload: {
+    event: type,
+    data: {
+      type,
+      user: { id: user.userId, uniqueId: user.handle, nickname: user.nickname, isAnonymous: false },
+      extras: EXTRAS,
+      ...data,
+    },
+  },
 })
 
 // A `roomUserSeq` frame as the vendor sends it: the audience count lives in `payload.data`, and it
@@ -180,6 +209,20 @@ const eventsOf = (t: Test, liveId: Id<'lives'>) =>
 const liveOf = (t: Test, liveId: Id<'lives'>) => t.run(async ctx => ctx.db.get(liveId))
 
 const livesOf = (t: Test) => t.run(async ctx => ctx.db.query('lives').collect())
+
+/**
+ * V4 (issue #110): the numbers a batch brings live in their own document, so a test reads them here
+ * and never from the transmission's row.
+ *
+ * Read by scanning instead of by the `by_live` index: `type Test = ReturnType<typeof convexTest>`
+ * loses the schema's data model, so an index read on a table this test knows and the harness's
+ * generic does not is a type error. One document per live makes the scan exact anyway.
+ */
+const runtimeOf = (t: Test, liveId: Id<'lives'>) =>
+  t.run(async ctx => {
+    const rows = await ctx.db.query('liveRuntime').collect()
+    return rows.find(row => row.liveId === liveId) ?? null
+  })
 
 const productsOf = (t: Test) => t.run(async ctx => ctx.db.query('products').collect())
 
@@ -266,8 +309,9 @@ async function prepared(t: Test, shopId: Id<'shops'>, name = 'Camisa de lino', o
 
 const lineupOf = (t: Test) => t.run(async ctx => ctx.db.query('lineupItems').collect())
 
-// The transmission a previous attempt left behind: ended, with a counted reading and a failure on
-// it. Everything a reopen must and must not touch is already here.
+// The transmission a previous attempt left behind: ended, with a failure on it. Everything a reopen
+// must and must not touch is already here — the counted reading of it lives in `liveRuntime` (V4),
+// so a test that wants one inserts it beside the row.
 const endedLiveRow = (shopId: Id<'shops'>) => ({
   shopId,
   roomId: ROOM_ID,
@@ -276,9 +320,6 @@ const endedLiveRow = (shopId: Id<'shops'>) => ({
   startedAt: 1_795_000_000_000,
   endedAt: 1_795_000_009_000,
   endReason: 'STREAM_END',
-  lastEventAt: 1_795_000_008_000,
-  viewers: { viewerCount: 12 },
-  stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
   failure: { code: 'STREAM_END', meaning: 'the live finished', at: 1_795_000_009_000 },
 })
 
@@ -324,8 +365,129 @@ describe('ingestBatch — what the reading becomes', () => {
     const stored = await eventsOf(t, liveId)
     expect(stored.map(row => row.type)).toEqual(['member', 'social', 'roomUserSeq', 'aiSummary'])
     expect(stored.map(row => row.sequence)).toEqual([1, 2, 3, 4])
-    // The envelope is kept as it arrived: that is what makes an unmodelled type readable later.
+    // The envelope keeps what it said: that is what makes an unmodelled type readable later.
     expect(stored[0].payload).toEqual({ event: 'member', data: { type: 'member' } })
+  })
+})
+
+// S1/S2/S3 (issue #103): what one stored frame keeps. The rules are per type because the two types
+// the rail draws need less than the frame carried, and because an unmodelled type has to stay
+// readable — so `extras` and the second copy of the person go for all of them, and nothing else
+// does. Measured in L2: `member` 5.990 B with `extras` 4.181 B, `like` 2.545 B with `extras` 755 B
+// and `user` 817 B.
+describe('ingestBatch — a stored frame keeps only what is read (S1-S3)', () => {
+  it('stores a like with its two counters and loses the person and the blob it repeated (S2)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [vendorFrameOf('like', { likeCount: 4, totalLikes: 90, msgId: '7711', protoVersion: '1.0.0' })],
+      }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    // Exactly the two facts a like row is drawn from; the frame's other named fields go with the
+    // trim, because the projection only ever asks for these.
+    expect(row.payload).toEqual({ event: 'like', data: { likeCount: 4, totalLikes: 90 } })
+    // S1: neither the second copy of the person nor the protobuf blob survives the write.
+    expect((row.payload as any).data).not.toHaveProperty('user')
+    expect((row.payload as any).data).not.toHaveProperty('extras')
+    // S12: the column still holds the person, exactly as before the trim.
+    expect(row.user).toEqual(user)
+  })
+
+  it('does not invent a counter a like never carried (S2)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [vendorFrameOf('like', { msgId: '7711' })] }))
+
+    const [row] = await eventsOf(t, liveId)
+    // A zero here would be a count the wire never reported.
+    expect(row.payload).toEqual({ event: 'like', data: {} })
+  })
+
+  it('stores a gift with the facts it keeps, its two reconciliation ids, and nothing else (S3)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        events: [
+          vendorFrameOf('gift', {
+            giftName: 'Rosa',
+            diamondCount: 5,
+            repeatCount: 3,
+            combo: 1,
+            createTime: 1_796_000_000_000,
+            giftId: '5655',
+            transactionId: '1796000000000-5655-100000000002',
+            giftPictureUrl: 'https://example.test/rosa.png',
+            receiverUserId: '100000000002',
+          }),
+        ],
+      }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    expect(row.payload).toEqual({
+      event: 'gift',
+      data: {
+        giftName: 'Rosa',
+        diamondCount: 5,
+        repeatCount: 3,
+        combo: 1,
+        createTime: 1_796_000_000_000,
+        // Gifts are money: the catalogue id and the vendor's transaction key are what makes a row
+        // reconcilable later, so they survive the trim while the picture and the ids nobody reads do not.
+        giftId: '5655',
+        transactionId: '1796000000000-5655-100000000002',
+      },
+    })
+    expect((row.payload as any).data).not.toHaveProperty('user')
+    expect((row.payload as any).data).not.toHaveProperty('extras')
+    expect((row.payload as any).data).not.toHaveProperty('giftPictureUrl')
+    expect((row.payload as any).data).not.toHaveProperty('receiverUserId')
+    expect(row.user).toEqual(user)
+  })
+
+  it('keeps every other named field of a type the rail does not draw, and loses only the two (S1)', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, { events: [vendorFrameOf('member', { action: 'join', memberCount: 12 })] }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    // An unmodelled type stays readable later: the trim is the same two fields, nothing of the type.
+    expect(row.payload).toEqual({ event: 'member', data: { type: 'member', action: 'join', memberCount: 12 } })
+    expect((row.payload as any).data).not.toHaveProperty('user')
+    expect((row.payload as any).data).not.toHaveProperty('extras')
+    expect(row.user).toEqual(user)
+  })
+
+  it('leaves a frame with no data object whole, because there is nothing in it to trim', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        // `roomInfo` is the envelope's other shape in the capture: an event name and its facts, no
+        // `data` at all. Trimming it would destroy everything it said.
+        events: [
+          {
+            type: 'roomInfo',
+            eventAt: 1_796_000_000_000,
+            receivedAt: 1_796_000_000_040,
+            payload: { event: 'roomInfo', roomId: ROOM_ID, wsHost: 'webcast-ws.eu.tiktok.com' },
+          },
+        ],
+      }),
+    )
+
+    const [row] = await eventsOf(t, liveId)
+    expect(row.payload).toEqual({ event: 'roomInfo', roomId: ROOM_ID, wsHost: 'webcast-ws.eu.tiktok.com' })
   })
 })
 
@@ -353,7 +515,7 @@ describe('ingestBatch — a reconnect replays frames', () => {
     await t.mutation(ingestBatch, batch)
     await t.mutation(ingestBatch, batch)
 
-    expect((await liveOf(t, liveId))?.stats).toMatchObject({ comments: 1 })
+    expect((await runtimeOf(t, liveId))?.stats).toMatchObject({ comments: 1 })
   })
 
   // The capture records the defect a plain uuid check would ship: `fixtures/tiktools/session.json`
@@ -430,7 +592,40 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
       }),
     )
 
-    expect((await liveOf(t, liveId))?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 1 })
+    expect((await runtimeOf(t, liveId))?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 1 })
+  })
+
+  // S1 (issue #110): Convex invalidates a query by **document**, so a batch that touches the
+  // transmission's row is a batch that re-runs every query that reads it — `liveFeed.watch` and
+  // `lineup.current` — for the whole length of a live. The row carries no numbers any more, and a
+  // batch that changes nothing about it leaves it as it was. The proof that nothing is written is
+  // the dashboard's per-function breakdown (S8); this pins the shape that makes it possible.
+  it('leaves the transmission’s row alone for a batch that changes nothing about it', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const before = await liveOf(t, liveId)
+
+    await t.mutation(
+      ingestBatch,
+      batchFor(shopId, liveId, {
+        comments: [commentOf('uuid-1', 'hola')],
+        events: [eventOf('like')],
+        lastEventAt: 1_796_000_000_100,
+        viewers: { viewerCount: 12 },
+      }),
+    )
+
+    const after = await liveOf(t, liveId)
+    expect(after).toEqual(before)
+    expect(after).not.toHaveProperty('stats')
+    expect(after).not.toHaveProperty('viewers')
+    expect(after).not.toHaveProperty('lastEventAt')
+    // The batch's own facts are all in the other document, and nowhere else.
+    expect(await runtimeOf(t, liveId)).toMatchObject({
+      liveId,
+      stats: { comments: 1, gifts: 0, likes: 1, members: 0, shares: 0 },
+      lastEventAt: 1_796_000_000_100,
+      viewers: { viewerCount: 12 },
+    })
   })
 
   it('writes the state it is given and never clears a field the caller did not send', async () => {
@@ -446,11 +641,14 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
         viewers: { viewerCount: 12 },
       }),
     )
-    const ended = await liveOf(t, liveId)
-    expect(ended).toMatchObject({
+    // S1: the row carries the state, and only the state — the numbers the batch brought are
+    // elsewhere.
+    expect(await liveOf(t, liveId)).toMatchObject({
       status: 'ended',
       endedAt: 1_796_000_009_000,
       endReason: 'STREAM_END',
+    })
+    expect(await runtimeOf(t, liveId)).toMatchObject({
       lastEventAt: 1_796_000_008_000,
       viewers: { viewerCount: 12 },
     })
@@ -463,10 +661,12 @@ describe('ingestBatch — the transmission a dashboard reads', () => {
       status: 'ended',
       endedAt: 1_796_000_009_000,
       endReason: 'STREAM_END',
-      lastEventAt: 1_796_000_008_000,
-      viewers: { viewerCount: 12 },
     })
     expect(after).not.toHaveProperty('failure')
+    // And the numbers a batch observed are kept where the previous one left them.
+    const runtime = await runtimeOf(t, liveId)
+    expect(runtime?.lastEventAt).toBe(1_796_000_008_000)
+    expect(runtime?.viewers).toEqual({ viewerCount: 12 })
 
     // And on a transmission that is still running, the batch does write the status it is given.
     const running = await seeded()
@@ -535,6 +735,14 @@ describe('openTransmission — the birth of a transmission', () => {
     const shopId = await t.run(async ctx => ctx.db.insert('shops', shopRow))
     const previous = await t.run(async ctx => ctx.db.insert('lives', endedLiveRow(shopId)))
     await t.run(async ctx =>
+      ctx.db.insert('liveRuntime', {
+        liveId: previous,
+        stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
+        viewers: { viewerCount: 12 },
+        lastEventAt: 1_795_000_008_000,
+      }),
+    )
+    await t.run(async ctx =>
       ctx.db.insert('liveComments', {
         shopId,
         liveId: previous,
@@ -567,9 +775,13 @@ describe('openTransmission — the birth of a transmission', () => {
     // The reading is reopened, not rewritten: the birth time, what was counted and what was
     // observed stay exactly as they were.
     expect(live?.startedAt).toBe(1_795_000_000_000)
-    expect(live?.stats).toEqual({ comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 })
-    expect(live?.viewers).toEqual({ viewerCount: 12 })
-    expect(live?.lastEventAt).toBe(1_795_000_008_000)
+    // The reading is reopened, not rewritten: what was counted and what was observed stay exactly
+    // as they were, in the document that holds them.
+    expect(await runtimeOf(t, previous)).toMatchObject({
+      stats: { comments: 3, gifts: 1, likes: 2, members: 1, shares: 0 },
+      viewers: { viewerCount: 12 },
+      lastEventAt: 1_795_000_008_000,
+    })
     expect(await commentsOf(t, previous)).toHaveLength(1)
   })
 
@@ -671,7 +883,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
       }),
     )
 
-    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
   })
 
   it('keeps the last observed audience when a later batch observed none', async () => {
@@ -680,7 +892,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(5_222, 11_600_446)] }))
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { sequenceStart: 2, events: [eventOf('like')] }))
 
-    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 5_222, totalViewers: 11_600_446 })
   })
 
   it('keeps the count without a total when the frame carried no finite one', async () => {
@@ -688,7 +900,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
 
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(7, 'many')] }))
 
-    expect((await liveOf(t, liveId))?.viewers).toEqual({ viewerCount: 7 })
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 7 })
   })
 
   // A viewer sequence without a usable count says nothing about the audience: inventing a number
@@ -698,7 +910,7 @@ describe('ingestBatch — the audience comes from the reading (T4c)', () => {
 
     await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [roomUserSeqOf(undefined, 100)] }))
 
-    expect(await liveOf(t, liveId)).not.toHaveProperty('viewers')
+    expect(await runtimeOf(t, liveId)).not.toHaveProperty('viewers')
   })
 })
 
@@ -713,7 +925,8 @@ describe('recordFailure — the read that could not happen', () => {
         lastEventAt: 1_796_000_000_100,
       }),
     )
-    const before = await liveOf(t, liveId)
+    const liveBefore = await liveOf(t, liveId)
+    const runtimeBefore = await runtimeOf(t, liveId)
 
     await t.mutation(recordFailure, {
       liveId,
@@ -732,11 +945,10 @@ describe('recordFailure — the read that could not happen', () => {
         at: 1_796_000_002_000,
       },
     })
-    // A failure is a fact about the read, not a rewrite of the transmission: the comments it did
-    // read, their counters and its timestamps stay exactly as they were.
-    expect(after?.stats).toEqual(before?.stats)
-    expect(after?.lastEventAt).toBe(before?.lastEventAt)
-    expect(after?.endedAt).toBe(before?.endedAt)
+    // A failure is a fact about the read, not a rewrite of the transmission: what was counted and
+    // what was observed stay exactly as they were.
+    expect(await runtimeOf(t, liveId)).toEqual(runtimeBefore)
+    expect(after?.endedAt).toBe(liveBefore?.endedAt)
     expect(await commentsOf(t, liveId)).toHaveLength(1)
   })
 })
@@ -1179,3 +1391,349 @@ describe('a live starting adopts the shop’s prepared list (S8)', () => {
   })
 })
 
+
+// V5 (issue #112): the ranking of the room is worth keeping — who was on top and with how much —
+// but not the pictures. Each entry carries `avatarUrl` and `profilePictureUrl` as the same signed
+// string, and TikTok sets an `x-expires` two days out: a historical row can never use them, while
+// `secUid` is the stable handle an API can be asked about later.
+describe('ingestBatch — the ranking keeps no picture (V5, #112)', () => {
+  const topViewer = (overrides: Record<string, unknown> = {}) => ({
+    rank: 1,
+    score: 4,
+    user: {
+      id: '148738381298937856',
+      uniqueId: 'eimimallmagomez',
+      nickname: 'Amy by Dalustore',
+      secUid: 'MS4wLjABAAAARzjyMHyWRdLRmt_GrWSqxipixFJfE_EKYIELrkzK1So',
+      avatarUrl: 'https://p16-common-sign.tiktokcdn.com/avt.webp?x-expires=1796925600&x-signature=A',
+      profilePictureUrl: 'https://p16-common-sign.tiktokcdn.com/avt.webp?x-expires=1796925600&x-signature=A',
+      enigmaInfo: { isEnigmaMaskOn: false },
+      ...overrides,
+    },
+  })
+
+  const rankingFrame = (topViewers: unknown[], extra: Record<string, unknown> = {}) => ({
+    type: 'roomUserSeq',
+    eventAt: 1_796_000_000_000,
+    receivedAt: 1_796_000_000_040,
+    payload: {
+      event: 'roomUserSeq',
+      data: {
+        type: 'roomUserSeq',
+        createTime: 1_796_000_000_000,
+        msgId: '7716994918878776854',
+        timestamp: 1_796_000_000_700,
+        viewerCount: 45,
+        totalViewers: 1_710,
+        topViewers,
+        ...extra,
+      },
+    },
+  })
+
+  it('stores the ranking with who and how much, and without the two avatar urls', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([topViewer()])] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const data = (row.payload as any).data
+    expect(data.topViewers).toEqual([
+      {
+        rank: 1,
+        score: 4,
+        user: {
+          id: '148738381298937856',
+          uniqueId: 'eimimallmagomez',
+          nickname: 'Amy by Dalustore',
+          secUid: 'MS4wLjABAAAARzjyMHyWRdLRmt_GrWSqxipixFJfE_EKYIELrkzK1So',
+          enigmaInfo: { isEnigmaMaskOn: false },
+        },
+      },
+    ])
+    expect(data.topViewers[0].user).not.toHaveProperty('avatarUrl')
+    expect(data.topViewers[0].user).not.toHaveProperty('profilePictureUrl')
+  })
+
+  it('keeps every other field of the frame exactly as it arrived', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([topViewer()])] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const data = (row.payload as any).data
+    // The audience the transmission reports comes from these two, so they must survive untouched.
+    expect(data.viewerCount).toBe(45)
+    expect(data.totalViewers).toBe(1_710)
+    expect(data.createTime).toBe(1_796_000_000_000)
+    expect(data.msgId).toBe('7716994918878776854')
+    expect(data.timestamp).toBe(1_796_000_000_700)
+    expect(data.type).toBe('roomUserSeq')
+    expect((row.payload as any).event).toBe('roomUserSeq')
+  })
+
+  it('does not invent fields a ranked user never carried', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const bare = { rank: 2, score: 1, user: { id: '1', uniqueId: 'u', nickname: 'N' } }
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([bare])] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const kept = (row.payload as any).data.topViewers[0]
+    expect(kept).toEqual({ rank: 2, score: 1, user: { id: '1', uniqueId: 'u', nickname: 'N' } })
+    expect(kept.user).not.toHaveProperty('enigmaInfo')
+    expect(kept.user).not.toHaveProperty('secUid')
+  })
+
+  it('leaves a frame with no ranking alone instead of adding an empty one', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const frame = rankingFrame([])
+    delete (frame.payload.data as Record<string, unknown>).topViewers
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [frame] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    expect((row.payload as any).data).not.toHaveProperty('topViewers')
+  })
+
+  // Criterio 4 de #112, medido con el mismo método que el issue —la longitud del payload guardado—
+  // pero dentro del test, para que no dependa de volver a medir un vivo.
+  it('stores a five-viewer frame under the size the issue promised', async () => {
+    const { t, shopId, liveId } = await seeded()
+    const five = Array.from({ length: 5 }, (_, index) => topViewer({ rank: index + 1, score: 10 - index }))
+    const frame = rankingFrame(five)
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [frame] as never }))
+
+    const [row] = await eventsOf(t, liveId)
+    const stored = JSON.stringify(row.payload).length
+    // ≤ 1.500 B: lo que mide una fila recortada con el ranking completo (hoy, en un vivo real, 4.448 B).
+    expect(stored).toBeLessThanOrEqual(1500)
+    // Y el mismo frame sin recortar pesa más de la mitad otra vez: eso es lo que este recorte ahorra.
+    expect(JSON.stringify(frame.payload).length).toBeGreaterThan(stored * 1.5)
+  })
+
+  it('still records the audience the frame reported, from the same batch', async () => {
+    const { t, shopId, liveId } = await seeded()
+
+    await t.mutation(ingestBatch, batchFor(shopId, liveId, { events: [rankingFrame([topViewer()])] as never }))
+
+    // The trim is a write-time concern: `viewersFrom` reads the batch, so the audience is the same
+    // number it was before the trim existed.
+    expect((await runtimeOf(t, liveId))?.viewers).toEqual({ viewerCount: 45, totalViewers: 1_710 })
+  })
+})
+
+// V8 (issue #119), S1, S2, S8: the trigger of the archive, exercised from the four writes that end a
+// transmission. Nothing here asserts on the scheduler itself: the bucket is stubbed and the queue is
+// drained with fake timers, so what each case proves is the observable one — the live really ends up
+// archived because the route ended it, and a second enqueue does not write a second file.
+//
+// `liveArchive.archiveLive` had no caller at all before this (L3 of the task): one of seventeen
+// transmissions in `polite-parrot-887` had an `archivedAt`, and it was the one archived by hand. A
+// route missing from this block is a live that never archives, which is why each of the four has its
+// own case instead of one case covering the helper.
+
+const ARCHIVE_ENV = ['R2_ACCOUNT_ID', 'R2_BUCKET', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'] as const
+const savedArchiveEnv = new Map<string, string | undefined>()
+
+beforeEach(() => {
+  for (const name of ARCHIVE_ENV) savedArchiveEnv.set(name, process.env[name])
+})
+
+afterEach(() => {
+  for (const name of ARCHIVE_ENV) {
+    const value = savedArchiveEnv.get(name)
+    if (value === undefined) delete process.env[name]
+    else process.env[name] = value
+  }
+  vi.unstubAllGlobals()
+})
+
+/** The four variables the action needs before it touches the network at all (S7 of #116). */
+function configureR2() {
+  process.env.R2_ACCOUNT_ID = 'acct'
+  process.env.R2_BUCKET = 'livefy-archive'
+  process.env.R2_ACCESS_KEY_ID = 'key-id'
+  process.env.R2_SECRET_ACCESS_KEY = 'secret'
+}
+
+/** The network, replaced: every PUT is recorded and answered with `status`. */
+function stubBucket(status = 200) {
+  const calls: { url: string; method: string }[] = []
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input as string, init)
+      calls.push({ url: request.url, method: request.method })
+      return new Response(status === 200 ? null : 'denied', { status })
+    }),
+  )
+  return calls
+}
+
+/**
+ * A start time of this block's own, and the reason it exists: an archive's prefix is
+ * `shop=<id>/live=<stamp>/`, and `convexTest` numbers documents with the same counter in every
+ * instance — so every case in this file shares a shop id. The stamp is what makes this
+ * transmission's three objects filterable: a live another case ended still has its `runAfter(0, …)`
+ * on the real clock and can write while this queue drains.
+ */
+const STARTED_AT = 1_796_000_123_000
+
+const archivePutsOf = (calls: { url: string; method: string }[], shopId: Id<'shops'>) =>
+  calls.filter(call => call.url.includes(archivePrefixOf(shopId, STARTED_AT)))
+
+/** Moves the transmission under test onto this block's start time, so its prefix is its own. */
+async function startAt(t: Test, liveId: Id<'lives'>) {
+  await t.run(async ctx => ctx.db.patch(liveId, { startedAt: STARTED_AT }))
+}
+
+/**
+ * Runs one write and then the archive it enqueued. `runAfter(0, …)` is a timer, so the queue is
+ * driven with fake timers — the way `liveEventsRetention.test.ts` runs the purge chain — and only
+ * what the route put in it runs.
+ */
+async function archiveQueue(t: Test, run: () => Promise<unknown>) {
+  vi.useFakeTimers()
+  try {
+    await run()
+    await t.finishAllScheduledFunctions(vi.runAllTimers)
+  } finally {
+    vi.useRealTimers()
+  }
+}
+
+describe('every ending schedules the archive (V8, S1)', () => {
+  it('archives the transmission the batch that ends it closes, and enqueues nothing while it runs', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    // An attempt to read is not an ending: the batch writes, and the queue stays empty.
+    await archiveQueue(t, () => t.mutation(ingestBatch, batchFor(shopId, liveId, { status: 'reconnecting' })))
+    expect(archivePutsOf(calls, shopId)).toHaveLength(0)
+    expect((await liveOf(t, liveId))?.archivedAt).toBeUndefined()
+
+    await archiveQueue(t, () =>
+      t.mutation(
+        ingestBatch,
+        batchFor(shopId, liveId, { status: 'ended', endedAt: 1_796_000_009_000, endReason: 'STREAM_END' }),
+      ),
+    )
+
+    // The three objects of the archive, and the pointer only after them.
+    expect(archivePutsOf(calls, shopId).map(call => call.method)).toEqual(['PUT', 'PUT', 'PUT'])
+    const live = await liveOf(t, liveId)
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+  })
+
+  it('archives the transmission the shop supersedes', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    await archiveQueue(t, () => t.mutation(supersedeReading, { liveId, at: 1_796_000_003_000 }))
+
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    const live = await liveOf(t, liveId)
+    expect(live?.endReason).toBe('SUPERSEDED')
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+  })
+
+  it('archives the transmission a failure ends, and not the one whose failure keeps it alive', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    // `reconnecting` is a read being retried, not an ending: no archive is enqueued.
+    await archiveQueue(t, () =>
+      t.mutation(recordFailure, {
+        liveId,
+        status: 'reconnecting',
+        code: 'transport-down',
+        meaning: 'the socket dropped and is being retried',
+        at: 1_796_000_002_000,
+      }),
+    )
+    expect(archivePutsOf(calls, shopId)).toHaveLength(0)
+    expect((await liveOf(t, liveId))?.archivedAt).toBeUndefined()
+
+    await archiveQueue(t, () =>
+      t.mutation(recordFailure, {
+        liveId,
+        status: 'suspended-risk',
+        code: 'suspended-risk',
+        meaning: 'TikTok refused the reading',
+        at: 1_796_000_003_000,
+      }),
+    )
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    expect(typeof (await liveOf(t, liveId))?.archivedAt).toBe('number')
+  })
+
+  it('archives the transmission the operator stops', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    await archiveQueue(t, () => t.mutation(stopReading, { liveId, at: 1_796_000_003_000 }))
+
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    const live = await liveOf(t, liveId)
+    expect(live).toMatchObject({ status: 'disconnected', endReason: 'STOPPED' })
+    expect(typeof live?.archivedAt).toBe('number')
+  })
+
+  // The public door, and the ending that actually happens most: `liveIngest:finish` is what
+  // `src/lib/ingest-client.ts` calls when the vendor announces the end of the stream, so a trigger
+  // missing here would leave the ordinary case — a live that simply finished — without an archive.
+  it('archives the transmission the vendor ends, through the public finish', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    await archiveQueue(t, () => t.withIdentity(operator('user_first')).mutation(finish, { liveId }))
+
+    expect(archivePutsOf(calls, shopId)).toHaveLength(3)
+    const live = await liveOf(t, liveId)
+    expect(live).toMatchObject({ status: 'ended', endReason: 'STREAM_END' })
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+  })
+
+  // S2: no deduplication state is added for this. Two jobs for one transmission are harmless — the
+  // prefix comes from `startedAt` and `markArchived` is a patch — so the guarantee is #116's, and
+  // this is what proves it holds through the trigger: two archives, three objects.
+  it('does not write a second archive when the same transmission is enqueued twice', async () => {
+    configureR2()
+    const calls = stubBucket()
+    const { t, shopId, liveId } = await seeded()
+    await startAt(t, liveId)
+
+    // One queue holding two jobs for the same live: the operator's stop, twice.
+    vi.useFakeTimers()
+    try {
+      await t.mutation(stopReading, { liveId, at: 1_796_000_003_000 })
+      await t.mutation(stopReading, { liveId, at: 1_796_000_004_000 })
+      await t.finishAllScheduledFunctions(vi.runAllTimers)
+    } finally {
+      vi.useRealTimers()
+    }
+
+    // Two runs wrote the same three keys: one prefix, never two.
+    expect(archivePutsOf(calls, shopId)).toHaveLength(6)
+    expect(new Set(archivePutsOf(calls, shopId).map(call => call.url)).size).toBe(3)
+    const live = await liveOf(t, liveId)
+    expect(typeof live?.archivedAt).toBe('number')
+    expect(live?.archivePrefix).toBe(archivePrefixOf(shopId, STARTED_AT))
+    expect((await t.run(async ctx => ctx.db.query('archiveFailures').collect()))).toHaveLength(0)
+  })
+})

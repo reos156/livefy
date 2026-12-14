@@ -159,10 +159,6 @@ export default defineSchema({
     // Why the read stopped — the socket close code or the reason the vendor gave, kept as text
     // because the wire reasons are not a set we own.
     endReason: v.optional(v.string()),
-    // The last frame of any type. A live that stopped reporting is visible by comparing this with
-    // the clock, which is how a stalled socket is told apart from a quiet one without inventing a
-    // seventh state. Absent means no frame ever arrived beyond the handshake.
-    lastEventAt: v.optional(v.number()),
     // The `roomInfo` snapshot: the handshake carries it once and the screenshot-worth facts (title,
     // cover, owner, when it started and finished) are unrecoverable from TikTok afterwards. Absent
     // means the handshake never carried it, so the live is modelled without its room metadata.
@@ -176,14 +172,50 @@ export default defineSchema({
         durationSeconds: v.optional(v.number()),
       }),
     ),
-    // The last `roomUserSeq` reading. Optional because the vendor sends it on a cadence of its own
-    // and a live that was joined between two of them was observed with no viewer count at all.
-    viewers: v.optional(
+    // Why the read failed (transport error, rejected key, plan gate). Absent means this
+    // transmission did not fail — which is what keeps "no se pudo leer" distinct from "no hay
+    // comentarios" (S5): a failure is a row here, an empty comment list is not.
+    failure: v.optional(
       v.object({
-        viewerCount: v.number(),
-        totalViewers: v.optional(v.number()),
+        code: v.string(),
+        meaning: v.string(),
+        at: v.number(),
       }),
     ),
+    // V6 (issue #116), S4: the durable archive of a closed transmission. Written by the archive
+    // action only after the three objects reached R2, and read by the purge of #102 as the licence
+    // to delete anything. Absent means «nobody archived this live», never «it is archived».
+    // `archivePrefix` is kept so a reader never rebuilds the key from the shop and the live.
+    archivedAt: v.optional(v.number()),
+    archivePrefix: v.optional(v.string()),
+    // V1 (issue #102): the retention sweep already finished with this transmission and only the
+    // rail's floor is left. It exists to keep the sweep moving — a purged live still has its
+    // `endedAt`, so without this marker it would stay a candidate and the sweep would look at it
+    // forever instead of advancing to the next one (S5).
+    purgedAt: v.optional(v.number()),
+  })
+    .index('by_shop_status', ['shopId', 'status'])
+    .index('by_room', ['roomId'])
+    .index('by_shop_started', ['shopId', 'startedAt'])
+    // The retention sweep's candidate range (S1). An optional field, so a transmission whose end was
+    // never observed is absent from this index and can never be swept by accident.
+    .index('by_ended_at', ['endedAt'])
+    // V1 (issue #118), S8: the idle sweep asks for the transmissions in reading and nothing else.
+    // `by_shop_status` cannot answer that without a shop, and the sweep has no shop: it walks the
+    // whole deployment for the reads that died, which is why the state alone is the key.
+    .index('by_status', ['status']),
+
+  // V4 (issue #110): what a written batch changes lives here, one document per transmission, and not
+  // on the row above. Convex invalidates a query **by document**, not by field: while the counters
+  // and the audience were columns of `lives`, every query that read the transmission —
+  // `liveFeed.watch`, `lineup.current` — re-ran once per batch for the whole length of a live, even
+  // though each of them answers with facts that change twice in a life. With this split the
+  // transmission's row is written on transitions and this one on every batch, so only whoever shows
+  // a counter pays for it.
+  liveRuntime: defineTable({
+    // The transmission these numbers belong to. One document per live, and the writer keeps it that
+    // way: the batch upserts through this index, so a second copy is never created.
+    liveId: v.id('lives'),
     // Counters per event type, kept live so a dashboard reads one document instead of scanning
     // `liveEvents`. Absent means nothing was counted yet; a type that never happened stays at zero
     // rather than being missing.
@@ -196,20 +228,36 @@ export default defineSchema({
         shares: v.number(),
       }),
     ),
-    // Why the read failed (transport error, rejected key, plan gate). Absent means this
-    // transmission did not fail — which is what keeps "no se pudo leer" distinct from "no hay
-    // comentarios" (S5): a failure is a row here, an empty comment list is not.
-    failure: v.optional(
+    // The last `roomUserSeq` reading. Optional because the vendor sends it on a cadence of its own
+    // and a live that was joined between two of them was observed with no viewer count at all.
+    //
+    // V4 (S6): carried here without a reader — nothing shows the audience today. It is kept because
+    // the history of a live is the one thing that cannot be re-read from TikTok afterwards, and
+    // because the price of keeping it is one number in a document nobody subscribes to.
+    viewers: v.optional(
       v.object({
-        code: v.string(),
-        meaning: v.string(),
-        at: v.number(),
+        viewerCount: v.number(),
+        totalViewers: v.optional(v.number()),
       }),
     ),
-  })
-    .index('by_shop_status', ['shopId', 'status'])
-    .index('by_room', ['roomId'])
-    .index('by_shop_started', ['shopId', 'startedAt']),
+    // The last frame of any type (S6): also carried with no reader. The signal the comment used to
+    // promise — telling a stalled socket from a quiet live by comparing this with the clock — lives
+    // in the renderer instead (`DEAD_READING_MS`, `useLiveRetraction`), over what the local ingestor
+    // reports, which is closer to the socket than this stored copy can ever be.
+    lastEventAt: v.optional(v.number()),
+  }).index('by_live', ['liveId']),
+
+  // V6 (issue #116), S6: an archive that could not be written. One document per transmission — a
+  // panel can list them without the table growing with every attempt — and `attempts` is what tells
+  // a transient failure from one that keeps happening. A successful archive deletes the document.
+  archiveFailures: defineTable({
+    liveId: v.id('lives'),
+    shopId: v.id('shops'),
+    at: v.number(),
+    code: v.string(),
+    message: v.string(),
+    attempts: v.number(),
+  }).index('by_live', ['liveId']),
 
   // The normalized `chat` event (S2): one row per comment said or read, carrying the shop and the
   // transmission it belongs to (S3), so "the comments of the 3pm live" needs no join through a

@@ -111,6 +111,9 @@ describe('the person behind a comment', () => {
         isAnonymous: user.isAnonymous === true || user.enigmaInfo?.isEnigmaMaskOn === true,
       }
       if (typeof user.level === 'number' && Number.isFinite(user.level)) expected.level = user.level
+      if (typeof user.followStatus === 'number' && Number.isFinite(user.followStatus)) {
+        expected.followStatus = user.followStatus
+      }
       expect(comment.user).toEqual(expected)
       expect(comment.user).toMatchObject({
         userId: String(user.id),
@@ -190,6 +193,92 @@ describe('the person behind a comment', () => {
     expect(normalizeUser(null)).toBeNull()
     expect(normalizeUser('synthetic_user_1')).toBeNull()
     expect(normalizeUser([])).toBeNull()
+  })
+})
+
+describe('the follow relation the vendor states', () => {
+  // `payload.data.user.followStatus` arrives on the wire, and tik.tools/docs does not list it
+  // (checked 2026-12-04), so the row records the number as it came and never interprets it. It is
+  // modelled on the column on purpose: the writer trims `data.user` away, so a value that is not
+  // copied here is lost, and an absent field means "not recorded" — never "does not follow".
+  const withStatus = (followStatus: unknown) => normalizeUser({ id: '1', uniqueId: 'handle', followStatus })
+
+  it('keeps a zero instead of reading it as absent', () => {
+    const user = withStatus(0)
+    expect(user).not.toBeNull()
+    expect('followStatus' in (user as object)).toBe(true)
+    expect(user?.followStatus).toBe(0)
+  })
+
+  it('keeps the other numbers the capture carries', () => {
+    expect(withStatus(2)?.followStatus).toBe(2)
+    expect(withStatus(1)?.followStatus).toBe(1)
+    expect(withStatus(3)?.followStatus).toBe(3)
+  })
+
+  it('writes no key and invents no default when the frame states none', () => {
+    const user = withStatus(undefined)
+    expect('followStatus' in (user as object)).toBe(false)
+    expect(user?.followStatus).toBeUndefined()
+
+    // The same at the frame level, on the vendor's own envelope.
+    const chat = framesOf('chat')[0].payload
+    const silent = normalizeFrame(derived(chat, copy => delete copy.data.user.followStatus))
+    expect('followStatus' in silent.comment.user).toBe(false)
+  })
+
+  it('ignores a value that is not a finite number instead of storing it', () => {
+    for (const value of ['2', Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, null, {}, []]) {
+      const user = withStatus(value)
+      expect(user).not.toBeNull()
+      expect('followStatus' in (user as object)).toBe(false)
+    }
+
+    const chat = framesOf('chat')[0].payload
+    const quoted = normalizeFrame(derived(chat, copy => {
+      copy.data.user.followStatus = '2'
+    }))
+    expect('followStatus' in quoted.comment.user).toBe(false)
+  })
+
+  it('keeps the follow status of an enigma-masked identity', () => {
+    const chat = framesOf('chat').find((frame: any) => frame.payload.data.user.enigmaInfo !== undefined).payload
+    const masked = derived(chat, copy => {
+      copy.data.user.enigmaInfo.isEnigmaMaskOn = true
+      copy.data.user.followStatus = 2
+    })
+
+    const { user } = normalizeFrame(masked, { receivedAt: null }).comment
+    expect(user.isAnonymous).toBe(true)
+    expect('followStatus' in user).toBe(true)
+    expect(user.followStatus).toBe(2)
+
+    // And the masked user with no follow status is still a masked user, not a dropped one.
+    const bare = normalizeFrame(derived(masked, copy => delete copy.data.user.followStatus), { receivedAt: null })
+    expect(bare.comment.user.isAnonymous).toBe(true)
+    expect('followStatus' in bare.comment.user).toBe(false)
+  })
+
+  it('reads the capture\'s own zeros and non-zeros, on comments and on the events that name a person', () => {
+    let zeros = 0
+    for (const { frame } of comments()) {
+      const stated = frame.payload.data.user.followStatus
+      const { user } = normalizeFrame(frame.payload, { receivedAt: frame.receivedAt }).comment
+      expect(user.followStatus).toBe(stated)
+      if (stated === 0) zeros += 1
+    }
+    // Every chat frame of the capture states one, and most of them state zero: if zero were read
+    // as absent, this count would be 0 and the assertion above would not even reach it.
+    expect(zeros).toBeGreaterThan(0)
+
+    const named = fixture.frames.filter(
+      (frame: any) => frame.event !== 'chat' && frame.event !== 'roomInfo' && frame.payload.data?.user,
+    )
+    expect(named.length).toBeGreaterThan(0)
+    for (const frame of named) {
+      const value = normalizeFrame(frame.payload, { receivedAt: frame.receivedAt })
+      expect(value.event.user.followStatus).toBe(frame.payload.data.user.followStatus)
+    }
   })
 })
 
