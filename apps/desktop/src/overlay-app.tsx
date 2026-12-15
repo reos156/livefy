@@ -80,11 +80,11 @@ export type OverlayRefusalReason = 'missing' | 'unknown' | 'unreadable'
 export const OVERLAY_REFUSAL_COPY: Record<OverlayRefusalReason, { title: string; detail: string }> = {
   missing: {
     title: 'Esta dirección no trae la llave de la tienda',
-    detail: 'Copiá la dirección del overlay desde Livefy y pegala completa en el programa con el que transmitís, con el token al final. Sin ese token la página no puede mostrar lo que estás ofreciendo.',
+    detail: 'Copiá la dirección para conectar tu programa desde la configuración de tu tienda y pegala completa en el programa con el que transmitís, con el token al final. Sin ese token la página no puede mostrar lo que estás ofreciendo.',
   },
   unknown: {
     title: 'La tienda no reconoce esta llave',
-    detail: 'El token de esta dirección no existe o fue reemplazado, así que la página no va a mostrar ninguna oferta. Copiá de nuevo la dirección del overlay desde la configuración de tu tienda.',
+    detail: 'El token de esta dirección no existe o fue reemplazado, así que la página no va a mostrar ninguna oferta. Copiá de nuevo la dirección para conectar tu programa desde la configuración de tu tienda.',
   },
   unreadable: {
     title: 'No pudimos leer la tienda',

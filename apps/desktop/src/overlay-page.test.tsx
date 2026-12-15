@@ -111,7 +111,11 @@ it('refuses a URL that carries no token, and opens no subscription to say so', (
   expect(shown?.getAttribute('data-reason')).toBe('missing')
   expect(shown?.className).toContain('text-destructive')
   expect(shown?.querySelector('[data-slot="alert-title"]')?.textContent).toContain('no trae la llave de la tienda')
-  expect(shown?.querySelector('[data-slot="alert-description"]')?.textContent).toContain('Copiá la dirección del overlay')
+  const missingDetail = shown?.querySelector('[data-slot="alert-description"]')?.textContent ?? ''
+  expect(missingDetail).toContain('Copiá la dirección para conectar tu programa')
+  // L13, the vocabulary the operator approved: on screen the address is called what the wizard's
+  // section calls it. «overlay» is a technical identifier in the code and the README, never copy.
+  expect(missingDetail).not.toContain('overlay')
   expect(shown?.textContent).toContain('no trae la llave de la tienda')
   // Not the empty state: the operator has a sentence to act on, and no product anywhere.
   expect(piece(container)).toBeNull()
@@ -130,6 +134,7 @@ it('refuses a token the deployment does not know, in words that differ from a mi
   // The same primitive in the three states: one alert, three sentences, never a bespoke box.
   expect(refusal(unknown.container)?.querySelector('[data-slot="alert-title"]')).toBeTruthy()
   expect(unknownText).toContain('no reconoce esta llave')
+  expect(unknownText).not.toContain('overlay')
   expect(piece(unknown.container)).toBeNull()
   // The setup is wrong, so the page says so: this is not the quiet state of a shop offering nothing.
   expect(unknownText).not.toContain(QUIET)
