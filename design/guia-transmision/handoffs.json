@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "chosen": "02-panel-lateral.html",
+  "handoffs": {
+    "02-panel-lateral.html": {
+      "status": "in_progress",
+      "queued": true,
+      "sentAt": "2026-12-15T06:01:46.633Z",
+      "startedAt": "2026-12-15T06:02:26.554Z",
+      "implementedAt": null,
+      "feature": "odd/tasks/guia-transmision.md",
+      "note": "Implementando la dirección elegida: sheet de 400 px sobre el paso 4 con dirección + Copiar, pestañas por camino y pasos en acordeón. Instalando tabs y accordion del registry oficial."
+    }
+  }
+}
