@@ -437,7 +437,7 @@ Pendiente de la firma del operador. Los tests prueban comportamiento, no aparien
 | Configuración · Tienda, paso 4 «Cómo se ve tu live»: «Producto en pantalla» con las cuatro anclas | claro / oscuro | no registrado | Electron dev | pendiente |
 | Configuración · Tienda, paso 4, «Dirección para conectar tu programa»: copiar y generar una nueva | claro / oscuro | no registrado | Electron dev | pendiente |
 | Configuración · Tienda, paso 4 en el alta: las dos secciones, con la posición elegible y la dirección generada al guardar | claro / oscuro | no registrado | Electron dev | pendiente |
-| Configuración · Tienda, paso 4: la fila de entrada y la guía en el `Sheet` de 400 px, con sus dos pestañas, el acordeón y las dos trampas medidas | claro / oscuro | no registrado | Electron dev | pendiente |
+| Configuración · Tienda, paso 4: la fila de entrada y la guía en el `Sheet` de 400 px, con sus dos pestañas, el acordeón y las dos trampas medidas | claro / oscuro | no registrado | Electron dev | aceptado por el operador (issue #101) |
 | Overlay compuesto por LIVE Studio (Link, ajustado al canvas) | oscuro | 1080 × 1920 | encoder real | pendiente |
 | Overlay compuesto por OBS (Browser, 1080 × 1920) | oscuro | 1080 × 1920 | encoder real | pendiente |
 | Overlay sin producto ofrecido | oscuro | 1080 × 1920 | encoder real | pendiente |
