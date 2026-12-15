@@ -1,15 +1,32 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import QRCode from 'qrcode'
 import { cn } from 'cn'
+import { CheckIcon, CopyIcon } from 'lucide-react'
 import { Alert, AlertAction, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { VisualShell } from './components/visual-shell'
+import { OverlayPreview } from './components/overlay-piece'
 import {
+  DEFAULT_OVERLAY_ANCHOR,
+  overlayAnchorCopy,
+  overlayAnchors,
+  type OverlayAnchor,
+} from './lib/overlay-anchors'
+import {
+  OVERLAY_LINK_COPY_ERROR,
+  OVERLAY_LINK_READ_ERROR,
+  OVERLAY_LINK_ROTATE_ERROR,
+  copyOverlayLink,
+  type OverlayLink,
+} from './lib/overlay-url'
+import {
+  OVERLAY_ANCHOR_SAVE_ERROR,
   RECONNECT_ACTION,
   reconnectNotice,
   tiktokConnectionMessage,
@@ -53,11 +70,36 @@ const CHANNEL_HINT = 'La cuenta que transmite el live de esta tienda.'
 // The empty state says why the field matters, because a shop without a channel cannot open
 // its live; the declared one only has to name the datum.
 const CHANNEL_EMPTY_HINT = 'La cuenta que transmite el live de esta tienda, no tu cuenta personal. Sin declararla, el panel del live no puede abrir nada.'
+
 // The reason a connected account that is not the declared one changes nothing.
 const CHANNEL_MISMATCH_REASON = 'Conectaste otra cuenta, así que no guardamos nada. Conectá la cuenta correcta o cambiá el canal declarado.'
 // TikTok can only answer the same QR for its own window (measured: 183 seconds, L34), so the
 // screen polls well inside it and keeps polling on the two transient answers.
 const POLL_INTERVAL_MS = 2500
+
+// S7/T2: the position of the overlay, said the way the chosen direction says it — what the setting is
+// for, and the fact that the streamer fits the source to the canvas instead of dragging the piece.
+const OVERLAY_SECTION_DESCRIPTION = 'Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.'
+const OVERLAY_SECTION_NOTE = 'El producto en pantalla se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.'
+// The two frames the miniature is shown in: the big view where the price is judged, and the row's
+// thumbnail, which only locates. Both are the same 1080 × 1920 drawing scaled by the transform.
+const OVERLAY_PREVIEW_SIZE = { width: 200, height: 356 }
+const OVERLAY_THUMB_SIZE = { width: 44, height: 78 }
+
+// S1/T6: the address the operator pastes into the encoder, said as what it is. It carries the shop's
+// token, so it is a key and not a link to share: whoever holds it sees what this shop is offering in
+// the live, and the only way to annul it is to generate a new one.
+const OVERLAY_LINK_DESCRIPTION = 'Pegá esta dirección como fuente en el programa con el que transmitís el live.'
+const OVERLAY_LINK_WARNING = 'Es una llave: quien tenga esta dirección ve lo que ofrece esta tienda en el live. No la compartas ni la muestres en pantalla.'
+const OVERLAY_LINK_ROTATE_HINT = 'Generar una dirección nueva es la única forma de anular la que ya compartiste.'
+const OVERLAY_LINK_CONFIRM_TITLE = '¿Generar una dirección nueva?'
+const OVERLAY_LINK_CONFIRM_BODY = 'La dirección que ya pegaste en el codificador deja de funcionar y el producto deja de verse en el live hasta que pegues la nueva.'
+// S10: the alta has no shop, so it has no token and no address. The block says when the address will
+// exist instead of painting a field the operator could not paste anywhere yet.
+const OVERLAY_LINK_FIRST_RUN = 'La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.'
+const OVERLAY_LINK_ROTATE = 'Generar una dirección nueva'
+const OVERLAY_LINK_CONFIRM = 'Sí, generar'
+const OVERLAY_LINK_DECLINE = 'Dejarla como está'
 
 // One attempt at connecting the declared channel, as the block paints it. The stored
 // verification is a different fact and lives on the shop: this is only what the last attempt
@@ -195,17 +237,36 @@ const STEPS = [
   { number: 1, label: 'Tu tienda' },
   { number: 2, label: 'Cómo te pagan' },
   { number: 3, label: 'Contacto' },
+  // S10: the two settings of the live got a step of their own, after Contacto, because they are not data
+  // of the shop's identity: while the shop exists each one writes itself when it is chosen, and in the alta
+  // both travel in the save. Being the last step is what makes it the one that saves.
+  { number: 4, label: 'Cómo se ve tu live' },
 ] as const
 
 type Step = (typeof STEPS)[number]['number']
+
+// How many steps there are, read from the array in every place that says it: the sentence, the bar's
+// label, its value and its filled share. Spelling the number is how «de 3» survived a fourth step.
+const STEP_COUNT = STEPS.length
+const LAST_STEP: Step = STEPS[STEP_COUNT - 1].number
 // The step is the only piece of wizard navigation a caller can own. When it lives in the
 // URL, a transient remount re-reads it instead of falling back to the first step.
 export type WizardStep = Step
+
+/**
+ * The step a number names, read from the steps themselves. The route keeps the step in the URL, and a
+ * literal list there is the same drift this screen just paid for: the fourth step would fall back to
+ * the first on every remount.
+ */
+export function isWizardStep(value: number): value is WizardStep {
+  return STEPS.some(item => item.number === value)
+}
 
 const STEP_LEADS: Record<Step, string> = {
   1: 'Cómo te van a encontrar. Elegí lo que mejor describe lo que vendés.',
   2: 'Marcá los medios que aceptás y cargá el dato de cada uno. Al menos uno.',
   3: 'Tu WhatsApp de contacto, para coordinar la entrega.',
+  4: 'Qué ve el seguidor mientras ofrecés un producto. Se puede cambiar cuando quieras; nada de esto es obligatorio.',
 }
 
 type Form = {
@@ -234,6 +295,10 @@ const STEP_FIELDS: Record<Step, Exclude<keyof Form, 'paymentData'>[]> = {
   1: ['name', 'description', 'categorySlugs', 'tiktokHandle'],
   2: ['paymentMethodSlugs'],
   3: ['dialCode', 'whatsappNumber'],
+  // The last step declares no field of the shop's form: both of its settings are their own write while a
+  // shop exists, and the only one that travels in the save — the position, in the alta — is never a
+  // requirement, because the default is a position the operator already chose by not choosing.
+  4: [],
 }
 
 function initialForm(initial: ShopView | null | undefined): Form {
@@ -304,7 +369,12 @@ function validateContact(form: Form, dialCodes: CatalogDialCode[]): Errors {
 function validateStep(step: Step, form: Form, paymentMethods: CatalogPaymentMethod[], dialCodes: CatalogDialCode[]): Errors {
   if (step === 1) return validateStore(form)
   if (step === 2) return validatePayments(form, paymentMethods)
-  return validateContact(form, dialCodes)
+  if (step === 3) return validateContact(form, dialCodes)
+  // S10: the step of the live never blocks. Its two settings are never required — in the edit they write
+  // themselves as they are chosen, and in the alta the position travels in the save with the default the
+  // operator left in place — so entering it with nothing chosen is a shop that stays at «al pie», which is
+  // what the backend and the overlay page read too.
+  return {}
 }
 
 const STEP_COMPLETE_HINT = 'Podés editarlo después.'
@@ -317,7 +387,7 @@ function stepHint(step: Step, form: Form, paymentMethods: CatalogPaymentMethod[]
   return blocking[0] ?? STEP_COMPLETE_HINT
 }
 
-function toInput(form: Form, paymentMethods: CatalogPaymentMethod[]): WizardInput {
+function toInput(form: Form, paymentMethods: CatalogPaymentMethod[], overlayAnchor?: OverlayAnchor): WizardInput {
   return {
     name: form.name.trim(),
     description: form.description.trim(),
@@ -333,27 +403,33 @@ function toInput(form: Form, paymentMethods: CatalogPaymentMethod[]): WizardInpu
     // A shop cannot be saved without a channel, so the wizard never sends an empty one:
     // the mutation still accepts it from other callers, that is the backend's contract.
     tiktokBotHandle: declaredHandle(form.tiktokHandle),
+    // S10: only the alta carries the position, because only the alta has no shop to write it to on its
+    // own. The edit path omits the key, so its save cannot overwrite a setting that owns its own write.
+    ...(overlayAnchor === undefined ? {} : { overlayAnchor }),
   }
 }
 
 function StepProgress({ step }: { step: Step }) {
   const current = STEPS[step - 1]
+  // One sentence, read by the announcement and by both of the bar's labels, so the four places that say
+  // how many steps there are cannot disagree.
+  const position = `Paso ${step} de ${STEP_COUNT} · ${current.label}`
   return <div className="flex flex-col gap-3">
     {/* Announced on every change: the bar alone says nothing to a screen reader. */}
-    <p aria-live="polite" className="text-sm text-muted-foreground">{`Paso ${step} de 3`}</p>
-    {/* One continuous bar whose filled share is the step over three. The value travels as
+    <p aria-live="polite" className="text-sm text-muted-foreground">{`Paso ${step} de ${STEP_COUNT}`}</p>
+    {/* One continuous bar whose filled share is the step over the number of steps. The value travels as
         `aria-valuenow`/`aria-valuetext`, so the progress is announced instead of read from
         the colour, and the label carries the completed/current distinction. */}
     <div
       role="progressbar"
-      aria-label={`Paso ${step} de 3 · ${current.label}`}
-      aria-valuetext={`Paso ${step} de 3 · ${current.label}`}
+      aria-label={position}
+      aria-valuetext={position}
       aria-valuemin={1}
-      aria-valuemax={STEPS.length}
+      aria-valuemax={STEP_COUNT}
       aria-valuenow={step}
       className="h-1.5 w-full overflow-hidden rounded-full bg-border"
     >
-      <div aria-hidden="true" className="h-full rounded-full bg-primary" style={{ width: `${(step / STEPS.length) * 100}%` }} />
+      <div aria-hidden="true" className="h-full rounded-full bg-primary" style={{ width: `${(step / STEP_COUNT) * 100}%` }} />
     </div>
     <ol aria-label="Pasos de la configuración" className="flex gap-2">
       {STEPS.map(item => <li
@@ -365,7 +441,7 @@ function StepProgress({ step }: { step: Step }) {
   </div>
 }
 
-export function ShopWizard({ initial, categories, paymentMethods, dialCodes, step: ownedStep, onStepChange, onCancel, pending = false, error, footer, onSubmit, startChannelConnection, checkChannelConnection }: {
+export function ShopWizard({ initial, categories, paymentMethods, dialCodes, step: ownedStep, onStepChange, onCancel, pending = false, error, footer, onSubmit, startChannelConnection, checkChannelConnection, overlayAnchor, onOverlayAnchorChange, overlayLink, onRotateOverlayLink }: {
   initial?: ShopView | null
   categories: CatalogCategory[]
   paymentMethods: CatalogPaymentMethod[]
@@ -384,6 +460,16 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // outcome the block paints; neither throws past the host.
   startChannelConnection?: () => Promise<ChannelStart>
   checkChannelConnection?: () => Promise<ChannelCheck>
+  // S7/T2: the anchor the shop stored and the write that persists a new one. Same division as the QR
+  // pair — the host owns the backend — and a host without a shop passes no write, because there is nothing
+  // to write the position on yet; S10 makes that the alta, where the choice travels in the save instead.
+  overlayAnchor?: OverlayAnchor
+  onOverlayAnchorChange?: (anchor: OverlayAnchor) => Promise<void>
+  // S1/T6: the address of the overlay page and the only write that changes it. Same division as the
+  // QR pair — the host owns the backend and the shell — and a host without a shop passes neither,
+  // because a first run has no overlay to copy and no token that could be issued.
+  overlayLink?: OverlayLink
+  onRotateOverlayLink?: () => Promise<string>
 }) {
   const [form, setForm] = useState<Form>(() => initialForm(initial))
   const [internalStep, setInternalStep] = useState<Step>(1)
@@ -405,6 +491,21 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // the shop's fact, so it starts from the record; verifying again clears it here, because the
   // owner should not have to reopen the screen to stop reading that they must reconnect.
   const [reconnectRequired, setReconnectRequired] = useState(() => initial?.tiktokReconnectRequired === true)
+  // S7/T2: the position of the overlay. The screen paints the anchor it read and keeps the choice it
+  // just made while the write runs, so the picture follows the click; a refused write puts back the one
+  // that was stored, because a position nobody stored must never be the one on screen.
+  const [anchor, setAnchor] = useState<OverlayAnchor>(() => overlayAnchor ?? DEFAULT_OVERLAY_ANCHOR)
+  const [anchorPending, setAnchorPending] = useState(false)
+  const [anchorError, setAnchorError] = useState<string | null>(null)
+  // S1/T6: the row's own facts. The last copy is reported where the operator looked, and the address
+  // this screen generated is kept apart from the one it read, because a rotation that fails must leave
+  // the previous address on screen — it is still the one that answers.
+  const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle')
+  const [confirmingRotate, setConfirmingRotate] = useState(false)
+  const [rotating, setRotating] = useState(false)
+  const [rotateError, setRotateError] = useState<string | null>(null)
+  const [rotatedUrl, setRotatedUrl] = useState<string | null>(null)
+  const overlayUrl = rotatedUrl ?? (overlayLink?.state === 'ready' ? overlayLink.url : null)
   // The QR on screen, or nothing: the poll and the countdown both hang off it, so one attempt
   // owns exactly one timer of each.
   const waitingScan = channelAttempt.kind === 'waiting' ? channelAttempt.scanUrl : null
@@ -526,7 +627,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
     // app: the owner declared the channel, advanced, saved, and the account block only appeared
     // after reopening the configuration, because the field kept the state it mounted with.
     if (step === 1 && channel.length > 0) setEditingChannel(false)
-    if (step < 3) goTo((step + 1) as Step)
+    if (step < LAST_STEP) goTo((step + 1) as Step)
   }
 
   function back() {
@@ -557,6 +658,13 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
       setChannelAttempt({ kind: 'failed', code: 'tiktok-unavailable', retryable: true })
     }
   }
+
+  // The stored anchor is the truth, so a re-read that answers a different value is the one painted: the
+  // screen never keeps a choice the database does not hold.
+  useEffect(() => {
+    if (overlayAnchor === undefined) return
+    setAnchor(overlayAnchor)
+  }, [overlayAnchor])
 
   // The window is TikTok's own. Past it the same QR can only be answered `expired`, so the
   // screen says so and offers a new one instead of counting below zero.
@@ -625,21 +733,80 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
     }
   }, [waitingScan])
 
+  // Choosing a position is the whole action: it persists at once, without a save button, because it is
+  // its own setting and not part of the shop's form. Until the write answers, the group is closed to a
+  // second choice, so two writes can never race for the same anchor.
+  //
+  // S10: the alta has no shop, so the host passes no write — there is nothing to store the position on
+  // yet. The choice is then the screen's, kept so the save that creates the shop carries it, and no
+  // pending state is claimed for a write that is not happening.
+  async function chooseAnchor(next: OverlayAnchor) {
+    if (anchorPending || next === anchor) return
+    if (!onOverlayAnchorChange) {
+      setAnchor(next)
+      return
+    }
+    const previous = anchor
+    setAnchor(next)
+    setAnchorError(null)
+    setAnchorPending(true)
+    try {
+      await onOverlayAnchorChange(next)
+    } catch {
+      // The sentence says what happened and what still stands: the position did not change.
+      setAnchor(previous)
+      setAnchorError(OVERLAY_ANCHOR_SAVE_ERROR)
+    } finally {
+      setAnchorPending(false)
+    }
+  }
+
+  // Copying is the shell's write, and the answer is reported either way: a copy that silently failed
+  // leaves the operator pasting an old clipboard into the encoder.
+  async function copyLink(url: string) {
+    try {
+      await copyOverlayLink(url)
+      setCopyState('done')
+    } catch {
+      setCopyState('failed')
+    }
+  }
+
+  // A new address is only ever generated from the confirmation: rotating breaks the source already
+  // pasted into the encoder, so it cannot be a single click that looks like the copy beside it.
+  async function regenerateLink() {
+    if (!onRotateOverlayLink || rotating) return
+    setRotating(true)
+    setRotateError(null)
+    try {
+      setRotatedUrl(await onRotateOverlayLink())
+      setCopyState('idle')
+    } catch {
+      setRotateError(OVERLAY_LINK_ROTATE_ERROR)
+    } finally {
+      setRotating(false)
+      setConfirmingRotate(false)
+    }
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending) return
-    const foundByStep: Record<Step, Errors> = {
-      1: validateStore(form),
-      2: validatePayments(form, paymentMethods),
-      3: validateContact(form, dialCodes),
-    }
+    // Every step's verdict, read from the array: the save lives on the last step but it answers for all
+    // of them, so a step that blocks is the one the operator is sent back to.
+    const foundByStep = Object.fromEntries(
+      STEPS.map(item => [item.number, validateStep(item.number, form, paymentMethods, dialCodes)]),
+    ) as Record<Step, Errors>
     setErrors(Object.assign({}, ...Object.values(foundByStep)))
     const blocking = STEPS.find(item => Object.keys(foundByStep[item.number]).length > 0)
     if (blocking) {
       goTo(blocking.number)
       return
     }
-    onSubmit(toInput(form, paymentMethods))
+    // S10: the alta creates the shop, so the position it chose travels in this same write — untouched,
+    // that is «al pie», the value the backend reads for a shop that declared none. Every host that owns
+    // a shop passes the setting's own write instead, and then the key is absent.
+    onSubmit(toInput(form, paymentMethods, onOverlayAnchorChange ? undefined : anchor))
   }
 
   return <VisualShell title="Configurá tu tienda" wide>
@@ -852,6 +1019,195 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
         </FieldSet>
       </FieldGroup>}
 
+      {/* S10/T9: the two settings of the live are a step of their own now — the fourth, after Contacto —
+          because they are not data of the shop's identity: while the shop exists each one writes itself the
+          moment it is chosen, and in the alta the position travels in the save that creates it while only
+          the address is still waiting for a shop. The step therefore declares no field and never blocks;
+          what it does add is the save, because it is now the last one. */}
+      {step === 4 && <FieldGroup>
+        {/* S7/T2: where the piece sits, shown as a picture of the live instead of described in words. The
+            big view and every row's thumbnail are the same 1080 × 1920 drawing scaled by a transform, and
+            the overlay page draws that same component, so the help cannot drift from what the encoder
+            composes. The setting is written the moment it is chosen, so it has no control of its own in
+            the wizard's footer. */}
+        {/* S10: the section is the same in the alta and in the edit. In the alta it has no write of its
+            own — the shop does not exist — so the choice is held and the save carries it. */}
+        <FieldSet data-slot="overlay-anchor-section">
+          <FieldLegend id="overlay-anchor-title">Producto en pantalla</FieldLegend>
+          <FieldDescription>{OVERLAY_SECTION_DESCRIPTION}</FieldDescription>
+          <div className="flex flex-wrap items-start gap-6">
+            <OverlayPreview anchor={anchor} {...OVERLAY_PREVIEW_SIZE} />
+            <RadioGroup
+              aria-labelledby="overlay-anchor-title"
+              value={anchor}
+              onValueChange={value => {
+                // The group offers exactly the four approved anchors; anything else is not a decision
+                // this screen can report.
+                if (!(overlayAnchors as readonly string[]).includes(value)) return
+                void chooseAnchor(value as OverlayAnchor)
+              }}
+              disabled={anchorPending}
+              className="min-w-0 flex-1 basis-64 gap-2.5"
+            >
+              {overlayAnchors.map(value => {
+                const { name, where } = overlayAnchorCopy[value]
+                const selected = value === anchor
+                const nameId = `overlay-anchor-name-${value}`
+                const whereId = `overlay-anchor-where-${value}`
+                return <label
+                  key={value}
+                  data-slot="overlay-anchor-row"
+                  data-anchor={value}
+                  data-selected={selected ? true : undefined}
+                  className={cn(
+                    'flex cursor-pointer items-center gap-3 rounded-md border bg-card p-2.5 pr-3',
+                    selected ? 'border-foreground ring-1 ring-foreground' : 'border-border hover:bg-muted',
+                  )}
+                >
+                  <span data-slot="overlay-anchor-thumb" className="flex-none">
+                    <OverlayPreview anchor={value} frame="thumb" {...OVERLAY_THUMB_SIZE} />
+                  </span>
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span id={nameId} className="text-sm leading-snug font-medium">{name}</span>
+                    <span id={whereId} className="text-xs leading-snug text-muted-foreground">{where}</span>
+                  </span>
+                  {/* The primitive carries the choice, and its name is the position itself while the
+                      sentence under it is the description: the radio is announced as «Al pie», not as
+                      the thumbnail next to it. The check beside it is what makes the choice readable on
+                      a light card, where `--primary` on `--card` is 1.17:1 and lime alone says nothing. */}
+                  <RadioGroupItem
+                    value={value}
+                    aria-labelledby={nameId}
+                    aria-describedby={whereId}
+                    className="ml-auto"
+                  />
+                  {selected && <CheckIcon
+                    data-slot="overlay-anchor-check"
+                    aria-hidden="true"
+                    className="size-4 flex-none text-foreground"
+                  />}
+                </label>
+              })}
+            </RadioGroup>
+          </div>
+          {anchorPending && <p role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+            <Spinner />
+            Guardando…
+          </p>}
+          {anchorError && <Alert role="alert"><AlertDescription>{anchorError}</AlertDescription></Alert>}
+          <p className="border-t pt-4 text-xs leading-normal text-muted-foreground">{OVERLAY_SECTION_NOTE}</p>
+        </FieldSet>
+        {/* S1/T6: the address the operator carries out of the app, next to the position because both are
+            facts of the overlay the shop declares. It is a credential and it is treated as one: the row
+            says what it is, the copy is the shell's write, and a new address is generated only behind a
+            confirmation, because a rotated token silently breaks the source already pasted. */}
+        <FieldSet data-slot="overlay-link-section">
+          <FieldLegend>Dirección para conectar tu programa</FieldLegend>
+          <FieldDescription>{OVERLAY_LINK_DESCRIPTION}</FieldDescription>
+          {/* S10: in the alta the shop does not exist yet, so there is no token and no address to paint. The
+              host passes no rotation action until a shop exists, and the block says when the address will
+              exist instead of showing an empty field nobody could paste into the encoder. */}
+          {onRotateOverlayLink === undefined
+            ? <p role="status" data-slot="overlay-link-generated" className="text-sm text-muted-foreground">{OVERLAY_LINK_FIRST_RUN}</p>
+            : overlayUrl !== null
+            ? <>
+              <Field>
+                <FieldLabel htmlFor="overlay-link-url">Dirección para el codificador</FieldLabel>
+                <div className="flex flex-wrap items-start gap-2">
+                  <Input
+                    id="overlay-link-url"
+                    readOnly
+                    value={overlayUrl}
+                    // A read-only field is a value to carry away, not a form entry: focusing it selects the
+                    // whole address, which is the manual path when the clipboard refuses the copy.
+                    onFocus={event => { event.currentTarget.select() }}
+                    className="font-mono text-xs"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    data-icon="inline-start"
+                    onClick={() => { void copyLink(overlayUrl) }}
+                  >
+                    <CopyIcon data-icon="inline-start" />
+                    Copiar
+                  </Button>
+                </div>
+                {copyState === 'done' && <p
+                  role="status"
+                  data-slot="overlay-link-copied"
+                  className="flex items-center gap-1.5 text-sm text-muted-foreground"
+                >
+                  <CheckIcon aria-hidden="true" className="size-4" />
+                  Copiada
+                </p>}
+              </Field>
+              {copyState === 'failed' && <Alert role="alert">
+                <AlertDescription>{OVERLAY_LINK_COPY_ERROR}</AlertDescription>
+              </Alert>}
+              <p data-slot="overlay-link-warning" className="text-xs leading-normal text-muted-foreground">
+                {OVERLAY_LINK_WARNING}
+              </p>
+              {confirmingRotate
+                ? <Alert>
+                  <AlertTitle>{OVERLAY_LINK_CONFIRM_TITLE}</AlertTitle>
+                  <AlertDescription>{OVERLAY_LINK_CONFIRM_BODY}</AlertDescription>
+                  <AlertAction>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="xs"
+                        disabled={rotating}
+                        onClick={() => setConfirmingRotate(false)}
+                      >{OVERLAY_LINK_DECLINE}</Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        disabled={rotating}
+                        data-icon={rotating ? 'inline-start' : undefined}
+                        onClick={() => { void regenerateLink() }}
+                      >
+                        {rotating && <Spinner data-icon="inline-start" />}
+                        {rotating ? 'Generando…' : OVERLAY_LINK_CONFIRM}
+                      </Button>
+                    </div>
+                  </AlertAction>
+                </Alert>
+                : <>
+                  <p data-slot="overlay-link-rotate-hint" className="text-xs leading-normal text-muted-foreground">
+                    {OVERLAY_LINK_ROTATE_HINT}
+                  </p>
+                  <div>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        setRotateError(null)
+                        setConfirmingRotate(true)
+                      }}
+                    >{OVERLAY_LINK_ROTATE}</Button>
+                  </div>
+                </>}
+              {rotateError && <Alert role="alert"><AlertDescription>{rotateError}</AlertDescription></Alert>}
+            </>
+            // Two states of one read, and neither is an empty field: while the shell has not answered
+            // the row says it is reading, and a read that failed says so and offers nothing to copy. The
+            // failure is the state of this section — it is there from the first paint — so it is announced
+            // as a status: an alert role belongs to the answer of an action the operator just took.
+            : overlayLink?.state === 'failed'
+              ? <Alert role="status"><AlertDescription>{OVERLAY_LINK_READ_ERROR}</AlertDescription></Alert>
+              : <p role="status" className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                {/* The row is what announces the wait; the spinner is the drawing of it, and the
+                    primitive already carries a status role of its own. */}
+                <Spinner aria-hidden="true" />
+                Leyendo la dirección…
+              </p>}
+        </FieldSet>
+      </FieldGroup>}
+
       {step === 2 && <FieldGroup>
         <FieldSet>
           {/* The step lead above already says what this group offers: repeating it here
@@ -962,7 +1318,7 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
             the `type=button` the operator clicked became the `type=submit` of the last step
             mid-dispatch; the browser then ran that node's activation behaviour and submitted
             the form, saving the shop and bouncing to the panel from step 2. */}
-        {step < 3
+        {step < LAST_STEP
           ? <Button key="advance" type="button" onClick={advance}>Continuar</Button>
           : <Button key="save" type="submit" disabled={pending} data-icon={pending ? 'inline-start' : undefined}>
             {pending && <Spinner data-icon="inline-start" />}

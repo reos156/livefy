@@ -25,6 +25,17 @@ const recordVerification = makeFunctionReference<
   null
 >('tiktok:record')
 
+// S10/T9: the alta carries the anchor, and the reads that prove it are the overlay's own — the owner's
+// setting read and the token-gated read the encoder composes. Declared as references because
+// `_generated/api.d.ts` only gains them on a codegen/deploy run, and this change does not deploy.
+const readAnchor = makeFunctionReference<'query', Record<string, never>, { anchor: string }>('overlay:anchor')
+const issueOverlayToken = makeFunctionReference<'mutation', Record<string, never>, { token: string }>('overlay:token')
+const overlayCurrent = makeFunctionReference<
+  'query',
+  { token?: string },
+  { anchor: string; product: unknown }
+>('overlay:current')
+
 const ISSUER = 'https://fixture.clerk.accounts.dev'
 const operator = (subject: string) => ({ issuer: ISSUER, subject, tokenIdentifier: `${ISSUER}|${subject}` })
 const first = operator('user_first')
@@ -660,5 +671,81 @@ describe('the re-read of the connection on the public view (T10)', () => {
     expect(shop?.tiktokReconnectRequired).toBe(false)
     // The proof that just happened is the one the screen paints, with its own date.
     expect(shop?.tiktokVerifiedAt).toBe(CHECKED_AT + 1)
+  })
+})
+
+// O1 (issue #98), S10/T9: the position of the piece is chosen in the same alta that creates the shop,
+// so it travels with the write that creates it instead of waiting for a shop to exist and be edited.
+// The four values are the closed union of `convex/lib/overlay.ts` — the same validator the anchor's own
+// write uses — so a fifth position is refused before anything is stored, never coerced to the foot.
+const anchors = ['footer', 'top-center', 'top-left', 'top-right'] as const
+
+describe('the anchor travels with the alta that creates the shop (S10)', () => {
+  it('persists the anchor the alta chose, and both reads answer it', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+
+    await caller.mutation(completeWizard, { ...wizardInput, overlayAnchor: 'top-center' })
+
+    // The owner's read is what the configuration screen paints when it is opened again.
+    expect(await caller.query(readAnchor, {})).toEqual({ anchor: 'top-center' })
+    // The public read the encoder composes answers the same value: the alta cannot leave the page at
+    // the foot while the shop says otherwise, and it does not need a second write to agree.
+    const { token } = await caller.mutation(issueOverlayToken, {})
+    expect(await t.query(overlayCurrent, { token })).toMatchObject({ anchor: 'top-center', product: null })
+  })
+
+  it.each(anchors)('stores the anchor %s chosen before the shop existed', async anchor => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+
+    await caller.mutation(completeWizard, { ...wizardInput, overlayAnchor: anchor })
+
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].overlayAnchor).toBe(anchor)
+    expect(await caller.query(readAnchor, {})).toEqual({ anchor })
+  })
+
+  it('stores nothing when the alta declares no anchor, which reads as «al pie»', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+
+    await caller.mutation(completeWizard, wizardInput)
+
+    // Absent is silence and not a write: the default is a reading, the same one a shop stored before
+    // the setting existed receives.
+    expect(await caller.query(readAnchor, {})).toEqual({ anchor: 'footer' })
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].overlayAnchor).toBeUndefined()
+  })
+
+  it('refuses an anchor outside the four and creates no shop at all', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+
+    // S7 closes the list: the creation write takes the union and nothing else. A text field here would
+    // let a fifth position in, and the page would have no drawing to compose.
+    await expect(
+      caller.mutation(completeWizard, { ...wizardInput, overlayAnchor: 'bottom-left' as unknown as 'footer' }),
+    ).rejects.toThrow()
+
+    // Nothing was written: the refusal is the argument's, before any row exists.
+    expect(await caller.query(current, {})).toBeNull()
+    expect(await t.run(async ctx => ctx.db.query('shops').collect())).toHaveLength(0)
+  })
+
+  it('leaves the stored anchor alone when a later completion of the wizard omits it', async () => {
+    const t = await seeded()
+    const caller = t.withIdentity(first)
+    await caller.mutation(completeWizard, { ...wizardInput, overlayAnchor: 'top-right' })
+
+    // The edit path writes the position with its own mutation the moment it is chosen, so its save
+    // carries no anchor — and that save must not reset the shop to the default.
+    const edited = await caller.mutation(completeWizard, { ...wizardInput, name: 'Tienda Dos' })
+
+    expect(edited.name).toBe('Tienda Dos')
+    expect(await caller.query(readAnchor, {})).toEqual({ anchor: 'top-right' })
+    const rows = await t.run(async ctx => ctx.db.query('shops').collect())
+    expect(rows[0].overlayAnchor).toBe('top-right')
   })
 })

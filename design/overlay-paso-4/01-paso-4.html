@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>O1 · el overlay como paso 4</title>
+<style>
+  :root{
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --font-sans: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    --live-card: oklch(0.2928 0.0018 106.5092);
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    font-family:var(--font-sans); background:var(--muted); color:var(--foreground);
+    display:flex; gap:40px; padding:52px; align-items:flex-start; width:1360px;
+  }
+  .dock{ width:250px; flex:0 0 250px; display:flex; flex-direction:column; gap:20px; position:sticky; top:52px; }
+  .dock .kicker{ font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-foreground); margin:0; }
+  .dock h1{ font-size:20px; line-height:1.25; font-weight:600; margin:0; }
+  .dock p{ font-size:13px; line-height:1.55; margin:0; color:var(--muted-foreground); }
+  .dock .tradeoff{ border-left:2px solid var(--primary); padding-left:12px; color:var(--foreground); }
+  .dock dl{ margin:0; display:flex; flex-direction:column; gap:9px; font-size:12px; line-height:1.5; }
+  .dock dt{ color:var(--muted-foreground); }
+  .dock dd{ margin:0; }
+  .controls{ display:flex; flex-direction:column; gap:8px; }
+  .controls button{
+    font:inherit; font-size:12px; text-align:left; cursor:pointer; padding:8px 10px;
+    border-radius:calc(var(--radius)*0.6); border:1px solid var(--border);
+    background:transparent; color:var(--foreground);
+  }
+  .controls button[aria-pressed="true"]{ background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); font-weight:600; }
+  .controls button:focus-visible{ outline:2px solid var(--primary); outline-offset:2px; }
+
+  .screen{ width:820px; flex:0 0 820px; }
+  .pagehead{ margin-bottom:18px; }
+  .pagehead .crumb{ font-size:12px; color:var(--muted-foreground); margin:0 0 6px; }
+  .pagehead h2{ font-size:24px; line-height:1.2; font-weight:600; margin:0; }
+
+  /* ---- progreso de pasos ---- */
+  .progress{ margin-bottom:18px; }
+  .progress .count{ font-size:13px; color:var(--muted-foreground); margin:0 0 8px; }
+  .bar{ height:6px; border-radius:999px; background:var(--border); overflow:hidden; }
+  .bar > i{ display:block; height:100%; background:var(--primary); border-radius:999px; }
+  .steps{ display:flex; gap:8px; list-style:none; margin:10px 0 0; padding:0; font-size:12px; }
+  .steps li{ color:var(--muted-foreground); }
+  .steps li[aria-current="step"]{ color:var(--foreground); font-weight:600; }
+  .steps li + li::before{ content:"·"; margin-right:8px; color:var(--border); }
+
+  .card{ background:var(--card); border:1px solid var(--border); border-radius:calc(var(--radius)*1.4); padding:22px; }
+  .legend{ font-size:16px; font-weight:600; margin:0 0 4px; }
+  .lead{ font-size:13px; line-height:1.55; color:var(--muted-foreground); margin:0 0 20px; max-width:60ch; }
+
+  .sub{ font-size:13px; font-weight:600; margin:0 0 4px; }
+  .sublead{ font-size:12.5px; line-height:1.5; color:var(--muted-foreground); margin:0 0 14px; max-width:62ch; }
+  .rule{ height:1px; background:var(--border); margin:22px 0; border:0; }
+
+  /* ---- selector de posición ---- */
+  .picker{ display:flex; gap:20px; align-items:flex-start; }
+  .preview{
+    position:relative; width:168px; height:299px; flex:0 0 168px; border-radius:10px;
+    overflow:hidden; background:#161311; border:1px solid var(--border);
+  }
+  .stage{ position:absolute; left:0; top:0; width:1080px; height:1920px; transform:scale(.15556); transform-origin:top left; }
+  .room{ position:absolute; inset:0; background:
+    radial-gradient(70% 55% at 62% 26%, #5a4231 0%, #2b201a 48%, #14100d 100%),
+    linear-gradient(#1a1512,#0c0a09); }
+  .glow{ position:absolute; left:64%; top:6%; width:340px; height:340px; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,232,190,.55) 0%, rgba(255,214,150,.14) 45%, transparent 72%); filter:blur(6px); }
+  .fig{ position:absolute; left:50%; transform:translateX(-50%); bottom:250px; width:620px; height:1180px; }
+  .table{ position:absolute; left:0; right:0; bottom:0; height:560px;
+    background:linear-gradient(#0f0c0a 0%, #241a14 22%, #171210 100%); }
+  .chrome{ position:absolute; inset:0; }
+  .chip{ position:absolute; left:40px; top:52px; width:300px; height:86px; border-radius:43px; background:rgba(255,255,255,.16); border:2px solid rgba(255,255,255,.45); }
+  .livepill{ position:absolute; right:40px; top:56px; width:120px; height:52px; border-radius:10px; background:rgba(226,40,70,.92); }
+  .raildots{ position:absolute; right:34px; bottom:430px; display:flex; flex-direction:column; gap:34px; }
+  .raildots i{ width:92px; height:92px; border-radius:50%; background:rgba(255,255,255,.2); }
+  .composer{ position:absolute; left:40px; right:40px; bottom:56px; height:96px; border-radius:48px; background:rgba(255,255,255,.14); }
+  .offer{ position:absolute; width:720px; display:flex; border-radius:35px; overflow:hidden;
+    background:var(--live-card); border:1px solid oklch(0.3618 0.0101 106.8928); }
+  .offer .price{ display:flex; flex-direction:column; justify-content:center; gap:4px; padding:26px 30px; background:var(--primary); color:var(--primary-foreground); }
+  .offer .amount{ font-size:62px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums; }
+  .offer .cur{ font-size:20px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; opacity:.75; }
+  .offer .what{ display:flex; flex-direction:column; justify-content:center; gap:8px; padding:26px 32px; }
+  .offer .now{ font-size:18px; letter-spacing:.16em; text-transform:uppercase; font-weight:700; color:oklch(0.7713 0.0169 99.0657); }
+  .offer .nm{ margin:0; font-size:34px; line-height:1.24; font-weight:600; color:oklch(0.9576 0.0027 106.4494); }
+  .offer[data-a="footer"]{ left:48px; bottom:372px; }
+  .offer[data-a="top-center"]{ left:180px; top:264px; }
+  .offer[data-a="top-left"]{ left:48px; top:264px; }
+  .offer[data-a="top-right"]{ left:312px; top:264px; }
+
+  .rows{ display:flex; flex-direction:column; gap:9px; flex:1 1 auto; min-width:0; }
+  .row{ display:flex; gap:10px; align-items:center; cursor:pointer; padding:9px 11px;
+    border-radius:calc(var(--radius)*0.8); border:1px solid var(--border); background:var(--card); }
+  .row input{ position:absolute; opacity:0; pointer-events:none; }
+  .row:hover{ background:var(--muted); }
+  .row[data-sel="on"]{ border-color:var(--foreground); box-shadow:inset 0 0 0 1px var(--foreground); }
+  .row:focus-within{ outline:3px solid var(--ring); outline-offset:2px; }
+  .thumb{ position:relative; width:42px; height:75px; flex:0 0 42px; border-radius:6px; overflow:hidden; background:#161311; }
+  .thumb .stage{ transform:scale(.03889); }
+  .row .texts{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+  .row .nm{ font-size:13px; font-weight:600; }
+  .row .wh{ font-size:11.5px; line-height:1.45; color:var(--muted-foreground); }
+  .row .mark{ margin-left:auto; width:18px; height:18px; flex:0 0 18px; border-radius:50%;
+    border:1.5px solid var(--border); display:grid; place-items:center; font-size:11px; color:var(--card); }
+  .row[data-sel="on"] .mark{ background:var(--foreground); border-color:var(--foreground); }
+  .row[data-sel="on"] .mark::after{ content:"✓"; }
+
+  /* ---- dirección del overlay ---- */
+  .addr{ display:flex; gap:8px; align-items:center; }
+  .addr code{
+    flex:1 1 auto; min-width:0; font-family:ui-monospace, monospace; font-size:12px;
+    padding:9px 11px; border-radius:calc(var(--radius)*0.6); border:1px solid var(--input);
+    background:var(--muted); color:var(--foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .btn{ font:inherit; font-size:12.5px; font-weight:600; padding:9px 14px; cursor:pointer;
+    border-radius:calc(var(--radius)*0.6); border:1px solid var(--border); background:var(--card); color:var(--foreground); }
+  .btn.primary{ background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); }
+  .btn:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
+  .warn{ margin:10px 0 0; font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+  .regenerate{ margin-top:12px; font-size:12px; }
+  .regenerate button{ font:inherit; color:var(--destructive); background:none; border:0; padding:0; cursor:pointer; text-decoration:underline; }
+  .notice{ display:flex; gap:10px; align-items:flex-start; padding:11px 13px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--border); background:var(--muted); font-size:12.5px; line-height:1.5; }
+
+  .footer{ display:flex; align-items:center; justify-content:space-between; gap:16px;
+    margin-top:18px; padding-top:16px; border-top:1px solid var(--border); }
+  .footer .hint{ font-size:12px; color:var(--muted-foreground); }
+  .footer .acts{ display:flex; gap:8px; }
+  .hidden{ display:none !important; }
+</style>
+</head>
+<body>
+
+  <aside class="dock">
+    <p class="kicker">O1 · paso 4</p>
+    <h1>Cómo se ve tu live, como paso 4</h1>
+    <p class="tradeoff">Las dos secciones salen del paso 1 y pasan a un paso propio, después de Contacto. El indicador pasa a «de 4», la barra a 4 tramos y la acción final viaja al último paso.</p>
+    <dl>
+      <dt>Nombre</dt><dd>«Cómo se ve tu live», en la voz de «Tu tienda» y «Cómo te pagan».</dd>
+      <dt>Vocabulario</dt><dd>En pantalla no se dice «overlay»: «Producto en pantalla» y «Dirección para conectar tu programa». En el código y el README sigue siendo <code>overlay</code>, que es el identificador técnico.</dd>
+      <dt>Sin campos obligatorios</dt><dd>El paso 4 nunca bloquea: se puede guardar sin elegir nada, y queda al pie por defecto.</dd>
+      <dt>La acción final</dt><dd>«Guardar tienda» se mueve de Contacto al paso 4, porque ahora es el último.</dd>
+      <dt>Primera vez</dt><dd>Sin tienda guardada no hay dirección que copiar. Alterná el estado abajo.</dd>
+    </dl>
+    <div class="controls">
+      <button id="t-state" aria-pressed="false">Primera vez (sin tienda guardada)</button>
+    </div>
+    <p>El nombre del paso sigue la serie de los otros tres: «Tu tienda», «Cómo te pagan», «Contacto» y este.</p>
+  </aside>
+
+  <div class="screen">
+    <div class="pagehead">
+      <p class="crumb">Configuración · Tienda</p>
+      <h2>Configuración de la tienda</h2>
+    </div>
+
+    <div class="progress">
+      <p class="count">Paso 4 de 4 · Cómo se ve tu live</p>
+      <div class="bar" role="progressbar" aria-label="Paso 4 de 4 · Cómo se ve tu live" aria-valuemin="0" aria-valuemax="4" aria-valuenow="4">
+        <i style="width:100%"></i>
+      </div>
+      <ol class="steps">
+        <li>Tu tienda</li><li>Cómo te pagan</li><li>Contacto</li><li aria-current="step">Cómo se ve tu live</li>
+      </ol>
+    </div>
+
+    <section class="card">
+      <fieldset style="border:0;margin:0;padding:0">
+        <legend class="legend">Cómo se ve tu live</legend>
+        <p class="lead">Qué ve el seguidor mientras ofrecés un producto. Se puede cambiar cuando quieras; nada de esto es obligatorio.</p>
+
+        <h3 class="sub">Producto en pantalla</h3>
+        <p class="sublead">Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores. Las tres posiciones de arriba quedan debajo de la cabecera de TikTok.</p>
+
+        <div class="picker">
+          <div class="preview" id="preview"></div>
+          <div class="rows" role="radiogroup" aria-labelledby="pos-title" id="rows"></div>
+        </div>
+
+        <hr class="rule">
+
+        <h3 class="sub">Dirección para conectar tu programa</h3>
+        <p class="sublead">Es la dirección que pegás en TikTok LIVE Studio (fuente <em>Link</em>) o en OBS (fuente <em>Browser</em>), ajustada al tamaño del video. No se arrastra ni se escala: la posición la decide la elección de arriba.</p>
+
+        <div id="addr-ready">
+          <div class="addr">
+            <code id="url">http://127.0.0.1:4391/overlay?token=9f2c…</code>
+            <button class="btn" id="copy">Copiar</button>
+          </div>
+          <p class="warn">Quien tenga esta dirección ve la oferta de tu tienda y su posición. No la compartas. Si se filtró, generá una nueva: la anterior deja de responder.</p>
+          <p class="regenerate"><button>Generar una dirección nueva</button></p>
+        </div>
+
+        <div id="addr-first" class="notice hidden">
+          <span aria-hidden="true">ⓘ</span>
+          <span>La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.</span>
+        </div>
+      </fieldset>
+
+      <div class="footer">
+        <span class="hint">Podés editarlo después.</span>
+        <div class="acts">
+          <button class="btn">Atrás</button>
+          <button class="btn primary" id="save">Guardar tienda</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+<script>
+  const OPTIONS = [
+    { value:'footer',     name:'Al pie',               where:'Cerca del pulgar, lejos de la cabecera.' },
+    { value:'top-center', name:'Arriba al centro',      where:'Franja alta, sin tapar producto ni cara.' },
+    { value:'top-left',   name:'Arriba a la izquierda', where:'Alineada con el bloque de quien transmite.' },
+    { value:'top-right',  name:'Arriba a la derecha',   where:'La zona de fondo más limpia del live.' }
+  ];
+  let selected = 'footer';
+
+  const stage = (anchor, scaleClass) => `
+    <div class="stage" aria-hidden="true">
+      <div class="room"></div><div class="glow"></div>
+      <svg class="fig" viewBox="0 0 620 1180">
+        <ellipse cx="310" cy="250" rx="150" ry="172" fill="#3b2a20" opacity=".92"></ellipse>
+        <path d="M310 430c-150 0-250 120-268 300-14 138-14 310-14 450h564c0-140 0-312-14-450-18-180-118-300-268-300z" fill="#4a3327" opacity=".92"></path>
+      </svg>
+      <div class="table"></div>
+      <div class="chrome"><div class="chip"></div><div class="livepill"></div>
+        <div class="raildots"><i></i><i></i><i></i></div><div class="composer"></div></div>
+      <div class="offer" data-a="${anchor}">
+        <div class="price"><span class="amount">18.000</span><span class="cur">COP</span></div>
+        <div class="what"><span class="now">Ofreciendo ahora</span><h2 class="nm">Portarretratos chico en resina</h2></div>
+      </div>
+    </div>`;
+
+  const preview = document.getElementById('preview');
+  const rows = document.getElementById('rows');
+
+  rows.innerHTML = OPTIONS.map(o => `
+    <label class="row" data-sel="${o.value === selected ? 'on' : 'off'}" data-value="${o.value}">
+      <input type="radio" name="ancla" value="${o.value}" ${o.value === selected ? 'checked' : ''}>
+      <span class="thumb">${stage(o.value)}</span>
+      <span class="texts"><span class="nm">${o.name}</span><span class="wh">${o.where}</span></span>
+      <span class="mark" aria-hidden="true"></span>
+    </label>`).join('');
+
+  const draw = () => { preview.innerHTML = stage(selected); };
+  draw();
+
+  rows.addEventListener('change', e => {
+    selected = e.target.value;
+    rows.querySelectorAll('.row').forEach(el => { el.dataset.sel = el.dataset.value === selected ? 'on' : 'off'; });
+    draw();
+  });
+
+  const tState = document.getElementById('t-state');
+  tState.addEventListener('click', () => {
+    const first = tState.getAttribute('aria-pressed') !== 'true';
+    tState.setAttribute('aria-pressed', String(first));
+    tState.textContent = first ? 'Editando una tienda existente' : 'Primera vez (sin tienda guardada)';
+    document.getElementById('addr-ready').classList.toggle('hidden', first);
+    document.getElementById('addr-first').classList.toggle('hidden', !first);
+    document.getElementById('save').textContent = first ? 'Guardar tienda' : 'Guardar tienda';
+  });
+
+  document.getElementById('copy').addEventListener('click', e => {
+    const b = e.currentTarget; const before = b.textContent;
+    b.textContent = 'Copiada'; setTimeout(() => { b.textContent = before; }, 1400);
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+{
+  "title": "El overlay como paso 4 de la configuración de la tienda",
+  "brief": "Mover «Posición del overlay» y «Dirección del overlay» del paso 1 a un paso 4 propio, después de Contacto. Consecuencias que el tablero muestra: el indicador pasa a «Paso 4 de 4» con la barra en cuatro tramos, la acción final «Guardar tienda» viaja al último paso, y en la primera vez —sin tienda guardada— no hay dirección que copiar, así que se anuncia que se genera al guardar.",
+  "feature": "odd/tasks/producto-en-el-live.md",
+  "artboards": [
+    {
+      "file": "01-paso-4.html",
+      "title": "Paso 4 — Tu live",
+      "tradeoff": "Un paso propio para lo que es del live y no de la tienda, con el selector de posición y la dirección juntos. Cuesta un cuarto paso en un formulario que ya tenía tres, y mueve la acción final: guardar deja de estar en Contacto. El paso no tiene campos obligatorios, así que nunca bloquea.",
+      "width": 1360,
+      "height": 1180
+    }
+  ]
+}

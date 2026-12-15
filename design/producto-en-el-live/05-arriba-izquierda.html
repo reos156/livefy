@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>O1 · 05 — Etiqueta mínima, arriba a la izquierda</title>
+<style>
+  :root{
+    --background: oklch(0.2679 0.0036 106.6427);
+    --card: oklch(0.2928 0.0018 106.5092);
+    --foreground: oklch(0.9576 0.0027 106.4494);
+    --muted-foreground: oklch(0.7713 0.0169 99.0657);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0.1913 0 0);
+    --border: oklch(0.3618 0.0101 106.8928);
+    --radius: 1rem;
+    --font-sans: 'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    font-family: var(--font-sans);
+    background:#0d0c0b; color: var(--foreground);
+    display:flex; gap:40px; padding:60px; align-items:flex-start; width:1400px;
+  }
+
+  .dock{ width:220px; flex:0 0 220px; display:flex; flex-direction:column; gap:24px; position:sticky; top:60px; }
+  .dock h1{ font-size:20px; line-height:1.25; font-weight:600; margin:0; }
+  .dock p{ font-size:13px; line-height:1.55; margin:0; color:var(--muted-foreground); }
+  .dock .kicker{ font-size:11px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-foreground); }
+  .dock dl{ margin:0; display:flex; flex-direction:column; gap:10px; font-size:12px; line-height:1.5; }
+  .dock dt{ color:var(--muted-foreground); }
+  .dock dd{ margin:0 0 2px; color:var(--foreground); }
+  .dock .tradeoff{ border-left:2px solid var(--primary); padding-left:12px; }
+  .controls{ display:flex; flex-direction:column; gap:8px; }
+  .controls button{
+    font:inherit; font-size:12px; text-align:left; cursor:pointer;
+    padding:8px 10px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--border); background:transparent; color:var(--foreground);
+  }
+  .controls button[aria-pressed="true"]{ background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); font-weight:600; }
+  .controls button:focus-visible{ outline:2px solid var(--primary); outline-offset:2px; }
+
+  .stage{
+    position:relative; width:1080px; height:1920px; flex:0 0 1080px;
+    overflow:hidden; border-radius:8px; background:#161311;
+  }
+
+  .scene{ position:absolute; inset:0; }
+  .scene .room{
+    position:absolute; inset:0;
+    background:
+      radial-gradient(70% 55% at 62% 26%, #5a4231 0%, #2b201a 48%, #14100d 100%),
+      linear-gradient(#1a1512, #0c0a09);
+  }
+  .scene .lamp{
+    position:absolute; left:64%; top:6%; width:340px; height:340px; border-radius:50%;
+    background:radial-gradient(circle, rgba(255,232,190,.55) 0%, rgba(255,214,150,.14) 45%, transparent 72%);
+    filter:blur(6px);
+  }
+  .scene .shelves{
+    position:absolute; left:0; right:0; top:120px; height:520px; opacity:.5;
+    background:repeating-linear-gradient(to bottom, transparent 0 168px, rgba(120,96,74,.32) 168px 176px);
+  }
+  .scene .figure{ position:absolute; left:50%; transform:translateX(-50%); bottom:250px; width:620px; height:1180px; }
+  .scene .table{
+    position:absolute; left:0; right:0; bottom:0; height:560px;
+    background:linear-gradient(#0f0c0a 0%, #241a14 22%, #171210 100%);
+  }
+  .scene .piece{ position:absolute; }
+
+  .tt{ position:absolute; inset:0; color:rgba(255,255,255,.72); }
+  .tt .host{ position:absolute; left:40px; top:52px; display:flex; gap:16px; align-items:center; }
+  .tt .host .av{ width:86px; height:86px; border-radius:50%; background:rgba(255,255,255,.16); border:2px solid rgba(255,255,255,.5); }
+  .tt .host .id{ display:flex; flex-direction:column; gap:6px; }
+  .tt .host .n{ width:210px; height:22px; border-radius:6px; background:rgba(255,255,255,.55); }
+  .tt .live{ position:absolute; right:40px; top:56px; }
+  .tt .live .pill{ padding:6px 14px; border-radius:8px; background:rgba(226,40,70,.9); font-size:22px; font-weight:700; color:#fff; }
+  .tt .rail{ position:absolute; right:34px; bottom:430px; display:flex; flex-direction:column; gap:34px; align-items:center; }
+  .tt .rail .btn{ width:92px; height:92px; border-radius:50%; background:rgba(255,255,255,.18); border:1px solid rgba(255,255,255,.26); }
+  .tt .rail .gift{ width:104px; height:104px; border-radius:50%; background:rgba(255,255,255,.26); }
+  .tt .composer{ position:absolute; left:40px; right:40px; bottom:56px; height:96px; border-radius:48px; background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.2); }
+
+  .zones{ position:absolute; inset:0; display:none; }
+  .stage[data-zones="on"] .zones{ display:block; }
+  .zone{ position:absolute; border:3px dashed rgba(255,120,120,.8); border-radius:10px; }
+  .zone span{
+    position:absolute; left:0; top:-34px; font-size:19px; color:#ffd9d9;
+    background:rgba(90,0,0,.75); padding:3px 10px; border-radius:6px; white-space:nowrap;
+  }
+  .z1{ left:0; right:0; top:0; height:210px; }
+  .z2{ right:0; top:840px; width:150px; height:900px; }
+  .z3{ left:0; right:0; bottom:0; height:230px; }
+
+  /* ---------- LA PIEZA: etiqueta mínima ---------- */
+  .offer{
+    position:absolute; left:48px; top:264px; width:720px;
+    display:none; align-items:stretch;
+    background: var(--card);
+    border:1px solid var(--border);
+    border-radius: calc(var(--radius)*2.2);
+    box-shadow: 0 20px 48px rgba(0,0,0,.5);
+    overflow:hidden;
+  }
+  .stage[data-state="on"] .offer{ display:flex; animation: fade 200ms ease-out both; }
+  @keyframes fade{ from{ opacity:0; } to{ opacity:1; } }
+  @media (prefers-reduced-motion: reduce){ .stage[data-state="on"] .offer{ animation:none; } }
+
+  .offer .price{
+    display:flex; flex-direction:column; justify-content:center; gap:4px;
+    padding:26px 30px;
+    background: var(--primary); color: var(--primary-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+  .offer .amount{ font-size:62px; line-height:1; font-weight:700; letter-spacing:-.03em; }
+  .offer .cur{ font-size:20px; font-weight:600; letter-spacing:.06em; text-transform:uppercase; opacity:.75; }
+
+  .offer .what{ display:flex; flex-direction:column; justify-content:center; gap:8px; padding:26px 32px 26px 30px; min-width:0; }
+  .offer .name{
+    margin:0; font-size:34px; line-height:1.24; font-weight:600; color: var(--foreground);
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden;
+  }
+  .offer .now{
+    font-size:18px; letter-spacing:.16em; text-transform:uppercase; font-weight:700;
+    color: var(--muted-foreground);
+  }
+
+  .empty-note{
+    position:absolute; left:48px; top:264px; width:720px;
+    font-size:22px; line-height:1.5; color:rgba(255,255,255,.55); display:none;
+  }
+  .stage[data-state="off"] .empty-note{ display:block; }
+</style>
+</head>
+<body>
+
+  <aside class="dock">
+    <p class="kicker">O1 · dirección 05</p>
+    <h1>Etiqueta mínima, arriba a la izquierda</h1>
+    <p class="tradeoff">Arriba y a la izquierda, alineada con el bloque del que transmite: la pieza hereda el mismo eje de lectura y se siente parte del live, no un cartel pegado. Es la más discreta de las seis.</p>
+    <dl>
+      <dt>Estructura</dt><dd>Una fila de 720 × 168 px, alineada al margen izquierdo de 48 px.</dd>
+      <dt>Margen</dt><dd>264 px desde arriba, justo debajo del avatar y del nombre.</dd>
+      <dt>Fuerte</dt><dd>El seguidor ya lee ahí: no cambia de eje.</dd>
+      <dt>Débil</dt><dd>Queda cerca del texto del que transmite; con fondo claro detrás pierde fuerza.</dd>
+    </dl>
+    <div class="controls">
+      <button id="t-state" aria-pressed="true">Con producto</button>
+      <button id="t-zones" aria-pressed="false">Ver zonas seguras de TikTok</button>
+    </div>
+    <p>Ojo con la esquina exacta: arriba a la izquierda vive el bloque del que transmite. Por eso la pieza baja a 264 px. Si se pegara al borde, la taparía la interfaz de TikTok.</p>
+  </aside>
+
+  <main class="stage" id="stage" data-state="on" data-zones="off">
+
+    <div class="scene" aria-hidden="true">
+      <div class="room"></div>
+      <div class="lamp"></div>
+      <div class="shelves"></div>
+      <svg class="figure" viewBox="0 0 620 1180" aria-hidden="true">
+        <ellipse cx="310" cy="250" rx="150" ry="172" fill="#3b2a20" opacity=".92"/>
+        <path d="M310 430c-150 0-250 120-268 300-14 138-14 310-14 450h564c0-140 0-312-14-450-18-180-118-300-268-300z" fill="#4a3327" opacity=".92"/>
+        <ellipse cx="252" cy="238" rx="20" ry="12" fill="#161311" opacity=".55"/>
+        <ellipse cx="368" cy="238" rx="20" ry="12" fill="#161311" opacity=".55"/>
+      </svg>
+      <div class="table"></div>
+      <svg class="piece" style="left:120px; bottom:300px;" width="190" height="150" viewBox="0 0 190 150" aria-hidden="true">
+        <ellipse cx="95" cy="140" rx="90" ry="10" fill="#000" opacity=".35"/>
+        <rect x="26" y="40" width="138" height="96" rx="14" fill="#c8692f" opacity=".9"/>
+      </svg>
+      <svg class="piece" style="left:470px; bottom:296px;" width="160" height="160" viewBox="0 0 160 160" aria-hidden="true">
+        <ellipse cx="80" cy="150" rx="72" ry="9" fill="#000" opacity=".35"/>
+        <rect x="22" y="62" width="116" height="82" rx="12" fill="#b8443f" opacity=".88"/>
+      </svg>
+    </div>
+
+    <div class="tt" aria-hidden="true">
+      <div class="host"><div class="av"></div><div class="id"><div class="n"></div></div></div>
+      <div class="live"><div class="pill">LIVE</div></div>
+      <div class="rail"><div class="btn"></div><div class="btn"></div><div class="gift"></div></div>
+      <div class="composer"></div>
+    </div>
+
+    <div class="zones" aria-hidden="true">
+      <div class="zone z1"><span>cabecera del live · 0–210 px</span></div>
+      <div class="zone z2"><span>regalos y me gusta</span></div>
+      <div class="zone z3"><span>barra de comentario · 1690–1920 px</span></div>
+    </div>
+
+    <section class="offer" role="status" aria-live="polite" aria-label="Producto en oferta">
+      <div class="price">
+        <span class="amount">18.000</span>
+        <span class="cur">COP</span>
+      </div>
+      <div class="what">
+        <span class="now">Ofreciendo ahora</span>
+        <h2 class="name">Portarretratos chico en resina</h2>
+      </div>
+    </section>
+
+    <p class="empty-note">Sin producto ofrecido, la página no dibuja nada.</p>
+
+  </main>
+
+<script>
+  const stage = document.getElementById('stage');
+  const bState = document.getElementById('t-state');
+  const bZones = document.getElementById('t-zones');
+  bState.addEventListener('click', () => {
+    const on = stage.dataset.state === 'on';
+    stage.dataset.state = on ? 'off' : 'on';
+    bState.setAttribute('aria-pressed', String(!on));
+    bState.textContent = on ? 'Sin producto' : 'Con producto';
+  });
+  bZones.addEventListener('click', () => {
+    const on = stage.dataset.zones === 'on';
+    stage.dataset.zones = on ? 'off' : 'on';
+    bZones.setAttribute('aria-pressed', String(!on));
+  });
+</script>
+</body>
+</html>

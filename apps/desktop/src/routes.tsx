@@ -3,7 +3,7 @@ import { createRootRoute, createRoute, createRouter, Link, Outlet, useNavigate, 
 import { AppEntry, StoreSurface } from './app-entry'
 import { Panel } from './panel'
 import { CatalogueScreen } from './catalogue'
-import type { WizardStep } from './shop-wizard'
+import { isWizardStep, type WizardStep } from './shop-wizard'
 import { AccessLanding } from './access'
 import { PrivateAccess } from './private-access'
 
@@ -41,7 +41,9 @@ function PrivateApp() {
 // path (`/app`) and the form its own (`/app/store?paso=N`), never component memory alone.
 function storeSearch(search: Record<string, unknown>): { paso: WizardStep } {
   const paso = Number(search.paso)
-  return { paso: paso === 2 || paso === 3 ? paso : 1 }
+  // The steps are asked for, not listed: a fourth step added to the wizard travels in the URL like the
+  // first three, instead of snapping a remount back to the beginning.
+  return { paso: isWizardStep(paso) ? paso : 1 }
 }
 // The browser document keeps Clerk's hash routing while in-app routes live in a
 // memory router that always boots at "/". A private deep link therefore only reaches
