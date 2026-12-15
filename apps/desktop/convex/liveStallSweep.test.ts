@@ -6,6 +6,7 @@ import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
 import { archivePrefixOf } from './lib/liveArchive'
 import { STALL_BATCH, STALL_MS } from './liveStallSweep'
+import { setArchiveOnClose } from './archiveSchedule'
 import type { Id } from './_generated/dataModel'
 
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
@@ -155,6 +156,11 @@ describe('the window and the batch are the spec’s numbers (S1, S4)', () => {
 })
 
 describe('the sweep closes what stopped receiving frames (S1, S2)', () => {
+  // V9 (issue #124): #118's close has to keep enqueueing when the archive switch returns, so the
+  // block runs with it on.
+  beforeEach(() => setArchiveOnClose(true))
+  afterEach(() => setArchiveOnClose(false))
+
   it('closes a transmission silent past the window at its last frame, and enqueues its archive', async () => {
     configureR2()
     const calls = stubBucket()
