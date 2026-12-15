@@ -191,7 +191,7 @@ para escritorio/web ni modificar autenticación por motivos de estilo.
 | Claro/oscuro | `:root` define claro; la clase `.dark` y la variante `dark` activan oscuro. El documento abre en **oscuro** (`class="dark"` en [index.html](index.html)) y el interruptor de la barra superior cambia a claro mientras la ventana vive. No hay selector persistente ni seguimiento automático del sistema. |
 | Tipografía | Geist Variable se importa como recurso local y se aplica en `html`. Asta Sans y JetBrains Mono están declaradas en los tokens del tema, pero no se cargan sus assets; una declaración no prueba uso efectivo de esas fuentes. No añadir solicitudes remotas. |
 | Estructura | [visual-shell.tsx](src/components/visual-shell.tsx): landmark `main`, marca decorativa `L` con `aria-hidden`, título `h1` dentro de CardTitle y contenido en CardContent/`.visual-content`. Conservar jerarquía de encabezados y semántica al componer una pantalla. |
-| Primitivas | Reutilizar los componentes oficiales shadcn Base UI / base-nova instalados en [ui](src/components/ui): Card, Button, Field/Input/Label, Alert y Separator; no recrear controles o paneles paralelos. |
+| Primitivas | Reutilizar los componentes oficiales shadcn Base UI / base-nova instalados en [ui](src/components/ui): Card, Button, Field/Input/Label, Alert y Separator; para un panel lateral, `Sheet`. La guía de transmisión agregó `tabs` y `accordion` del registry oficial en vez de emular pestañas desplegables con CSS propio. No recrear controles o paneles paralelos. |
 | Estados y foco | Los estados dentro del shell usan Alert con `role="status"` (anuncio polite); los errores, Alert destructivo con `role="alert"`. Conservar etiquetas, estados deshabilitados y foco de las primitivas. CSS añade `:focus-visible` a enlaces ordinarios sin `data-slot`; no sustituirlo por un foco global que compita con los controles. |
 
 ### Geometría existente, no certificación de reflow
@@ -362,6 +362,19 @@ dirección todavía no existe, porque necesita una tienda. Por eso el alta dice 
 Sin elección, la tienda se crea con el ancla al pie, que es lo mismo que el backend lee para una tienda
 que nunca declaró ninguna.
 
+El paso 4 es también la entrada de la **guía de transmisión** (`design/guia-transmision/02-panel-lateral.html`):
+una fila bajo «Producto en pantalla» abre un `Sheet` de 400 px **sobre** el paso, sin abandonar la
+configuración ni perder la posición elegida. Adentro del panel viven la dirección de la tienda y su
+Copiar, el aviso de que un live que sale sólo desde el celular no tiene producto en pantalla, las
+pestañas **Desde el celular** (LIVE Studio con Cast) y **Desde la PC** (OBS), y los pasos en acordeón —un
+camino por vez, con cada paso diciendo qué se ve y qué hacer si aparece otra cosa—. Cerrar y volver están
+dentro del panel.
+
+El contenido de la guía vive en [guide-transmission.ts](src/lib/guide-transmission.ts) y el panel en
+[guide-sheet.tsx](src/components/guide-sheet.tsx), para que una regla sobre la copia —la palabra
+«overlay» nunca llega a la pantalla, sobrevive sólo dentro de la dirección técnica— se pueda leer de todo
+el texto, incluidos los pasos que el panel no abrió.
+
 1. En **Configuración · Tienda**, paso 4, sección «Dirección para conectar tu programa», copiar la
    dirección. Lleva la llave de la tienda en la query; el servidor la ignora y nunca la registra. En el
    alta la tienda todavía no existe, así que el bloque dice que la dirección se genera al guardar en
@@ -402,10 +415,15 @@ en el programa de transmisión—. Todas las respuestas van con `no-store` y `no
 
 - **Un live que sale directo desde la app del celular no recibe el overlay.** No hay píxeles
   nuestros en esa imagen. Con el celular casteado a una PC que transmite, sí.
+- **La guía es la que conoce las dos trampas medidas**, no este README: en LIVE Studio el validador de
+  «Añadir enlace» rechaza el literal `127.0.0.1` —no es el esquema, ni el puerto, ni la llave— y acepta un
+  nombre público que resuelve a loopback (`127.0.0.1.nip.io`); y la fuente Link nace en ~302 × 342 px, así
+  que hay que llevarla a 1080 × 1920. En OBS la dirección sirve tal cual.
 - **Cerrar Livefy corta el overlay**: el servidor muere con la app, y en Windows el cierre del panel
   cierra la app. Durante un live, la app es parte de la cadena de transmisión.
-- **Que la fuente Link de LIVE Studio respete fondo alfa no está documentado.** Si no lo respeta, el
-  overlay pinta su propio fondo en lugar de flotar; eso se resuelve en el diseño, no con `z-index`.
+- **La fuente Link de LIVE Studio respeta el fondo alfa —medido, no documentado por TikTok—**: en la
+  versión 1.41.2 la pieza flota sobre el video, sin rectángulo. Si una versión futura deja de respetarlo,
+  el overlay pinta su propio fondo; eso se resuelve en el diseño, no con `z-index`.
 - Un FIFO escrito dentro de `dist/assets` colgaría una petición; requiere acceso local de escritura
   y no sirve datos. Queda registrado en el código y sin arreglar.
 
@@ -419,6 +437,7 @@ Pendiente de la firma del operador. Los tests prueban comportamiento, no aparien
 | Configuración · Tienda, paso 4 «Cómo se ve tu live»: «Producto en pantalla» con las cuatro anclas | claro / oscuro | no registrado | Electron dev | pendiente |
 | Configuración · Tienda, paso 4, «Dirección para conectar tu programa»: copiar y generar una nueva | claro / oscuro | no registrado | Electron dev | pendiente |
 | Configuración · Tienda, paso 4 en el alta: las dos secciones, con la posición elegible y la dirección generada al guardar | claro / oscuro | no registrado | Electron dev | pendiente |
+| Configuración · Tienda, paso 4: la fila de entrada y la guía en el `Sheet` de 400 px, con sus dos pestañas, el acordeón y las dos trampas medidas | claro / oscuro | no registrado | Electron dev | pendiente |
 | Overlay compuesto por LIVE Studio (Link, ajustado al canvas) | oscuro | 1080 × 1920 | encoder real | pendiente |
 | Overlay compuesto por OBS (Browser, 1080 × 1920) | oscuro | 1080 × 1920 | encoder real | pendiente |
 | Overlay sin producto ofrecido | oscuro | 1080 × 1920 | encoder real | pendiente |
