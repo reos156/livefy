@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>01 · Pasos numerados, los dos caminos en paralelo</title>
+<style>
+  /* Tokens: copiados verbatim de apps/desktop/src/theme.css (:root, tema claro). Ningún otro color. */
+  :root{
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --card-foreground: oklch(0.2850 0 0);
+    --popover: oklch(1.0000 0 0);
+    --popover-foreground: oklch(0.2850 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --secondary-foreground: oklch(0.2850 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --warning: oklch(0.5500 0.1400 70.0000);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --shadow-md: 0px 8px 20px 0px hsl(0 0% 0% / 0.12), 0px 2px 4px -1px hsl(0 0% 0% / 0.12);
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    width:1080px; background:var(--background); color:var(--foreground);
+    font-family:'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size:13px; line-height:1.5;
+  }
+  :focus-visible{ outline:3px solid var(--ring); outline-offset:2px; }
+  h1,h2,h3,h4,p,ol,ul,dl,dd,dt,figure{ margin:0; }
+  ol,ul{ padding:0; list-style:none; }
+  code{ font-family:ui-monospace, monospace; }
+
+  /* ---------- franja de la dirección (anotación, no producto) ---------- */
+  .annot{ padding:22px 26px 18px; display:flex; flex-direction:column; gap:7px; }
+  .annot .kicker{ font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-foreground); font-weight:600; }
+  .annot h1{ font-size:18px; font-weight:600; line-height:1.25; }
+  .annot .tradeoff{ border-left:2px solid var(--primary); padding-left:11px; font-size:12.5px; line-height:1.55; max-width:86ch; }
+  .annot .meta{ font-size:11.5px; color:var(--muted-foreground); max-width:92ch; }
+
+  /* ---------- marco de pantalla ---------- */
+  .screen{ margin:0 26px; border:1px solid var(--border); border-radius:14px; overflow:hidden; box-shadow:var(--shadow-md); }
+  .caption{ display:flex; align-items:baseline; gap:8px; padding:16px 26px 8px; }
+  .caption b{ font-size:11.5px; font-weight:600; }
+  .caption span{ font-size:11.5px; color:var(--muted-foreground); }
+  .gap{ height:8px; }
+  .end{ height:26px; }
+
+  /* ---------- shell de Livefy (visual-shell) ---------- */
+  .shell{ background:var(--muted); padding:22px 20px 24px; display:flex; justify-content:center; }
+  .vcard{
+    width:100%; max-width:64rem; background:var(--card); color:var(--card-foreground);
+    border-radius:calc(var(--radius)*1.4); padding:16px 18px 18px;
+    box-shadow:0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    display:flex; flex-direction:column; gap:16px;
+  }
+  .vhead{ display:flex; align-items:center; gap:14px; }
+  .mark{
+    display:grid; place-items:center; width:44px; height:44px; border-radius:calc(var(--radius)*0.6);
+    background:var(--primary); color:var(--primary-foreground); font-size:20px; font-weight:700; flex:none;
+  }
+  .vhead h1{ font-size:16px; font-weight:500; line-height:1.3; }
+
+  /* ---------- progreso del asistente ---------- */
+  .progress{ display:flex; flex-direction:column; gap:7px; }
+  .progress .count{ font-size:13px; color:var(--muted-foreground); }
+  .bar{ height:4px; border-radius:999px; background:color-mix(in oklab, var(--border) 70%, var(--card)); overflow:hidden; }
+  .bar > i{ display:block; height:100%; background:var(--primary); border-radius:999px; }
+  .steps{ display:flex; gap:8px; font-size:11.5px; color:var(--muted-foreground); flex-wrap:wrap; }
+  .steps li[aria-current="step"]{ color:var(--foreground); font-weight:600; }
+  .steps li + li::before{ content:"·"; margin-right:8px; }
+  .steptitle{ display:flex; flex-direction:column; gap:3px; }
+  .steptitle h2{ font-size:17px; font-weight:600; }
+  .steptitle p{ font-size:12.5px; color:var(--muted-foreground); }
+
+  /* ---------- campos del paso 4 ---------- */
+  fieldset{ border:0; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }
+  legend{ padding:0; font-size:14.5px; font-weight:600; }
+  .fdesc{ font-size:12.5px; color:var(--muted-foreground); }
+  .picker{ display:flex; gap:20px; align-items:flex-start; }
+  .preview{
+    position:relative; width:200px; height:356px; flex:none; border-radius:9px; overflow:hidden;
+    background:var(--foreground); border:1px solid var(--border);
+  }
+  .preview .live{
+    position:absolute; inset:0;
+    background:
+      radial-gradient(70% 46% at 50% 30%, color-mix(in oklab, var(--card) 42%, transparent) 0%, transparent 70%),
+      linear-gradient(color-mix(in oklab, var(--foreground) 88%, var(--card)), var(--foreground));
+  }
+  .preview .chrome{ position:absolute; inset:0; }
+  .preview .chrome i{ position:absolute; background:color-mix(in oklab, var(--card) 22%, transparent); border-radius:999px; }
+  .preview .chrome .a{ left:10px; top:14px; width:64px; height:18px; }
+  .preview .chrome .b{ right:10px; top:15px; width:26px; height:14px; border-radius:4px; background:color-mix(in oklab, var(--destructive) 70%, transparent); }
+  .preview .chrome .c{ left:10px; right:10px; bottom:12px; height:22px; }
+  .preview .chrome .d{ right:9px; bottom:52px; width:18px; height:18px; }
+  .piece{ position:absolute; background:var(--card); border-radius:8px; display:flex; overflow:hidden; box-shadow:var(--shadow-md); }
+  .piece .p{ display:flex; flex-direction:column; justify-content:center; padding:5px 8px; background:var(--primary); color:var(--primary-foreground); }
+  .piece .p b{ font-size:13px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums; }
+  .piece .p span{ font-size:6.5px; letter-spacing:.08em; font-weight:700; }
+  .piece .w{ display:flex; flex-direction:column; justify-content:center; gap:2px; padding:5px 8px; }
+  .piece .w em{ font-size:6.5px; letter-spacing:.1em; text-transform:uppercase; font-style:normal; color:var(--muted-foreground); font-weight:700; }
+  .piece .w b{ font-size:8.5px; line-height:1.15; font-weight:600; }
+  .preview .piece{ left:12px; right:12px; bottom:44px; }
+
+  .rows{ display:flex; flex-wrap:wrap; gap:9px; flex:1 1 300px; min-width:0; }
+  .row{
+    display:flex; align-items:center; gap:9px; flex:1 1 250px; min-width:0; padding:8px 10px;
+    border-radius:calc(var(--radius)*0.8); border:1px solid var(--border); background:var(--card);
+  }
+  .row[data-sel] { border-color:var(--foreground); box-shadow:inset 0 0 0 1px var(--foreground); }
+  .thumb{
+    position:relative; width:38px; height:68px; flex:none; border-radius:5px; overflow:hidden;
+    background:var(--foreground); border:1px solid var(--border);
+  }
+  .thumb .tl{ position:absolute; inset:0; background:linear-gradient(color-mix(in oklab, var(--foreground) 86%, var(--card)), var(--foreground)); }
+  .thumb .tp{ position:absolute; left:3px; right:3px; height:9px; border-radius:2px; background:var(--card); }
+  .thumb .tp[data-a="footer"]{ bottom:9px; }
+  .thumb .tp[data-a="top-center"]{ top:11px; }
+  .thumb .tp[data-a="top-left"]{ top:11px; right:12px; }
+  .thumb .tp[data-a="top-right"]{ top:11px; left:12px; }
+  .row .txt{ display:flex; flex-direction:column; gap:1px; min-width:0; flex:1 1 auto; }
+  .row .nm{ font-size:12.5px; font-weight:500; }
+  .row .wh{ font-size:11px; line-height:1.4; color:var(--muted-foreground); }
+  .row .radio{ width:14px; height:14px; flex:none; border-radius:50%; border:1px solid var(--muted-foreground); }
+  .row[data-sel] .radio{ border-color:var(--foreground); background:var(--foreground); box-shadow:inset 0 0 0 3px var(--card); }
+  .row .check{ width:14px; height:14px; flex:none; color:var(--foreground); }
+
+  .fnote{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); border-top:1px solid var(--border); padding-top:11px; }
+
+  .addr{ display:flex; gap:8px; align-items:center; }
+  .addr code{
+    flex:1 1 auto; min-width:0; font-size:11.5px; padding:8px 10px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--input); background:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .addr .warn{ font-size:11.5px; color:var(--muted-foreground); }
+  .warnline{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+  .regenerate{ font-size:11.5px; text-decoration:underline; color:var(--muted-foreground); }
+
+  /* ---------- la entrada a la guía ---------- */
+  .entry{
+    position:relative; display:flex; align-items:center; gap:12px; padding:12px 13px;
+    border:1px solid var(--border); border-radius:calc(var(--radius)*0.8); background:var(--muted);
+  }
+  .entry .ic{ width:30px; height:30px; flex:none; border-radius:999px; display:grid; place-items:center;
+    border:1px solid var(--border); background:var(--card); color:var(--foreground); }
+  .entry .ic svg{ width:15px; height:15px; }
+  .entry .txt{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+  .entry .txt b{ font-size:12.5px; font-weight:600; }
+  .entry .txt span{ font-size:11.5px; line-height:1.45; color:var(--muted-foreground); }
+  .entry .annot-tag{
+    position:absolute; right:0; top:-9px; font-size:9.5px; letter-spacing:.09em; text-transform:uppercase;
+    font-weight:600; color:var(--muted-foreground); background:var(--card); padding:1px 7px;
+    border:1px dashed var(--border); border-radius:999px;
+  }
+
+  button{ font:inherit; cursor:pointer; }
+  .btn{
+    display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 10px;
+    border-radius:calc(var(--radius)*0.6); border:1px solid transparent; font-size:12.5px; font-weight:500;
+    background:var(--primary); color:var(--primary-foreground); white-space:nowrap;
+  }
+  .btn svg{ width:14px; height:14px; }
+  .btn.outline{ background:var(--card); border-color:var(--border); color:var(--foreground); }
+  .btn.ghost{ background:transparent; border-color:transparent; color:var(--muted-foreground); }
+  .btn.sm{ height:28px; font-size:12px; }
+  .foot{ display:flex; align-items:center; justify-content:space-between; gap:14px; border-top:1px solid var(--border); padding-top:14px; }
+  .foot .hint{ font-size:12px; color:var(--muted-foreground); }
+  .foot .acts{ display:flex; gap:8px; }
+
+  /* ---------- la guía ---------- */
+  .gpage{ display:flex; flex-direction:column; gap:16px; }
+  .ghead{ display:flex; flex-direction:column; gap:6px; }
+  .back{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted-foreground); background:none; border:0; padding:0; }
+  .back svg{ width:13px; height:13px; }
+  .ghead .crumb{ font-size:11.5px; color:var(--muted-foreground); }
+  .ghead h2{ font-size:21px; font-weight:600; line-height:1.2; }
+  .ghead .lead{ font-size:12.5px; line-height:1.55; color:var(--muted-foreground); max-width:78ch; }
+
+  .alert{
+    display:flex; gap:10px; padding:11px 13px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid color-mix(in oklab, var(--warning) 40%, transparent);
+    background:color-mix(in oklab, var(--warning) 10%, var(--card)); color:var(--warning);
+  }
+  .alert svg{ width:16px; height:16px; flex:none; margin-top:1px; }
+  .alert .t{ display:block; font-size:12.5px; font-weight:600; line-height:1.4; color:var(--foreground); }
+  .alert .d{ display:block; font-size:12px; line-height:1.5; margin-top:3px; color:var(--muted-foreground); }
+
+  .paths{ display:grid; grid-template-columns:1fr 1fr; }
+  .path{ padding:0 0 0 0; }
+  .path + .path{ border-left:1px solid var(--border); padding-left:18px; }
+  .path:first-child{ padding-right:18px; }
+  .path .kick{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; color:var(--muted-foreground); }
+  .path h3{ font-size:15px; font-weight:600; margin-top:3px; }
+  .path .psub{ font-size:11.5px; line-height:1.45; color:var(--muted-foreground); margin-top:2px; }
+
+  .gs{ display:flex; flex-direction:column; gap:14px; margin-top:14px; }
+  .gs li{ display:grid; grid-template-columns:20px 1fr; gap:9px; align-items:start; }
+  .gs .num{
+    width:20px; height:20px; border-radius:999px; display:grid; place-items:center;
+    border:1px solid var(--border); background:var(--muted); color:var(--muted-foreground);
+    font-size:10.5px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:1px;
+  }
+  .gs h4{ font-size:12.5px; font-weight:600; line-height:1.35; display:flex; align-items:center; gap:6px; flex-wrap:wrap; }
+  .gs .see{ font-size:12px; line-height:1.5; margin-top:2px; }
+  .gs .see b{ font-weight:600; }
+  .badge{
+    display:inline-flex; align-items:center; height:17px; padding:0 6px; border-radius:999px;
+    border:1px solid var(--border); font-size:9.5px; letter-spacing:.06em; text-transform:uppercase;
+    font-weight:600; color:var(--muted-foreground); background:var(--card);
+  }
+  .alt{
+    margin-top:7px; border-left:2px solid var(--border); padding-left:9px;
+    display:flex; flex-direction:column; gap:3px;
+  }
+  .alt .lbl{ font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; font-weight:600; color:var(--foreground); }
+  .alt .tx{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+  .alt .tx b{ color:var(--foreground); font-weight:600; }
+  .alt code{ font-size:11px; color:var(--foreground); background:var(--muted); padding:1px 4px; border-radius:4px; }
+  .alt ul{ display:flex; flex-direction:column; gap:2px; font-size:11.5px; color:var(--muted-foreground); }
+  .alt ul li::before{ content:"· "; }
+  .xref{ margin-top:15px; border-top:1px solid var(--border); padding-top:11px; font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+  .xref b{ color:var(--foreground); font-weight:600; }
+
+  /* mock del diálogo ajeno: grises del token, nunca una captura falsa */
+  .mock{ margin-top:8px; border:1px solid var(--border); border-radius:9px; overflow:hidden; background:var(--card); }
+  .mock .bar{ display:flex; align-items:center; gap:6px; padding:6px 9px; background:var(--muted); border-bottom:1px solid var(--border); font-size:10px; color:var(--muted-foreground); }
+  .mock .bar i{ width:6px; height:6px; border-radius:50%; background:var(--border); }
+  .mock .body{ padding:9px; display:flex; flex-direction:column; gap:6px; }
+  .mock .fld{ display:flex; gap:5px; }
+  .mock .fld .in{ flex:1 1 auto; height:22px; border-radius:5px; border:1px solid var(--input); padding:0 6px; display:flex; align-items:center; font-family:ui-monospace, monospace; font-size:9.5px; color:var(--muted-foreground); overflow:hidden; white-space:nowrap; }
+  .mock .fld .bt{ height:22px; padding:0 8px; border-radius:5px; border:1px solid var(--border); display:flex; align-items:center; font-size:9.5px; color:var(--foreground); background:var(--card); white-space:nowrap; }
+  .mock .err{ font-size:10.5px; color:var(--destructive); }
+  .mock .fix{ font-family:ui-monospace, monospace; font-size:9.5px; color:var(--foreground); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .mock .ok{ font-size:10.5px; color:var(--muted-foreground); }
+
+  /* esquema del tamaño de la fuente */
+  .sizes{ display:flex; gap:10px; margin-top:8px; align-items:flex-end; }
+  .sizes figure{ display:flex; flex-direction:column; gap:4px; }
+  .frame1080{ position:relative; width:56px; height:100px; border:1px dashed var(--border); border-radius:3px; background:var(--muted); }
+  .frame1080 .src{ position:absolute; background:var(--foreground); border-radius:1px; }
+  .sizes .src[data-a="born"]{ left:0; top:0; width:16px; height:18px; }
+  .sizes .src[data-a="fitted"]{ inset:0; border-radius:3px; }
+  .sizes figcaption{ font-size:10px; color:var(--muted-foreground); line-height:1.35; }
+  .sizes figcaption b{ display:block; color:var(--foreground); font-weight:600; font-size:10.5px; }
+
+  .limits{ border-top:1px solid var(--border); padding-top:14px; display:flex; flex-direction:column; gap:9px; }
+  .limits h3{ font-size:14px; font-weight:600; }
+  .limits .lsub{ font-size:11.5px; color:var(--muted-foreground); }
+  .limits dl{ display:grid; grid-template-columns:1fr 1fr; gap:9px 20px; }
+  .limits dt{ font-size:12px; font-weight:600; }
+  .limits dd{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+
+  .gfoot{ display:flex; align-items:center; justify-content:space-between; gap:14px; border-top:1px solid var(--border); padding-top:13px; }
+</style>
+</head>
+<body>
+
+<div class="annot">
+  <p class="kicker">Dirección 01 · guía de transmisión</p>
+  <h1>Pasos numerados, los dos caminos en paralelo</h1>
+  <p class="tradeoff">Una pantalla propia con dos columnas del mismo largo: el camino del celular y el de la PC, los dos abiertos, cada paso con lo que se ve y su «si ves otra cosa». Nada se pregunta antes de la primera instrucción.</p>
+  <p class="meta">Cuesta altura: son dos procedimientos completos en un solo scroll, y dos series de números iguales invitan a leer la columna que no es. Primero la entrada en el paso 4, abajo la guía completa.</p>
+</div>
+
+<div class="caption"><b>Paso 4 · la entrada</b><span>«Paso 4 de 4» sigue intacto: la guía es una salida, no un paso más.</span></div>
+
+<section class="screen" aria-label="Paso 4 de la configuración de la tienda">
+  <div class="shell">
+    <div class="vcard">
+      <div class="vhead"><span class="mark" aria-hidden="true">L</span><h1>Configurá tu tienda</h1></div>
+
+      <div class="progress">
+        <p class="count">Paso 4 de 4</p>
+        <div class="bar" role="progressbar" aria-label="Paso 4 de 4" aria-valuemin="0" aria-valuemax="4" aria-valuenow="4"><i style="width:100%"></i></div>
+        <ol class="steps" aria-label="Pasos de la configuración">
+          <li>Tu tienda</li><li>Cómo te pagan</li><li>Contacto</li><li aria-current="step">Cómo se ve tu live</li>
+        </ol>
+      </div>
+
+      <div class="steptitle">
+        <h2>Cómo se ve tu live</h2>
+        <p>El producto que ofrecés, sobre el video que ven tus seguidores. Nada de este paso es obligatorio.</p>
+      </div>
+
+      <fieldset>
+        <legend>Producto en pantalla</legend>
+        <p class="fdesc">Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.</p>
+        <div class="picker">
+          <div class="preview" role="img" aria-label="Vista previa del live con el producto al pie">
+            <div class="live"></div>
+            <div class="chrome"><i class="a"></i><i class="b"></i><i class="d"></i><i class="c"></i></div>
+            <div class="piece"><span class="p"><b>18.000</b><span>COP</span></span><span class="w"><em>Ofreciendo ahora</em><b>Portarretratos chico en resina</b></span></div>
+          </div>
+          <div class="rows">
+            <div class="row" data-sel><span class="thumb"><span class="tl"></span><span class="tp" data-a="footer"></span></span><span class="txt"><span class="nm">Al pie</span><span class="wh">Cerca del pulgar, lejos de la cabecera.</span></span><span class="radio"></span><svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></div>
+            <div class="row"><span class="thumb"><span class="tl"></span><span class="tp" data-a="top-center"></span></span><span class="txt"><span class="nm">Arriba al centro</span><span class="wh">Franja alta, sin tapar producto ni cara.</span></span><span class="radio"></span></div>
+            <div class="row"><span class="thumb"><span class="tl"></span><span class="tp" data-a="top-left"></span></span><span class="txt"><span class="nm">Arriba a la izquierda</span><span class="wh">Alineada con el bloque de quien transmite.</span></span><span class="radio"></span></div>
+            <div class="row"><span class="thumb"><span class="tl"></span><span class="tp" data-a="top-right"></span></span><span class="txt"><span class="nm">Arriba a la derecha</span><span class="wh">La zona de fondo más limpia del live.</span></span><span class="radio"></span></div>
+          </div>
+        </div>
+        <p class="fnote">El producto en pantalla se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dirección para conectar tu programa</legend>
+        <p class="fdesc">Pegá esta dirección como fuente en el programa con el que transmitís el live.</p>
+        <div class="addr">
+          <code>http://127.0.0.1:4391/overlay?token=9f2c…</code>
+          <button class="btn outline sm" type="button">Copiar</button>
+        </div>
+        <p class="warnline">Es una llave: quien tenga esta dirección ve lo que ofrece esta tienda en el live. No la compartas ni la muestres en pantalla.</p>
+        <p class="regenerate">Generar una dirección nueva</p>
+      </fieldset>
+
+      <div class="entry">
+        <span class="annot-tag">La entrada</span>
+        <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+        <span class="txt">
+          <b>¿No sabés cómo conectar el producto en pantalla?</b>
+          <span>La guía de transmisión muestra los dos caminos, según la cámara con la que transmitís, y qué hacer si tu programa muestra otra cosa.</span>
+        </span>
+        <button class="btn outline sm" type="button" style="margin-left:auto">
+          Abrir la guía de transmisión
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+        </button>
+      </div>
+
+      <div class="foot">
+        <span class="hint">Podés editarlo después: los dos ajustes se guardan solos.</span>
+        <div class="acts">
+          <button class="btn ghost" type="button">Atrás</button>
+          <button class="btn" type="button">Guardar tienda</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="gap"></div>
+
+<div class="caption"><b>La guía, a pantalla completa</b><span>Se vuelve al paso 4 con «Volver al paso 4»: nunca se sale de la app.</span></div>
+
+<section class="screen" aria-label="Guía de transmisión">
+  <div class="shell">
+    <div class="vcard">
+      <div class="vhead"><span class="mark" aria-hidden="true">L</span><h1>Configurá tu tienda</h1></div>
+
+      <div class="gpage">
+        <div class="ghead">
+          <button class="back" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+            Volver al paso 4
+          </button>
+          <p class="crumb">Configuración de la tienda · Paso 4 · Cómo se ve tu live</p>
+          <h2>Guía de transmisión</h2>
+          <p class="lead">El producto en pantalla se ve en el live cuando la transmisión sale de una PC. Cuál es tu camino lo decide con qué cámara transmitís.</p>
+        </div>
+
+        <div class="alert" role="note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+          <span>
+            <span class="t">Si transmitís sólo desde el celular, sin una PC que codifique, no hay producto en pantalla.</span>
+            <span class="d">El producto lo compone el programa de la PC, no el celular. El live sale igual; lo que no aparece es la oferta de tu tienda. Es el único caso en el que esta guía no tiene nada que conectar.</span>
+          </span>
+        </div>
+
+        <div class="paths">
+          <section class="path" aria-labelledby="path-a">
+            <p class="kick">Camino A</p>
+            <h3 id="path-a">Transmitís con el celular</h3>
+            <p class="psub">La cámara es el celular y la PC arma la transmisión: ahí se pega la dirección de tu tienda.</p>
+
+            <ol class="gs">
+              <li>
+                <span class="num" aria-hidden="true">1</span>
+                <div>
+                  <h4>Transmití con la cuenta de la tienda</h4>
+                  <p class="see">Entrá a TikTok con la cuenta que transmite el live de la tienda. El acceso LIVE aparece en el perfil cuando la cuenta lo tiene.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el perfil no ofrece iniciar un LIVE, la cuenta todavía no tiene el acceso: TikTok lo habilita por su cuenta y no se destraba desde acá.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">2</span>
+                <div>
+                  <h4>Instalá TikTok LIVE Studio en la PC</h4>
+                  <p class="see">Es el programa que arma la transmisión. Instalalo en la PC y entrá con la misma cuenta que va a transmitir.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el instalador te pide una cuenta que no es la de la tienda, salí y volvé a entrar con la tuya: el live tiene que salir de la cuenta que la tienda declara.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">3</span>
+                <div>
+                  <h4>Traé la cámara del celular por Cast</h4>
+                  <p class="see">En LIVE Studio agregá el celular por <b>Cast</b>. Con iPhone es duplicación de pantalla; con Android se conecta desde la app de TikTok.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el celular no aparece en Cast, revisá que la PC y el celular estén en la misma red. Un firewall que frena LIVE Studio se ve exactamente igual: la lista queda vacía.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">4</span>
+                <div>
+                  <h4>Agregá una fuente Link con la dirección de tu tienda <span class="badge">Medido</span></h4>
+                  <p class="see">Copiá la dirección del paso 4 y en LIVE Studio agregá una fuente <b>Link</b> con <b>Añadir enlace</b>.</p>
+                  <div class="alt">
+                    <p class="lbl">Si ves otra cosa</p>
+                    <p class="tx">Si te dice <b>«Introduce una URL válida»</b>, no es tu token ni la página: el programa rechaza la dirección que empieza con <code>127.0.0.1</code>. Cambiá esa parte por <code>127.0.0.1.nip.io</code> y volvé a pegar.</p>
+                    <div class="mock">
+                      <div class="bar"><i></i><i></i><i></i><span>LIVE Studio · Añadir enlace</span></div>
+                      <div class="body">
+                        <div class="fld"><span class="in">http://127.0.0.1:4391/overlay?token=9f2c…</span><span class="bt">Añadir enlace</span></div>
+                        <p class="err">Introduce una URL válida</p>
+                      </div>
+                    </div>
+                    <div class="mock">
+                      <div class="bar"><i></i><i></i><i></i><span>el mismo campo, con el nombre público</span></div>
+                      <div class="body">
+                        <div class="fld"><span class="in fix">http://127.0.0.1.nip.io:4391/overlay?token=9f2c…</span><span class="bt">Añadir enlace</span></div>
+                        <p class="ok">El tráfico no sale de tu máquina: el nombre resuelve a tu propia PC.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">5</span>
+                <div>
+                  <h4>Llevá la fuente a 1080 × 1920 <span class="badge">Medido</span></h4>
+                  <p class="see">La fuente nace en <b>302 × 342 px</b>. Escribí 1080 de ancho y 1920 de alto, o usá «Ajustar al tamaño del video».</p>
+                  <div class="alt">
+                    <p class="lbl">Si ves otra cosa</p>
+                    <p class="tx">Si en el live ves un pedazo del producto y parece roto, no está roto: la fuente sigue en 302 × 342, el tamaño con el que nace.</p>
+                    <div class="sizes">
+                      <figure><div class="frame1080"><span class="src" data-a="born"></span></div><figcaption><b>302 × 342</b>sólo un recorte</figcaption></figure>
+                      <figure><div class="frame1080"><span class="src" data-a="fitted"></span></div><figcaption><b>1080 × 1920</b>la pieza entera</figcaption></figure>
+                    </div>
+                  </div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">6</span>
+                <div>
+                  <h4>Mirá el resultado <span class="badge">Medido</span></h4>
+                  <p class="see">En TikTok LIVE Studio 1.41.2 la fuente Link respeta el fondo transparente: la pieza flota sobre el video y no aparece ningún recuadro.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si aparece un rectángulo blanco detrás del producto, la fuente no quedó como Link. La dirección con <code>nip.io</code> depende de un servicio que no es nuestro: si algún día deja de resolver, la fuente no carga y nada de la tienda está roto.</p></div>
+                </div>
+              </li>
+            </ol>
+          </section>
+
+          <section class="path" aria-labelledby="path-b">
+            <p class="kick">Camino B</p>
+            <h3 id="path-b">Transmitís con la PC</h3>
+            <p class="psub">La cámara es la de la PC: no hay Cast, no hay celular, y el programa es OBS.</p>
+
+            <ol class="gs">
+              <li>
+                <span class="num" aria-hidden="true">1</span>
+                <div>
+                  <h4>Transmití con la cuenta de la tienda</h4>
+                  <p class="see">La cuenta que transmite necesita el acceso LIVE, igual que en el otro camino.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el acceso no está, este camino tampoco arranca: no hay programa que lo resuelva.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">2</span>
+                <div>
+                  <h4>Poné en marcha OBS</h4>
+                  <p class="see">Acá no está el paso a paso de OBS: esta guía sólo cubre lo que hace falta para que el producto se vea. La puesta en marcha se hace una vez, con cualquier tutorial de OBS.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si nunca usaste OBS y el live no arranca, el problema es de OBS y no de la tienda: resolvé eso primero y volvé a este paso.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">3</span>
+                <div>
+                  <h4>Agregá la dirección como fuente Navegador</h4>
+                  <p class="see">Copiá la dirección del paso 4 y pegala en una fuente <b>Navegador</b>. Acá sirve tal cual, con <code>127.0.0.1</code>: OBS no tiene el validador que rechaza LIVE Studio.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si la fuente queda en negro, revisá que Livefy esté abierta y la tienda guardada: la dirección la sirve la app, y responde mientras la app corre.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">4</span>
+                <div>
+                  <h4>El tamaño también es 1080 × 1920</h4>
+                  <p class="see">Igual que en LIVE Studio: en OBS se ajusta en las propiedades de la fuente.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si la fuente queda chica, el producto se recorta y parece roto, exactamente como en el otro camino.</p></div>
+                </div>
+              </li>
+              <li>
+                <span class="num" aria-hidden="true">5</span>
+                <div>
+                  <h4>Dejá el producto arriba de la cámara</h4>
+                  <p class="see">En la lista de fuentes, el producto va por encima de la cámara para que se vea y no quede tapado.</p>
+                  <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si la pieza aparece debajo de la imagen de la cámara, subila en la lista hasta que quede arriba.</p></div>
+                </div>
+              </li>
+            </ol>
+
+            <p class="xref"><b>¿Tenés además el celular?</b> Si querés mostrar la cámara del teléfono, el camino es el A: la cámara entra por Cast y el producto por Link, en el mismo programa.</p>
+          </section>
+        </div>
+
+        <section class="limits" aria-labelledby="limits">
+          <div>
+            <h3 id="limits">Lo que hace fallar una transmisión y no es del producto en pantalla</h3>
+            <p class="lsub">Si el live se corta o se ve mal, casi siempre es una de estas cuatro y no la tienda.</p>
+          </div>
+          <dl>
+            <div><dt>No molestar</dt><dd>Con el modo No molestar o el ahorro de energía puestos, el celular puede cortar la app de TikTok y con ella el Cast, sin avisar.</dd></div>
+            <div><dt>Orientación bloqueada</dt><dd>Si el teléfono tiene la orientación trabada en horizontal, la cámara del Cast entra girada y el encuadre deja de coincidir con el live vertical.</dd></div>
+            <div><dt>Batería</dt><dd>Duplicar pantalla consume batería: con el cargador conectado, el Cast no se corta a mitad del live.</dd></div>
+            <div><dt>Misma red, o cable</dt><dd>La PC y el celular tienen que estar en la misma red. Si el wifi tiene dos bandas separadas, el celular va en la misma que la PC; y en Windows, el cable al router evita los cortes.</dd></div>
+          </dl>
+        </section>
+
+        <div class="gfoot">
+          <button class="back" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+            Volver al paso 4
+          </button>
+          <button class="btn" type="button">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+            Copiar la dirección de tu tienda
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="end"></div>
+</body>
+</html>

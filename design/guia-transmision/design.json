@@ -1,0 +1,28 @@
+{
+  "title": "Guía de transmisión y su entrada en el paso 4",
+  "brief": "Guía dentro de la app para que el operador que transmite con TikTok LIVE Studio (cámara del celular por Cast) o con OBS (cámara de la PC) conecte la dirección de su tienda sin adivinar, alcanzable desde el paso 4 «Cómo se ve tu live» sin salir de la app. Dos caminos según la cámara, cada paso con lo que se ve y su «si ves otra cosa», las dos trampas medidas (el validador de «Añadir enlace» rechaza 127.0.0.1 y hay que usar 127.0.0.1.nip.io; la fuente nace en ~302 × 342 px y hay que llevarla a 1080 × 1920), los límites operativos que hacen fallar una transmisión y no son del producto en pantalla, y la frase explícita de que quien transmite sólo desde el celular, sin una PC que codifique, no tiene producto en pantalla. Tres direcciones con enfoques distintos: pantalla completa con los dos caminos en paralelo, panel lateral sobre el paso 4, y asistente que pregunta primero qué cámara tenés.",
+  "feature": "odd/tasks/guia-transmision.md",
+  "artboards": [
+    {
+      "file": "01-pasos-en-paralelo.html",
+      "title": "Pasos numerados, los dos caminos en paralelo",
+      "tradeoff": "Pantalla completa con dos columnas del mismo largo: el camino del celular y el de la PC abiertos a la vez, cada paso numerado con lo que se ve y su «si ves otra cosa», lo medido marcado y los límites operativos al pie. Nada se pregunta antes de la primera instrucción y todo se compara en un solo scroll. Cuesta altura (son dos procedimientos completos) y dos series de números iguales invitan a leer la columna que no es. Incluye la entrada en el paso 4 con su «Paso 4 de 4» intacto.",
+      "width": 1080,
+      "height": 3298
+    },
+    {
+      "file": "02-panel-lateral.html",
+      "title": "Panel lateral que se abre sobre el paso 4",
+      "tradeoff": "Un panel (sheet) de 400 px sobre el paso 4: la dirección de la tienda arriba con su botón de copiar, los pasos en acordeón y un camino por vez con pestañas, sin abandonar la configuración ni perder la posición elegida. Todo lo que se necesita —copiar, cerrar, volver— vive dentro del panel. Cuesta ancho: en una ventana de 1080 tapa la mitad derecha de la tarjeta, así que el «Abrir la guía» de la fila de entrada queda detrás, y un procedimiento con capturas de otro programa se lee apretado en 400 px.",
+      "width": 1080,
+      "height": 1135
+    },
+    {
+      "file": "03-asistente-por-camara.html",
+      "title": "Asistente que pregunta primero qué cámara tenés",
+      "tradeoff": "Una pregunta abre la guía y la respuesta arma el camino: riel con los pasos a la izquierda, un paso por pantalla a la derecha, con lugar para lo que se ve, el «si ves otra cosa» y el simulacro del diálogo. La tercera respuesta —sólo el celular, sin PC— no finge un camino: tiene su propia pantalla que dice que no hay producto en pantalla. Cuesta una pregunta antes de la primera instrucción y esconde el otro camino, por eso «Cambiar la respuesta» queda siempre a la vista.",
+      "width": 1080,
+      "height": 1398
+    }
+  ]
+}

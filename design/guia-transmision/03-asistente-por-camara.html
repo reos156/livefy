@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>03 · Asistente que pregunta primero qué cámara tenés</title>
+<style>
+  /* Tokens: copiados verbatim de apps/desktop/src/theme.css (:root, tema claro). Ningún otro color. */
+  :root{
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --card-foreground: oklch(0.2850 0 0);
+    --popover: oklch(1.0000 0 0);
+    --popover-foreground: oklch(0.2850 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --secondary-foreground: oklch(0.2850 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --warning: oklch(0.5500 0.1400 70.0000);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --shadow-md: 0px 8px 20px 0px hsl(0 0% 0% / 0.12), 0px 2px 4px -1px hsl(0 0% 0% / 0.12);
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    width:1080px; background:var(--background); color:var(--foreground);
+    font-family:'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size:13px; line-height:1.5;
+  }
+  :focus-visible{ outline:3px solid var(--ring); outline-offset:2px; }
+  h1,h2,h3,h4,p,ol,ul{ margin:0; }
+  ol,ul{ padding:0; list-style:none; }
+  code{ font-family:ui-monospace, monospace; }
+
+  /* ---------- franja de la dirección (anotación, no producto) ---------- */
+  .annot{ padding:22px 26px 16px; display:flex; flex-direction:column; gap:7px; }
+  .annot .kicker{ font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-foreground); font-weight:600; }
+  .annot h1{ font-size:18px; font-weight:600; line-height:1.25; }
+  .annot .tradeoff{ border-left:2px solid var(--primary); padding-left:11px; font-size:12.5px; line-height:1.55; max-width:86ch; }
+  .annot .meta{ font-size:11.5px; color:var(--muted-foreground); max-width:92ch; }
+  .controls{ display:flex; gap:8px; align-items:center; margin-top:3px; flex-wrap:wrap; }
+  .controls .lbl{ font-size:11px; color:var(--muted-foreground); margin-right:2px; }
+  .controls button{ font:inherit; font-size:11.5px; padding:5px 10px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--border); background:var(--background); color:var(--foreground); cursor:pointer; }
+  .controls button[aria-pressed="true"]{ background:var(--primary); border-color:var(--primary); color:var(--primary-foreground); font-weight:600; }
+
+  /* ---------- ventana ---------- */
+  .screen{ margin:0 26px; border:1px solid var(--border); border-radius:14px; overflow:hidden; box-shadow:var(--shadow-md); background:var(--muted); }
+  .caption{ display:flex; align-items:baseline; gap:8px; padding:16px 26px 8px; }
+  .caption b{ font-size:11.5px; font-weight:600; }
+  .caption span{ font-size:11.5px; color:var(--muted-foreground); }
+  .gap{ height:8px; }
+  .end{ height:26px; }
+
+  .shell{ padding:22px 20px 24px; display:flex; justify-content:center; }
+  .vcard{
+    width:100%; max-width:64rem; background:var(--card); color:var(--card-foreground);
+    border-radius:calc(var(--radius)*1.4); padding:16px 18px 18px;
+    box-shadow:0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    display:flex; flex-direction:column; gap:15px;
+  }
+  .vhead{ display:flex; align-items:center; gap:14px; }
+  .mark{ display:grid; place-items:center; width:44px; height:44px; border-radius:calc(var(--radius)*0.6);
+    background:var(--primary); color:var(--primary-foreground); font-size:20px; font-weight:700; flex:none; }
+  .vhead h1{ font-size:16px; font-weight:500; }
+
+  .back{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--muted-foreground);
+    background:none; border:0; padding:0; cursor:pointer; }
+  .back svg{ width:13px; height:13px; }
+  .crumb{ font-size:11.5px; color:var(--muted-foreground); }
+
+  /* ---------- la pregunta ---------- */
+  .qhead{ display:flex; flex-direction:column; gap:4px; }
+  .qhead h2{ font-size:21px; font-weight:600; line-height:1.2; }
+  .qhead p{ font-size:12.5px; color:var(--muted-foreground); max-width:74ch; }
+
+  .opts{ display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .opt{
+    display:flex; flex-direction:column; gap:8px; text-align:left; padding:14px;
+    border:1px solid var(--border); border-radius:calc(var(--radius)*0.8); background:var(--card);
+    color:var(--foreground); cursor:pointer; font:inherit;
+  }
+  .opt:hover{ background:var(--muted); }
+  .opt[aria-pressed="true"]{ border-color:var(--foreground); box-shadow:inset 0 0 0 1px var(--foreground); }
+  .opt .top{ display:flex; align-items:center; gap:9px; }
+  .opt .ic{ width:34px; height:34px; flex:none; border-radius:calc(var(--radius)*0.6); display:grid; place-items:center;
+    border:1px solid var(--border); background:var(--muted); }
+  .opt .ic svg{ width:17px; height:17px; }
+  .opt .nm{ font-size:14.5px; font-weight:600; }
+  .opt .pr{ font-size:11px; color:var(--muted-foreground); margin-left:auto; white-space:nowrap; }
+  .opt .ds{ font-size:12px; line-height:1.5; color:var(--muted-foreground); }
+  .opt .ds b{ color:var(--foreground); font-weight:600; }
+  .opt .arrow{ display:flex; align-items:center; gap:6px; font-size:11.5px; font-weight:600; margin-top:auto; }
+  .opt .arrow svg{ width:13px; height:13px; }
+
+  .exit{ display:flex; align-items:center; gap:10px; padding:11px 13px; border-radius:calc(var(--radius)*0.8);
+    border:1px dashed var(--border); background:var(--muted); }
+  .exit .t{ display:block; font-size:12px; font-weight:600; }
+  .exit .d{ display:block; font-size:11.5px; color:var(--muted-foreground); }
+  .exit button{ margin-left:auto; }
+
+  .qnote{ font-size:11.5px; color:var(--muted-foreground); border-top:1px solid var(--border); padding-top:11px; }
+
+  /* ---------- el paso contestado: riel + escenario ---------- */
+  .ans{ display:grid; grid-template-columns:214px 1fr; gap:22px; align-items:start; }
+  .rail{ display:flex; flex-direction:column; gap:10px; border-right:1px solid var(--border); padding-right:18px; }
+  .rail .rlbl{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; color:var(--muted-foreground); }
+  .rail ol{ display:flex; flex-direction:column; gap:9px; }
+  .rail li{ display:grid; grid-template-columns:18px 1fr; gap:8px; align-items:start; font-size:11.5px; line-height:1.35; color:var(--muted-foreground); }
+  .rail li .num{ width:18px; height:18px; border-radius:999px; display:grid; place-items:center; flex:none;
+    border:1px solid var(--border); background:var(--muted); font-size:9.5px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .rail li[data-state="done"]{ color:var(--foreground); }
+  .rail li[data-state="done"] .num{ background:var(--foreground); border-color:var(--foreground); color:var(--card); }
+  .rail li[aria-current="step"]{ color:var(--foreground); font-weight:600; }
+  .rail li[aria-current="step"] .num{ border-color:var(--foreground); color:var(--foreground); }
+  .rail .chg{ font-size:11.5px; color:var(--muted-foreground); background:none; border:0; padding:0;
+    text-decoration:underline; text-align:left; cursor:pointer; margin-top:2px; }
+
+  .stage{ display:flex; flex-direction:column; gap:10px; min-width:0; }
+  .stage .prog{ display:flex; align-items:center; gap:9px; font-size:11.5px; color:var(--muted-foreground); }
+  .stage .bar{ flex:1 1 auto; height:4px; border-radius:999px; background:color-mix(in oklab, var(--border) 70%, var(--card)); overflow:hidden; }
+  .stage .bar > i{ display:block; height:100%; background:var(--primary); }
+  .stage h3{ font-size:18px; font-weight:600; line-height:1.25; }
+  .stage .see{ font-size:12.5px; line-height:1.55; }
+  .stage .see b{ font-weight:600; }
+
+  .alt{ border-left:2px solid var(--border); padding-left:10px; display:flex; flex-direction:column; gap:4px; }
+  .alt .lbl{ font-size:10px; letter-spacing:.08em; text-transform:uppercase; font-weight:600; color:var(--foreground); }
+  .alt .tx{ font-size:12px; line-height:1.5; color:var(--muted-foreground); }
+  .alt .tx b{ color:var(--foreground); font-weight:600; }
+  .alt code{ font-size:11px; color:var(--foreground); background:var(--muted); padding:1px 4px; border-radius:4px; }
+
+  .mock{ border:1px solid var(--border); border-radius:9px; overflow:hidden; background:var(--card); max-width:420px; }
+  .mock .bar{ display:flex; align-items:center; gap:5px; padding:6px 9px; background:var(--muted);
+    border-bottom:1px solid var(--border); font-size:10px; color:var(--muted-foreground); }
+  .mock .bar i{ width:5px; height:5px; border-radius:50%; background:var(--border); }
+  .mock .b2{ padding:9px; display:flex; flex-direction:column; gap:6px; }
+  .mock .fld{ display:flex; gap:5px; }
+  .mock .in{ flex:1 1 auto; min-width:0; height:22px; border-radius:5px; border:1px solid var(--input); padding:0 6px;
+    display:flex; align-items:center; font-family:ui-monospace, monospace; font-size:9.5px; color:var(--muted-foreground);
+    overflow:hidden; white-space:nowrap; }
+  .mock .bt{ height:22px; padding:0 8px; border-radius:5px; border:1px solid var(--border); display:flex;
+    align-items:center; font-size:9.5px; background:var(--card); white-space:nowrap; }
+  .mock .err{ font-size:10.5px; color:var(--destructive); }
+
+  .addr{ display:flex; flex-direction:column; gap:5px; }
+  .addr .lb{ font-size:10px; letter-spacing:.08em; text-transform:uppercase; font-weight:600; color:var(--muted-foreground); }
+  .addr .r{ display:flex; gap:7px; align-items:center; }
+  .addr code{ flex:1 1 auto; min-width:0; font-size:11px; padding:7px 9px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--input); background:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  .sizes{ display:flex; gap:12px; align-items:flex-end; }
+  .sizes figure{ display:flex; flex-direction:column; gap:4px; }
+  .frame1080{ position:relative; width:52px; height:93px; border:1px dashed var(--border); border-radius:3px; background:var(--muted); }
+  .frame1080 .src{ position:absolute; background:var(--foreground); border-radius:1px; }
+  .src[data-a="born"]{ left:0; top:0; width:15px; height:17px; }
+  .src[data-a="fitted"]{ inset:0; border-radius:3px; }
+  .sizes figcaption{ font-size:9.5px; color:var(--muted-foreground); line-height:1.35; }
+  .sizes figcaption b{ display:block; color:var(--foreground); font-weight:600; font-size:10px; }
+
+  .stage-foot{ display:flex; align-items:center; gap:8px; border-top:1px solid var(--border); padding-top:11px; margin-top:2px; }
+  .stage-foot .pos{ font-size:11px; color:var(--muted-foreground); margin-right:auto; }
+
+  .alert{ display:flex; gap:9px; padding:10px 12px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid color-mix(in oklab, var(--warning) 40%, transparent);
+    background:color-mix(in oklab, var(--warning) 10%, var(--card)); color:var(--warning); }
+  .alert svg{ width:15px; height:15px; flex:none; margin-top:1px; }
+  .alert .t{ display:block; font-size:12px; font-weight:600; line-height:1.35; color:var(--foreground); }
+  .alert .d{ display:block; font-size:11.5px; line-height:1.45; margin-top:2px; color:var(--muted-foreground); }
+
+  button{ font:inherit; }
+  .btn{ display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 11px;
+    border-radius:calc(var(--radius)*0.6); border:1px solid transparent; font-size:12.5px; font-weight:500;
+    background:var(--primary); color:var(--primary-foreground); white-space:nowrap; cursor:pointer; }
+  .btn svg{ width:14px; height:14px; }
+  .btn.outline{ background:var(--card); border-color:var(--border); color:var(--foreground); }
+  .btn.ghost{ background:transparent; color:var(--muted-foreground); }
+  .btn.sm{ height:28px; font-size:12px; }
+
+  .pane[hidden]{ display:none; }
+</style>
+</head>
+<body>
+
+<div class="annot">
+  <p class="kicker">Dirección 03 · guía de transmisión</p>
+  <h1>Asistente que pregunta primero qué cámara tenés</h1>
+  <p class="tradeoff">Una sola pregunta abre la guía, y con la respuesta se arma el camino: un riel con los pasos a la izquierda y un paso por pantalla a la derecha, con lugar para lo que se ve y para lo que aparece en su lugar. La tercera respuesta —sólo el celular, sin PC— tiene su propia pantalla, que dice que no hay producto en pantalla.</p>
+  <p class="meta">Cuesta una pregunta antes de la primera instrucción, y el otro camino deja de existir para quien contesta rápido y después cambia de cámara: por eso «Cambiar la respuesta» queda siempre a la vista.</p>
+  <div class="controls">
+    <span class="lbl">Respuesta en la segunda pantalla:</span>
+    <button type="button" data-branch="phone" aria-pressed="true">El celular</button>
+    <button type="button" data-branch="pc" aria-pressed="false">La cámara de la PC</button>
+    <button type="button" data-branch="solo" aria-pressed="false">Sólo el celular, sin PC</button>
+  </div>
+</div>
+
+<div class="caption"><b>La pregunta</b><span>Dos caminos reales y una salida honesta, en la misma pantalla.</span></div>
+
+<section class="screen" aria-label="Guía de transmisión: la pregunta">
+  <div class="shell">
+    <div class="vcard">
+      <div class="vhead"><span class="mark" aria-hidden="true">L</span><h1>Configurá tu tienda</h1></div>
+
+      <button class="back" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m11 18-6-6 6-6"/></svg>
+        Volver al paso 4
+      </button>
+
+      <div class="qhead">
+        <p class="crumb">Configuración de la tienda · Paso 4 · Cómo se ve tu live</p>
+        <h2>¿Con qué cámara transmitís?</h2>
+        <p>Con eso alcanza. La guía arma el camino que te toca y esconde el otro, así no tenés que adivinar cuál de los dos te sirve.</p>
+      </div>
+
+      <div class="opts" role="group" aria-label="Con qué cámara transmitís">
+        <button class="opt" type="button" aria-pressed="false">
+          <span class="top">
+            <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg></span>
+            <span class="nm">El celular</span>
+            <span class="pr">5 pasos</span>
+          </span>
+          <span class="ds">La PC arma la transmisión y el celular le pasa la cámara por <b>Cast</b>. Programa: <b>TikTok LIVE Studio</b>.</span>
+          <span class="arrow">Es mi caso<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>
+        </button>
+        <button class="opt" type="button" aria-pressed="false">
+          <span class="top">
+            <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg></span>
+            <span class="nm">La cámara de la PC</span>
+            <span class="pr">4 pasos</span>
+          </span>
+          <span class="ds">Nada de Cast ni de celular. Programa: <b>OBS</b>, con la dirección de tu tienda como fuente <b>Navegador</b>.</span>
+          <span class="arrow">Es mi caso<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg></span>
+        </button>
+      </div>
+
+      <div class="exit">
+        <span>
+          <span class="t">Transmito sólo desde el celular, sin una PC</span>
+          <span class="d">Sin una PC que codifique no hay producto en pantalla: el live sale igual. Es la tercera respuesta y tiene su propia pantalla.</span>
+        </span>
+        <button class="btn outline sm" type="button">Ver qué pasa en ese caso</button>
+      </div>
+
+      <p class="qnote">Si tenés PC y celular a mano, elegí el celular: cuando la cámara entra por Cast la imagen es la del teléfono, que es la que ya usás para mostrar el producto de cerca.</p>
+    </div>
+  </div>
+</section>
+
+<div class="gap"></div>
+
+<div class="caption"><b>El camino, ya contestado</b><span>Un paso por pantalla; lo medido está marcado y cada paso trae su «si ves otra cosa».</span></div>
+
+<section class="screen" aria-label="Guía de transmisión: el camino contestado">
+  <div class="shell">
+    <div class="vcard">
+      <div class="vhead"><span class="mark" aria-hidden="true">L</span><h1>Configurá tu tienda</h1></div>
+
+      <!-- respuesta: el celular -->
+      <div class="pane" data-pane="phone">
+        <div class="ans">
+          <div class="rail">
+            <p class="rlbl">Camino del celular</p>
+            <ol aria-label="Pasos del camino del celular">
+              <li data-state="done"><span class="num" aria-hidden="true">✓</span>Cuenta con acceso LIVE</li>
+              <li data-state="done"><span class="num" aria-hidden="true">✓</span>Instalá LIVE Studio</li>
+              <li data-state="done"><span class="num" aria-hidden="true">✓</span>La cámara por Cast</li>
+              <li aria-current="step"><span class="num" aria-hidden="true">4</span>Fuente Link con la dirección</li>
+              <li><span class="num" aria-hidden="true">5</span>Fuente a 1080 × 1920</li>
+              <li><span class="num" aria-hidden="true">6</span>Mirá el resultado</li>
+            </ol>
+            <button class="chg" type="button">Cambiar la respuesta</button>
+          </div>
+
+          <div class="stage">
+            <p class="prog"><span>Paso 4 de 6</span><span class="bar" role="progressbar" aria-label="Paso 4 de 6" aria-valuemin="0" aria-valuemax="6" aria-valuenow="4"><i style="width:66%"></i></span></p>
+            <h3>Agregá una fuente Link con la dirección de tu tienda</h3>
+            <p class="see">En LIVE Studio agregá una fuente <b>Link</b> y pegá la dirección de tu tienda con <b>Añadir enlace</b>.</p>
+
+            <div class="addr">
+              <p class="lb">Dirección de tu tienda</p>
+              <div class="r"><code>http://127.0.0.1:4391/overlay?token=9f2c…</code><button class="btn outline sm" type="button" id="copy-phone">Copiar</button></div>
+            </div>
+
+            <div class="alt">
+              <p class="lbl">Si ves otra cosa</p>
+              <p class="tx">Si dice <b>«Introduce una URL válida»</b>, el programa rechaza el <code>127.0.0.1</code> del principio. No es tu token ni la página: cambiá esa parte por <code>127.0.0.1.nip.io</code> y volvé a pegar. El tráfico no sale de tu máquina.</p>
+              <div class="mock">
+                <div class="bar"><i></i><i></i><i></i><span>LIVE Studio · Añadir enlace</span></div>
+                <div class="b2">
+                  <div class="fld"><span class="in">http://127.0.0.1:4391/overlay?token=9f2c…</span><span class="bt">Añadir enlace</span></div>
+                  <p class="err">Introduce una URL válida</p>
+                </div>
+              </div>
+            </div>
+
+            <div class="stage-foot">
+              <span class="pos">Se acuerda de dónde estabas: volver al paso 4 no pierde la respuesta.</span>
+              <button class="btn ghost" type="button">Atrás</button>
+              <button class="btn" type="button">Siguiente</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- respuesta: la cámara de la PC -->
+      <div class="pane" data-pane="pc" hidden>
+        <div class="ans">
+          <div class="rail">
+            <p class="rlbl">Camino de la PC</p>
+            <ol aria-label="Pasos del camino de la PC">
+              <li data-state="done"><span class="num" aria-hidden="true">✓</span>Cuenta con acceso LIVE</li>
+              <li data-state="done"><span class="num" aria-hidden="true">✓</span>OBS en marcha</li>
+              <li aria-current="step"><span class="num" aria-hidden="true">3</span>La dirección como fuente Navegador</li>
+              <li><span class="num" aria-hidden="true">4</span>Fuente a 1080 × 1920</li>
+            </ol>
+            <button class="chg" type="button">Cambiar la respuesta</button>
+          </div>
+
+          <div class="stage">
+            <p class="prog"><span>Paso 3 de 4</span><span class="bar" role="progressbar" aria-label="Paso 3 de 4" aria-valuemin="0" aria-valuemax="4" aria-valuenow="3"><i style="width:75%"></i></span></p>
+            <h3>Agregá la dirección como fuente Navegador</h3>
+            <p class="see">En OBS, la dirección sirve tal cual: <b>no</b> hace falta el nombre público. OBS no tiene el validador que rechaza LIVE Studio.</p>
+
+            <div class="addr">
+              <p class="lb">Dirección de tu tienda</p>
+              <div class="r"><code>http://127.0.0.1:4391/overlay?token=9f2c…</code><button class="btn outline sm" type="button">Copiar</button></div>
+            </div>
+
+            <div class="alt">
+              <p class="lbl">Si ves otra cosa</p>
+              <p class="tx">Si la fuente queda en negro, revisá que Livefy esté abierta y la tienda guardada: la dirección la sirve la app, y responde mientras la app corre.</p>
+            </div>
+
+            <div class="stage-foot">
+              <span class="pos">El paso a paso de OBS no está acá: es la puesta en marcha de OBS, y se hace una vez.</span>
+              <button class="btn ghost" type="button">Atrás</button>
+              <button class="btn" type="button">Siguiente</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- respuesta: sólo el celular, sin PC -->
+      <div class="pane" data-pane="solo" hidden>
+        <div class="ans">
+          <div class="rail">
+            <p class="rlbl">Sin PC que codifique</p>
+            <ol aria-label="Pasos del camino sin PC">
+              <li aria-current="step"><span class="num" aria-hidden="true">!</span>No hay producto en pantalla</li>
+            </ol>
+            <button class="chg" type="button">Cambiar la respuesta</button>
+          </div>
+
+          <div class="stage">
+            <h3>Con el celular solo no hay producto en pantalla</h3>
+            <div class="alert" role="note">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+              <span>
+                <span class="t">El producto lo compone el programa de la PC, no el celular.</span>
+                <span class="d">El live desde la app de TikTok sale igual, y lo que no aparece es la oferta de tu tienda. No es un error tuyo ni algo que se arregle desde acá.</span>
+              </span>
+            </div>
+            <p class="see">Si en algún momento sumás una PC que transmita —LIVE Studio con el celular por Cast, u OBS con la cámara de la PC—, esta guía tiene el camino: volvé a la pregunta y elegí la cámara que vas a usar.</p>
+            <p class="see" style="color:var(--muted-foreground); font-size:11.5px">La dirección de tu tienda sigue guardada en el paso 4: no se pierde por no usarla todavía.</p>
+
+            <div class="stage-foot">
+              <span class="pos">Sin paso siguiente: acá no hay nada que conectar.</span>
+              <button class="btn outline" type="button">Volver a la pregunta</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="end"></div>
+
+<script>
+  // Cambiar la respuesta cambia el camino entero; nunca se muestran los dos a la vez.
+  const panes = document.querySelectorAll('[data-pane]');
+  const controls = document.querySelectorAll('.controls [data-branch]');
+  function branch(name) {
+    panes.forEach(pane => { pane.hidden = pane.dataset.pane !== name; });
+    controls.forEach(button => { button.setAttribute('aria-pressed', String(button.dataset.branch === name)); });
+  }
+  controls.forEach(button => {
+    button.addEventListener('click', () => branch(button.dataset.branch));
+  });
+
+  // Las dos opciones de la pregunta destacan la elegida, como el riel del paso 4.
+  document.querySelectorAll('.opt').forEach(option => {
+    option.addEventListener('click', () => {
+      document.querySelectorAll('.opt').forEach(other => other.setAttribute('aria-pressed', String(other === option)));
+      branch(option === document.querySelectorAll('.opt')[0] ? 'phone' : 'pc');
+    });
+  });
+
+  const copy = document.getElementById('copy-phone');
+  if (copy) {
+    copy.addEventListener('click', () => {
+      const before = copy.textContent;
+      copy.textContent = 'Copiada';
+      setTimeout(() => { copy.textContent = before; }, 1400);
+    });
+  }
+</script>
+</body>
+</html>
