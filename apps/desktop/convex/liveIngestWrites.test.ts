@@ -5,6 +5,7 @@ import { convexTest } from 'convex-test'
 import { makeFunctionReference } from 'convex/server'
 import schema from './schema'
 import { archivePrefixOf } from './lib/liveArchive'
+import { setArchiveOnClose } from './archiveSchedule'
 import type { Id } from './_generated/dataModel'
 
 const modules = { ...import.meta.glob('./**/*.ts'), './_generated/schema.ts': () => import('./schema') }
@@ -1605,6 +1606,10 @@ async function archiveQueue(t: Test, run: () => Promise<unknown>) {
 }
 
 describe('every ending schedules the archive (V8, S1)', () => {
+  // V9 (issue #124): the trigger is off by default now; this block is precisely the wiring that has
+  // to keep working when it is turned back on, so it runs with the switch on.
+  beforeEach(() => setArchiveOnClose(true))
+  afterEach(() => setArchiveOnClose(false))
   it('archives the transmission the batch that ends it closes, and enqueues nothing while it runs', async () => {
     configureR2()
     const calls = stubBucket()

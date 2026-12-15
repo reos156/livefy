@@ -1,7 +1,7 @@
 import { v } from 'convex/values'
 import { internalMutation } from './_generated/server'
 import type { Doc } from './_generated/dataModel'
-import { scheduleArchive } from './archiveSchedule'
+import { enqueueArchive } from './archiveSchedule'
 import { isOver } from './lib/liveConnection'
 
 // V8 (issue #119), S5/S6: the sweep of closed transmissions that have no archive.
@@ -79,7 +79,9 @@ export const archiveClosedBatch = internalMutation({
         skipped += 1
         continue
       }
-      await scheduleArchive(ctx, live._id)
+      // V9 (issue #124): the backfill keeps scheduling while the archive on close is off — it is the
+      // manual tool that archives a backlog, not the automatic trigger.
+      await enqueueArchive(ctx, live._id)
       scheduled += 1
     }
 
