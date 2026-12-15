@@ -9,7 +9,20 @@ import { internal } from './_generated/api'
 // has work, so the interval is how often the whole backlog is revisited, not how much one run sweeps.
 const crons = cronJobs()
 
-crons.interval('sweep liveEvents past its retention window', { hours: 6 }, internal.liveEventsRetention.purgeTick, {})
+// V9 (issue #124): the retention sweep of #102 is off while the project runs on the Starter plan. It
+// cost 234,5 MB of Database I/O for 24.508 rows (~9,5 KB per row deleted) and freed ~0,76 GB of
+// storage per GB of I/O spent — on a plan that charges both at $0,22/GB it does not pay for itself.
+//
+// Reactivating needs the archive first: `ARCHIVE_ON_CLOSE` in `archiveSchedule.ts` plus a backfill
+// run of `liveArchiveBackfill.archiveClosedBatch`. A sweep without an archive blocks every closed
+// transmission with `purge-blocked-no-archive` and deletes nothing.
+//
+// crons.interval(
+//   'sweep liveEvents past its retention window',
+//   { hours: 6 },
+//   internal.liveEventsRetention.purgeTick,
+//   {},
+// )
 
 // V1 (issue #118), S7: a transmission that stopped receiving frames is closed an hour after it
 // stopped, not thirteen days after somebody notices.
