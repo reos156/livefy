@@ -9,6 +9,7 @@ import { Input } from '@/components/ui/input'
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import { Spinner } from '@/components/ui/spinner'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet, FieldTitle } from '@/components/ui/field'
+import { GuideEntry, GuideSheet, type GuideAddress } from './components/guide-sheet'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { VisualShell } from './components/visual-shell'
 import { OverlayPreview } from './components/overlay-piece'
@@ -97,6 +98,9 @@ const OVERLAY_LINK_CONFIRM_BODY = 'La dirección que ya pegaste en el codificado
 // S10: the alta has no shop, so it has no token and no address. The block says when the address will
 // exist instead of painting a field the operator could not paste anywhere yet.
 const OVERLAY_LINK_FIRST_RUN = 'La dirección se genera cuando guardes la tienda. En cuanto exista, aparece acá para copiarla.'
+// The state of the read itself, said once: step 4 and the guide panel are two places the same address is
+// read from, and neither may claim a value the shell has not answered yet.
+const OVERLAY_LINK_READING = 'Leyendo la dirección…'
 const OVERLAY_LINK_ROTATE = 'Generar una dirección nueva'
 const OVERLAY_LINK_CONFIRM = 'Sí, generar'
 const OVERLAY_LINK_DECLINE = 'Dejarla como está'
@@ -501,11 +505,24 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
   // this screen generated is kept apart from the one it read, because a rotation that fails must leave
   // the previous address on screen — it is still the one that answers.
   const [copyState, setCopyState] = useState<'idle' | 'done' | 'failed'>('idle')
+  // S1/T2/T3: the guide opens over step 4, so the step never unmounts and the position, the address and
+  // the form stay exactly as they were while the operator reads.
+  const [guideOpen, setGuideOpen] = useState(false)
   const [confirmingRotate, setConfirmingRotate] = useState(false)
   const [rotating, setRotating] = useState(false)
   const [rotateError, setRotateError] = useState<string | null>(null)
   const [rotatedUrl, setRotatedUrl] = useState<string | null>(null)
   const overlayUrl = rotatedUrl ?? (overlayLink?.state === 'ready' ? overlayLink.url : null)
+  // The address as the guide's panel paints it. The panel sits on top of the very row that shows it, so
+  // it carries the same fact and the same two silences: a shop that does not exist yet has no address to
+  // copy, and a read that has not answered paints a sentence instead of an empty field.
+  const guideAddress: GuideAddress = onRotateOverlayLink === undefined
+    ? { state: 'absent', message: OVERLAY_LINK_FIRST_RUN }
+    : overlayUrl !== null
+      ? { state: 'ready', url: overlayUrl }
+      : overlayLink?.state === 'failed'
+        ? { state: 'failed', message: OVERLAY_LINK_READ_ERROR }
+        : { state: 'reading', message: OVERLAY_LINK_READING }
   // The QR on screen, or nothing: the poll and the countdown both hang off it, so one attempt
   // owns exactly one timer of each.
   const waitingScan = channelAttempt.kind === 'waiting' ? channelAttempt.scanUrl : null
@@ -1095,6 +1112,9 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
             Guardando…
           </p>}
           {anchorError && <Alert role="alert"><AlertDescription>{anchorError}</AlertDescription></Alert>}
+          {/* S1/T3: the guide is reached from here, next to the setting it explains, and it opens over
+              this step: no route, no lost form, and nothing it needs left behind the panel. */}
+          <GuideEntry open={guideOpen} onOpen={() => setGuideOpen(true)} />
           <p className="border-t pt-4 text-xs leading-normal text-muted-foreground">{OVERLAY_SECTION_NOTE}</p>
         </FieldSet>
         {/* S1/T6: the address the operator carries out of the app, next to the position because both are
@@ -1203,9 +1223,12 @@ export function ShopWizard({ initial, categories, paymentMethods, dialCodes, ste
                 {/* The row is what announces the wait; the spinner is the drawing of it, and the
                     primitive already carries a status role of its own. */}
                 <Spinner aria-hidden="true" />
-                Leyendo la dirección…
+                {OVERLAY_LINK_READING}
               </p>}
         </FieldSet>
+        {/* S1/S2/S4: the guide itself, drawn in a portal over this step. It is mounted here, where the
+            entry row is, and closing it returns to the form underneath with nothing changed. */}
+        <GuideSheet open={guideOpen} onOpenChange={setGuideOpen} address={guideAddress} />
       </FieldGroup>}
 
       {step === 2 && <FieldGroup>

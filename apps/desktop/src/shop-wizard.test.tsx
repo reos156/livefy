@@ -13,6 +13,7 @@ import {
   type TiktokCode,
 } from './lib/shop-api'
 import type { OverlayAnchor } from './lib/overlay-anchors'
+import { guideCopyLines } from './lib/guide-transmission'
 
 // The session control the operator sees belongs to the surface that hosts the wizard, so
 // "the form paints no sign-out" is only observable through the screen the app renders.
@@ -2010,5 +2011,200 @@ describe('shop wizard — dirección del overlay', () => {
     await screen.findByRole('heading', { name: 'Configurá tu tienda' })
     expect(section()).toBeNull()
     expect(document.querySelector('[data-slot="overlay-anchor-section"]')).toBeNull()
+  })
+})
+
+// E2 (issue #101), S1–S4: the streaming guide. It is reached from step 4 and drawn over it, because the
+// operator brought a question about the program they encode with, not a wish to leave the form. Two
+// audiences, one panel: the camera is the phone (LIVE Studio, Cast) or the PC (OBS), and each path says
+// what to see and what to do when something else appears — the two measured traps included.
+// The copy rule this suite guards is the one that already cost a defect: «overlay» never reaches the
+// screen, and it survives only inside the technical address the operator pastes.
+describe('shop wizard — guía de transmisión', () => {
+  const ADDRESS = 'http://127.0.0.1:4391/overlay?token=9f2c4b6a'
+  const TITLE = 'Cómo conectar el producto en pantalla'
+  const ENTRY = 'Abrir la guía'
+  const ADDRESS_LABEL = 'Dirección de tu tienda'
+
+  /** One run of whitespace, so a sentence split by an emphasised span still reads as one string. */
+  function plain(text: string | null | undefined) {
+    return (text ?? '').replace(/\s+/g, ' ').trim()
+  }
+
+  function renderGuide(props: Partial<Parameters<typeof ShopWizard>[0]> = {}) {
+    const save = vi.fn(async () => {})
+    render(<ShopWizard
+      initial={shop}
+      categories={categories}
+      paymentMethods={paymentMethods}
+      dialCodes={dialCodes}
+      step={4}
+      onSubmit={vi.fn()}
+      overlayAnchor="footer"
+      onOverlayAnchorChange={save}
+      overlayLink={{ state: 'ready', url: ADDRESS }}
+      onRotateOverlayLink={vi.fn(async () => ADDRESS)}
+      {...props}
+    />)
+    return { save }
+  }
+
+  function entry() {
+    return screen.getByRole('button', { name: ENTRY })
+  }
+
+  function panel() {
+    return screen.getByRole('dialog')
+  }
+
+  /** One step of the open path, read whole: its title, what you see, and its «si ves otra cosa». */
+  function step(title: RegExp) {
+    const trigger = within(panel()).getByRole('button', { name: title })
+    return { trigger, item: trigger.closest('[data-slot="accordion-item"]') as HTMLElement }
+  }
+
+  afterEach(() => { delete window.livefyOverlayCopy })
+
+  it('abre el panel de 400 px sobre el paso 4, sin salir de la configuración', async () => {
+    renderGuide()
+
+    const opener = entry()
+    const stepHeading = screen.getByRole('heading', { name: 'Cómo se ve tu live' })
+    expect(opener.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    fireEvent.click(opener)
+    await act(async () => {})
+
+    const sheet = panel()
+    expect(opener.getAttribute('aria-expanded')).toBe('true')
+    expect(within(sheet).getByRole('heading', { name: TITLE })).toBeTruthy()
+    // The step is still behind the panel — mounted, not left — and only the modal's aria-hidden says it
+    // is not the surface being read: the guide never leaves the form it was opened from.
+    expect(stepHeading.isConnected).toBe(true)
+    expect(plain(stepHeading.textContent)).toBe('Cómo se ve tu live')
+    // 400 px is the width the chosen direction fixes for the panel.
+    expect(sheet.className).toContain('data-[side=right]:w-[25rem]')
+  })
+
+  it('muestra la dirección de la tienda adentro del panel y la copia por el puente del shell', async () => {
+    const write = vi.fn(async () => {})
+    window.livefyOverlayCopy = { write }
+    renderGuide()
+    fireEvent.click(entry())
+    await act(async () => {})
+
+    const field = within(panel()).getByLabelText(ADDRESS_LABEL) as HTMLInputElement
+    expect(field.value).toBe(ADDRESS)
+
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Copiar' }))
+    await act(async () => { await Promise.resolve() })
+
+    // The same bridge step 4 uses: the panel grants the renderer no clipboard of its own.
+    expect(write).toHaveBeenCalledWith(ADDRESS)
+    expect(plain(panel().querySelector('[data-slot="guide-address-copied"]')?.textContent)).toBe('Copiada')
+  })
+
+  it('cambia de camino con las pestañas, un camino por vez', async () => {
+    renderGuide()
+    fireEvent.click(entry())
+    await act(async () => {})
+
+    expect(within(panel()).getByText(/La cámara es el celular/)).toBeTruthy()
+
+    fireEvent.click(within(panel()).getByRole('tab', { name: 'Desde la PC' }))
+    await act(async () => {})
+
+    expect(within(panel()).getByText(/La cámara es la de la PC/)).toBeTruthy()
+    // One path at a time: the other one is not behind a scroll, it is not there.
+    expect(within(panel()).queryByText(/La cámara es el celular/)).toBeNull()
+  })
+
+  it('despliega un paso del camino en el acordeón', async () => {
+    renderGuide()
+    fireEvent.click(entry())
+    await act(async () => {})
+
+    const { trigger, item } = step(/Transmití con la cuenta de la tienda/)
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    expect(plain(item.textContent)).not.toContain('Sin acceso LIVE')
+
+    fireEvent.click(trigger)
+    await act(async () => {})
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    expect(plain(item.textContent)).toContain('Sin acceso LIVE, la cuenta no puede transmitir')
+  })
+
+  it('escribe los dos hechos incómodos como pasos con su «si ves otra cosa»', async () => {
+    renderGuide()
+    fireEvent.click(entry())
+    await act(async () => {})
+
+    // Measured trap 1 (L2): LIVE Studio's validator refuses the loopback literal before loading
+    // anything, and the public name that resolves to loopback is what passes.
+    const trap = step(/Agregá una fuente Link con la dirección/)
+    expect(trap.trigger.getAttribute('aria-expanded')).toBe('true')
+    const trapText = plain(trap.item.textContent)
+    expect(trapText).toContain('Si ves otra cosa')
+    expect(trapText).toContain('Introduce una URL válida')
+    expect(trapText).toContain('Añadir enlace')
+    expect(trapText).toContain('127.0.0.1.nip.io')
+    // The name is not ours, and the step says so instead of letting a third party's change read as a defect.
+    expect(trapText).toContain('no es nuestro')
+
+    // Measured trap 2 (L2): the source is born small, and what looks like a broken piece is a crop.
+    const size = step(/Llevá la fuente a 1080 × 1920/)
+    fireEvent.click(size.trigger)
+    await act(async () => {})
+
+    const sizeText = plain(size.item.textContent)
+    expect(sizeText).toContain('Si ves otra cosa')
+    expect(sizeText).toContain('~302 × 342 px')
+    expect(sizeText).toContain('1080 × 1920')
+  })
+
+  it('dice que sin una PC que codifique no hay producto en pantalla', async () => {
+    renderGuide()
+    fireEvent.click(entry())
+    await act(async () => {})
+
+    const alert = panel().querySelector('[data-slot="guide-alert"]') as HTMLElement
+    // The two sentences the operator has to read before choosing a path, and the reason S4 exists.
+    expect(plain(alert.textContent)).toContain('Sin una PC que codifique, no hay producto en pantalla.')
+    expect(plain(alert.textContent)).toContain('Desde el celular solo, el live sale igual y la oferta de tu tienda no aparece.')
+  })
+
+  it('cierra y vuelve al paso 4 con la posición que ya estaba elegida', async () => {
+    const { save } = renderGuide()
+
+    // The row is the label, as the screen offers it: clicking the radio itself dispatches a
+    // PointerEvent jsdom does not implement, and the operator clicks the row anyway.
+    fireEvent.click(screen.getByRole('radio', { name: 'Arriba a la derecha' }).closest('label') as HTMLElement)
+    await act(async () => { await Promise.resolve() })
+    expect(save).toHaveBeenCalledWith('top-right')
+
+    fireEvent.click(entry())
+    await act(async () => {})
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Volver al paso 4' }))
+    await act(async () => {})
+
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Cómo se ve tu live' })).toBeTruthy()
+    // The form never unmounted, so the position is the one that was chosen, not the stored default.
+    expect(screen.getByRole('radio', { name: 'Arriba a la derecha' }).getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('no deja la palabra «overlay» en la copia de la guía', async () => {
+    // The whole content of both paths, opened steps or not: a closed step still has copy, and the rule is
+    // about the copy. `overlay` survives only inside the technical address.
+    expect(guideCopyLines().join(' ').toLowerCase()).not.toContain('overlay')
+
+    renderGuide()
+    fireEvent.click(entry())
+    await act(async () => {})
+
+    const visible = plain((panel().textContent ?? '').replace(/http:\/\/\S+/g, ''))
+    expect(visible.toLowerCase()).not.toContain('overlay')
   })
 })

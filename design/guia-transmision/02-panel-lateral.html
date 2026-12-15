@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>02 · Panel lateral que se abre sobre el paso 4</title>
+<style>
+  /* Tokens: copiados verbatim de apps/desktop/src/theme.css (:root, tema claro). Ningún otro color. */
+  :root{
+    --background: oklch(1.0000 0 0);
+    --foreground: oklch(0.2850 0 0);
+    --card: oklch(1.0000 0 0);
+    --card-foreground: oklch(0.2850 0 0);
+    --popover: oklch(1.0000 0 0);
+    --popover-foreground: oklch(0.2850 0 0);
+    --primary: oklch(0.9347 0.1825 120.5229);
+    --primary-foreground: oklch(0 0 0);
+    --secondary: oklch(0.9692 0.0121 96.4218);
+    --secondary-foreground: oklch(0.2850 0 0);
+    --muted: oklch(0.9845 0.0026 106.4477);
+    --muted-foreground: oklch(0.5103 0 0);
+    --accent: oklch(0.9353 0.1021 109.4248);
+    --accent-foreground: oklch(0.2994 0.0327 118.0959);
+    --destructive: oklch(0.5771 0.2152 27.3250);
+    --warning: oklch(0.5500 0.1400 70.0000);
+    --border: oklch(0.9269 0.0160 110.5685);
+    --input: oklch(0.9448 0.0134 115.8392);
+    --ring: oklch(0.9347 0.1825 120.5229);
+    --radius: 1rem;
+    --shadow-xl: 0px 8px 20px 0px hsl(0 0% 0% / 0.12), 0px 8px 10px -1px hsl(0 0% 0% / 0.12);
+    --shadow-md: 0px 8px 20px 0px hsl(0 0% 0% / 0.12), 0px 2px 4px -1px hsl(0 0% 0% / 0.12);
+  }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; }
+  body{
+    width:1080px; background:var(--background); color:var(--foreground);
+    font-family:'Geist Variable', ui-sans-serif, sans-serif, system-ui;
+    font-size:13px; line-height:1.5;
+  }
+  :focus-visible{ outline:3px solid var(--ring); outline-offset:2px; }
+  h1,h2,h3,h4,p,ol,ul,dl,dd,dt{ margin:0; }
+  ol,ul{ padding:0; list-style:none; }
+  code{ font-family:ui-monospace, monospace; }
+
+  /* ---------- franja de la dirección (anotación, no producto) ---------- */
+  .annot{ padding:22px 26px 18px; display:flex; flex-direction:column; gap:7px; }
+  .annot .kicker{ font-size:10.5px; letter-spacing:.12em; text-transform:uppercase; color:var(--muted-foreground); font-weight:600; }
+  .annot h1{ font-size:18px; font-weight:600; line-height:1.25; }
+  .annot .tradeoff{ border-left:2px solid var(--primary); padding-left:11px; font-size:12.5px; line-height:1.55; max-width:86ch; }
+  .annot .meta{ font-size:11.5px; color:var(--muted-foreground); max-width:92ch; }
+  .end{ height:26px; }
+
+  /* ---------- ventana ---------- */
+  .screen{ margin:0 26px; border:1px solid var(--border); border-radius:14px; overflow:hidden; box-shadow:var(--shadow-md); position:relative; height:900px; background:var(--muted); }
+  .shell{ position:absolute; inset:0; padding:22px 20px 24px; display:flex; justify-content:center; overflow:hidden; }
+  .vcard{
+    width:100%; max-width:64rem; background:var(--card); color:var(--card-foreground);
+    border-radius:calc(var(--radius)*1.4); padding:16px 18px 18px; align-self:flex-start;
+    box-shadow:0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
+    display:flex; flex-direction:column; gap:16px;
+  }
+  .vhead{ display:flex; align-items:center; gap:14px; }
+  .mark{ display:grid; place-items:center; width:44px; height:44px; border-radius:calc(var(--radius)*0.6);
+    background:var(--primary); color:var(--primary-foreground); font-size:20px; font-weight:700; flex:none; }
+  .vhead h1{ font-size:16px; font-weight:500; }
+
+  .progress{ display:flex; flex-direction:column; gap:7px; }
+  .progress .count{ font-size:13px; color:var(--muted-foreground); }
+  .bar{ height:4px; border-radius:999px; background:color-mix(in oklab, var(--border) 70%, var(--card)); overflow:hidden; }
+  .bar > i{ display:block; height:100%; background:var(--primary); }
+  .steps{ display:flex; gap:8px; font-size:11.5px; color:var(--muted-foreground); flex-wrap:wrap; }
+  .steps li[aria-current="step"]{ color:var(--foreground); font-weight:600; }
+  .steps li + li::before{ content:"·"; margin-right:8px; }
+  .steptitle h2{ font-size:17px; font-weight:600; }
+  .steptitle p{ font-size:12.5px; color:var(--muted-foreground); margin-top:3px; }
+
+  fieldset{ border:0; margin:0; padding:0; display:flex; flex-direction:column; gap:9px; }
+  legend{ padding:0; font-size:14.5px; font-weight:600; }
+  .fdesc{ font-size:12.5px; color:var(--muted-foreground); }
+  .picker{ display:flex; gap:20px; align-items:flex-start; }
+  .preview{ position:relative; width:200px; height:356px; flex:none; border-radius:9px; overflow:hidden;
+    background:var(--foreground); border:1px solid var(--border); }
+  .preview .live{ position:absolute; inset:0;
+    background:radial-gradient(70% 46% at 50% 30%, color-mix(in oklab, var(--card) 42%, transparent) 0%, transparent 70%),
+      linear-gradient(color-mix(in oklab, var(--foreground) 88%, var(--card)), var(--foreground)); }
+  .preview .chrome i{ position:absolute; background:color-mix(in oklab, var(--card) 22%, transparent); border-radius:999px; }
+  .preview .chrome .a{ left:10px; top:14px; width:64px; height:18px; }
+  .preview .chrome .b{ right:10px; top:15px; width:26px; height:14px; border-radius:4px; background:color-mix(in oklab, var(--destructive) 70%, transparent); }
+  .preview .chrome .c{ left:10px; right:10px; bottom:12px; height:22px; }
+  .preview .chrome .d{ right:9px; bottom:52px; width:18px; height:18px; }
+  .piece{ position:absolute; left:12px; right:12px; bottom:44px; background:var(--card); border-radius:8px;
+    display:flex; overflow:hidden; box-shadow:var(--shadow-md); }
+  .piece .p{ display:flex; flex-direction:column; justify-content:center; padding:5px 8px; background:var(--primary); color:var(--primary-foreground); }
+  .piece .p b{ font-size:13px; line-height:1; font-weight:700; font-variant-numeric:tabular-nums; }
+  .piece .p span{ font-size:6.5px; letter-spacing:.08em; font-weight:700; }
+  .piece .w{ display:flex; flex-direction:column; justify-content:center; gap:2px; padding:5px 8px; }
+  .piece .w em{ font-size:6.5px; letter-spacing:.1em; text-transform:uppercase; font-style:normal; color:var(--muted-foreground); font-weight:700; }
+  .piece .w b{ font-size:8.5px; line-height:1.15; font-weight:600; }
+
+  .rows{ display:flex; flex-wrap:wrap; gap:9px; flex:1 1 300px; min-width:0; }
+  .row{ display:flex; align-items:center; gap:9px; flex:1 1 250px; min-width:0; padding:8px 10px;
+    border-radius:calc(var(--radius)*0.8); border:1px solid var(--border); background:var(--card); }
+  .row[data-sel]{ border-color:var(--foreground); box-shadow:inset 0 0 0 1px var(--foreground); }
+  .thumb{ position:relative; width:38px; height:68px; flex:none; border-radius:5px; overflow:hidden;
+    background:var(--foreground); border:1px solid var(--border); }
+  .thumb .tl{ position:absolute; inset:0; background:linear-gradient(color-mix(in oklab, var(--foreground) 86%, var(--card)), var(--foreground)); }
+  .thumb .tp{ position:absolute; left:3px; right:3px; height:9px; border-radius:2px; background:var(--card); }
+  .thumb .tp[data-a="footer"]{ bottom:9px; }
+  .thumb .tp[data-a="top-center"]{ top:11px; }
+  .thumb .tp[data-a="top-left"]{ top:11px; right:12px; }
+  .thumb .tp[data-a="top-right"]{ top:11px; left:12px; }
+  .row .txt{ display:flex; flex-direction:column; gap:1px; min-width:0; flex:1 1 auto; }
+  .row .nm{ font-size:12.5px; font-weight:500; }
+  .row .wh{ font-size:11px; line-height:1.4; color:var(--muted-foreground); }
+  .row .radio{ width:14px; height:14px; flex:none; border-radius:50%; border:1px solid var(--muted-foreground); }
+  .row[data-sel] .radio{ border-color:var(--foreground); background:var(--foreground); box-shadow:inset 0 0 0 3px var(--card); }
+  .row .check{ width:14px; height:14px; flex:none; color:var(--foreground); }
+  .fnote{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); border-top:1px solid var(--border); padding-top:11px; }
+
+  /* ---------- la entrada: acá vive junto al ajuste que explica ---------- */
+  .entry{ position:relative; display:flex; align-items:center; gap:12px; padding:11px 12px;
+    border:1px solid var(--border); border-radius:calc(var(--radius)*0.8); background:var(--muted); }
+  .entry .ic{ width:28px; height:28px; flex:none; border-radius:999px; display:grid; place-items:center;
+    border:1px solid var(--border); background:var(--card); }
+  .entry .ic svg{ width:14px; height:14px; }
+  .entry .txt{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+  .entry .txt b{ font-size:12.5px; font-weight:600; }
+  .entry .txt span{ font-size:11.5px; line-height:1.45; color:var(--muted-foreground); }
+
+  .addr{ display:flex; gap:8px; align-items:center; }
+  .addr code{ flex:1 1 auto; min-width:0; font-size:11.5px; padding:8px 10px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--input); background:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .warnline{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+  .regenerate{ font-size:11.5px; text-decoration:underline; color:var(--muted-foreground); }
+
+  button{ font:inherit; cursor:pointer; }
+  .btn{ display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 10px;
+    border-radius:calc(var(--radius)*0.6); border:1px solid transparent; font-size:12.5px; font-weight:500;
+    background:var(--primary); color:var(--primary-foreground); white-space:nowrap; }
+  .btn svg{ width:14px; height:14px; }
+  .btn.outline{ background:var(--card); border-color:var(--border); color:var(--foreground); }
+  .btn.ghost{ background:transparent; border-color:transparent; color:var(--muted-foreground); }
+  .btn.sm{ height:28px; font-size:12px; }
+  .foot{ display:flex; align-items:center; justify-content:space-between; gap:14px; border-top:1px solid var(--border); padding-top:14px; }
+  .foot .hint{ font-size:12px; color:var(--muted-foreground); }
+  .foot .acts{ display:flex; gap:8px; }
+
+  /* ---------- velo y panel lateral ---------- */
+  .scrim{ position:absolute; inset:0; background:color-mix(in oklab, var(--foreground) 42%, transparent); }
+  .sheet{
+    position:absolute; top:0; right:0; bottom:0; width:400px; display:flex; flex-direction:column;
+    background:var(--card); color:var(--card-foreground); border-left:1px solid var(--border);
+    box-shadow:var(--shadow-xl);
+  }
+  .sh-head{ padding:16px 16px 12px; display:flex; align-items:flex-start; gap:10px; border-bottom:1px solid var(--border); }
+  .sh-head .k{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; font-weight:600; color:var(--muted-foreground); }
+  .sh-head h2{ font-size:16px; font-weight:600; line-height:1.25; margin-top:3px; }
+  .sh-head .sub{ font-size:11.5px; color:var(--muted-foreground); margin-top:4px; }
+  .x{ margin-left:auto; width:28px; height:28px; flex:none; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--border); background:var(--card); color:var(--muted-foreground); display:grid; place-items:center; }
+  .x svg{ width:14px; height:14px; }
+
+  .sh-body{ padding:12px 16px 16px; display:flex; flex-direction:column; gap:12px; overflow:auto; flex:1; min-height:0; }
+
+  .addrbox{ display:flex; flex-direction:column; gap:5px; }
+  .addrbox .lb{ font-size:10.5px; letter-spacing:.06em; text-transform:uppercase; font-weight:600; color:var(--muted-foreground); }
+  .addrbox .r{ display:flex; gap:6px; align-items:center; }
+  .addrbox code{ flex:1 1 auto; min-width:0; font-size:10.5px; padding:6px 8px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid var(--input); background:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+
+  .alert{ display:flex; gap:9px; padding:9px 11px; border-radius:calc(var(--radius)*0.6);
+    border:1px solid color-mix(in oklab, var(--warning) 40%, transparent);
+    background:color-mix(in oklab, var(--warning) 10%, var(--card)); color:var(--warning); }
+  .alert svg{ width:15px; height:15px; flex:none; margin-top:1px; }
+  .alert .t{ display:block; font-size:11.5px; font-weight:600; line-height:1.35; color:var(--foreground); }
+  .alert .d{ display:block; font-size:11px; line-height:1.45; margin-top:2px; color:var(--muted-foreground); }
+
+  .tabs{ display:grid; grid-template-columns:1fr 1fr; gap:2px; padding:2px; border-radius:calc(var(--radius)*0.6);
+    background:var(--muted); border:1px solid var(--border); }
+  .tabs button{ height:28px; border:1px solid transparent; border-radius:6px; background:transparent;
+    font-size:11.5px; font-weight:500; color:var(--muted-foreground); }
+  .tabs button[aria-selected="true"]{ background:var(--card); border-color:var(--border); color:var(--foreground); font-weight:600; }
+
+  .pathlead{ font-size:11.5px; line-height:1.5; color:var(--muted-foreground); }
+  .pathlead b{ color:var(--foreground); font-weight:600; }
+
+  .acc{ display:flex; flex-direction:column; border-top:1px solid var(--border); }
+  details{ border-bottom:1px solid var(--border); }
+  summary{ list-style:none; cursor:pointer; display:flex; align-items:flex-start; gap:8px; padding:9px 0; }
+  summary::-webkit-details-marker{ display:none; }
+  .num{ width:18px; height:18px; flex:none; border-radius:999px; display:grid; place-items:center;
+    border:1px solid var(--border); background:var(--muted); color:var(--muted-foreground);
+    font-size:10px; font-weight:600; font-variant-numeric:tabular-nums; margin-top:1px; }
+  summary .st{ font-size:12px; font-weight:500; line-height:1.35; flex:1 1 auto; min-width:0; }
+  details[open] summary .st{ font-weight:600; }
+  summary .chev{ width:12px; height:12px; flex:none; color:var(--muted-foreground); margin-top:3px; }
+  details[open] summary .chev{ transform:rotate(90deg); }
+  .badge{ display:inline-flex; align-items:center; height:16px; padding:0 5px; border-radius:999px;
+    border:1px solid var(--border); font-size:9px; letter-spacing:.06em; text-transform:uppercase;
+    font-weight:600; color:var(--muted-foreground); margin-left:4px; vertical-align:1px; }
+  .abody{ padding:0 0 11px 26px; display:flex; flex-direction:column; gap:7px; }
+  .abody p{ font-size:11.5px; line-height:1.5; }
+  .abody p.see{ color:var(--foreground); }
+  .abody p.see b{ font-weight:600; }
+  .alt{ border-left:2px solid var(--border); padding-left:8px; display:flex; flex-direction:column; gap:3px; }
+  .alt .lbl{ font-size:9.5px; letter-spacing:.07em; text-transform:uppercase; font-weight:600; color:var(--foreground); }
+  .alt .tx{ font-size:11px; line-height:1.5; color:var(--muted-foreground); }
+  .alt code{ font-size:10.5px; color:var(--foreground); background:var(--muted); padding:1px 3px; border-radius:3px; }
+
+  .mock{ border:1px solid var(--border); border-radius:8px; overflow:hidden; background:var(--card); }
+  .mock .bar{ display:flex; align-items:center; gap:5px; padding:5px 8px; background:var(--muted);
+    border-bottom:1px solid var(--border); font-size:9.5px; color:var(--muted-foreground); }
+  .mock .bar i{ width:5px; height:5px; border-radius:50%; background:var(--border); }
+  .mock .b2{ padding:8px; display:flex; flex-direction:column; gap:5px; }
+  .mock .fld{ display:flex; gap:5px; }
+  .mock .in{ flex:1 1 auto; min-width:0; height:20px; border-radius:5px; border:1px solid var(--input); padding:0 5px;
+    display:flex; align-items:center; font-family:ui-monospace, monospace; font-size:9px; color:var(--muted-foreground);
+    overflow:hidden; white-space:nowrap; }
+  .mock .bt{ height:20px; padding:0 7px; border-radius:5px; border:1px solid var(--border); display:flex;
+    align-items:center; font-size:9px; color:var(--foreground); background:var(--card); white-space:nowrap; }
+  .mock .err{ font-size:10px; color:var(--destructive); }
+  .mock .ok{ font-size:10px; color:var(--muted-foreground); }
+
+  .sh-foot{ border-top:1px solid var(--border); padding:11px 16px; display:flex; align-items:center; gap:10px; }
+  .sh-foot .hint{ font-size:10.5px; color:var(--muted-foreground); margin-left:auto; text-align:right; line-height:1.35; }
+  .hidden{ display:none !important; }
+</style>
+</head>
+<body>
+
+<div class="annot">
+  <p class="kicker">Dirección 02 · guía de transmisión</p>
+  <h1>Panel lateral que se abre sobre el paso 4</h1>
+  <p class="tradeoff">La guía llega donde está el problema: un panel de 400 px sobre el paso 4, con la dirección de la tienda arriba y su botón de copiar, para no perder el formulario ni la posición elegida. Un camino por vez, en acordeón, con el paso que importa abierto.</p>
+  <p class="meta">Cuesta ancho: en una ventana de 1080 el panel tapa la mitad derecha de la tarjeta, así que todo lo que se necesita —dirección, copiar, cerrar— vive dentro del panel y no detrás. Y un procedimiento con capturas de otro programa se lee apretado en 400 px.</p>
+</div>
+
+<section class="screen" aria-label="El paso 4 con la guía en un panel lateral">
+  <div class="shell" aria-hidden="false">
+    <div class="vcard">
+      <div class="vhead"><span class="mark" aria-hidden="true">L</span><h1>Configurá tu tienda</h1></div>
+
+      <div class="progress">
+        <p class="count">Paso 4 de 4</p>
+        <div class="bar" role="progressbar" aria-label="Paso 4 de 4" aria-valuemin="0" aria-valuemax="4" aria-valuenow="4"><i style="width:100%"></i></div>
+        <ol class="steps" aria-label="Pasos de la configuración">
+          <li>Tu tienda</li><li>Cómo te pagan</li><li>Contacto</li><li aria-current="step">Cómo se ve tu live</li>
+        </ol>
+      </div>
+
+      <div class="steptitle">
+        <h2>Cómo se ve tu live</h2>
+        <p>El producto que ofrecés, sobre el video que ven tus seguidores. Nada de este paso es obligatorio.</p>
+      </div>
+
+      <fieldset>
+        <legend>Producto en pantalla</legend>
+        <p class="fdesc">Dónde aparece el producto que estás ofreciendo, dentro del live que ven tus seguidores.</p>
+        <div class="picker">
+          <div class="preview" role="img" aria-label="Vista previa del live con el producto al pie">
+            <div class="live"></div>
+            <div class="chrome"><i class="a"></i><i class="b"></i><i class="d"></i><i class="c"></i></div>
+            <div class="piece"><span class="p"><b>18.000</b><span>COP</span></span><span class="w"><em>Ofreciendo ahora</em><b>Portarretratos chico en resina</b></span></div>
+          </div>
+          <div class="rows">
+            <div class="row" data-sel><span class="thumb"><span class="tl"></span><span class="tp" data-a="footer"></span></span><span class="txt"><span class="nm">Al pie</span><span class="wh">Cerca del pulgar, lejos de la cabecera.</span></span><span class="radio"></span><svg class="check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 13 4 4L19 7"/></svg></div>
+            <div class="row"><span class="thumb"><span class="tl"></span><span class="tp" data-a="top-center"></span></span><span class="txt"><span class="nm">Arriba al centro</span><span class="wh">Franja alta, sin tapar producto ni cara.</span></span><span class="radio"></span></div>
+            <div class="row"><span class="thumb"><span class="tl"></span><span class="tp" data-a="top-left"></span></span><span class="txt"><span class="nm">Arriba a la izquierda</span><span class="wh">Alineada con el bloque de quien transmite.</span></span><span class="radio"></span></div>
+            <div class="row"><span class="thumb"><span class="tl"></span><span class="tp" data-a="top-right"></span></span><span class="txt"><span class="nm">Arriba a la derecha</span><span class="wh">La zona de fondo más limpia del live.</span></span><span class="radio"></span></div>
+          </div>
+        </div>
+
+        <button class="entry" type="button" aria-expanded="true" aria-controls="sheet">
+          <span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
+          <span class="txt">
+            <b>¿Cómo se ve esto en el programa con el que transmitís?</b>
+            <span>La guía de transmisión lo explica paso a paso, sin salir de acá.</span>
+          </span>
+          <span class="btn outline sm" style="margin-left:auto">Abrir la guía</span>
+        </button>
+
+        <p class="fnote">El producto en pantalla se agrega al programa con el que transmitís como una fuente más y se ajusta al tamaño del video. No se arrastra ni se agranda: la posición la decide esta elección.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Dirección para conectar tu programa</legend>
+        <p class="fdesc">Pegá esta dirección como fuente en el programa con el que transmitís el live.</p>
+        <div class="addr"><code>http://127.0.0.1:4391/overlay?token=9f2c…</code><button class="btn outline sm" type="button">Copiar</button></div>
+        <p class="warnline">Es una llave: quien tenga esta dirección ve lo que ofrece esta tienda en el live.</p>
+      </fieldset>
+
+      <div class="foot">
+        <span class="hint">Podés editarlo después: los dos ajustes se guardan solos.</span>
+        <div class="acts"><button class="btn ghost" type="button">Atrás</button><button class="btn" type="button">Guardar tienda</button></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="scrim" aria-hidden="true"></div>
+
+  <aside class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sh-head">
+      <div>
+        <p class="k">Guía de transmisión</p>
+        <h2 id="sheet-title">Cómo conectar el producto en pantalla</h2>
+        <p class="sub">El paso 4 sigue abierto atrás: al cerrar, volvés donde estabas.</p>
+      </div>
+      <button class="x" type="button" aria-label="Cerrar la guía">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="sh-body">
+      <div class="addrbox">
+        <p class="lb">Dirección de tu tienda</p>
+        <div class="r"><code>http://127.0.0.1:4391/overlay?token=9f2c…</code><button class="btn outline sm" type="button" id="copy">Copiar</button></div>
+      </div>
+
+      <div class="alert" role="note">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+        <span><span class="t">Sin una PC que codifique, no hay producto en pantalla.</span><span class="d">Desde el celular solo, el live sale igual y la oferta de tu tienda no aparece.</span></span>
+      </div>
+
+      <div class="tabs" role="tablist" aria-label="Camino según la cámara">
+        <button role="tab" type="button" aria-selected="true" id="tab-phone" aria-controls="path-phone">Desde el celular</button>
+        <button role="tab" type="button" aria-selected="false" id="tab-pc" aria-controls="path-pc">Desde la PC</button>
+      </div>
+
+      <div id="path-phone" role="tabpanel" aria-labelledby="tab-phone">
+        <p class="pathlead">La cámara es el celular y la PC arma la transmisión: <b>TikTok LIVE Studio</b>, con el celular por Cast.</p>
+        <div class="acc">
+          <details>
+            <summary><span class="num" aria-hidden="true">1</span><span class="st">Transmití con la cuenta de la tienda</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">El acceso LIVE aparece en el perfil cuando la cuenta lo tiene habilitado.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Sin acceso LIVE, la cuenta no puede transmitir, y TikTok lo habilita por su cuenta.</p></div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">2</span><span class="st">Instalá TikTok LIVE Studio en la PC</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">Es el programa que arma la transmisión. Entrá con la misma cuenta que va a transmitir.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el instalador pide otra cuenta, salí y volvé a entrar con la de la tienda.</p></div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">3</span><span class="st">Traé la cámara del celular por Cast</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">Con iPhone es duplicación de pantalla; con Android se conecta desde la app de TikTok.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el celular no aparece en Cast, la PC y el celular no están en la misma red.</p></div>
+            </div>
+          </details>
+          <details open>
+            <summary><span class="num" aria-hidden="true">4</span><span class="st">Agregá una fuente Link con la dirección<span class="badge">Medido</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">Copiá la dirección de arriba y en LIVE Studio agregá una fuente <b>Link</b> con <b>Añadir enlace</b>.</p>
+              <div class="alt">
+                <p class="lbl">Si ves otra cosa</p>
+                <p class="tx">Si dice <b>«Introduce una URL válida»</b>, el programa rechaza el <code>127.0.0.1</code> del principio. Cambialo por <code>127.0.0.1.nip.io</code> y volvé a pegar.</p>
+                <div class="mock">
+                  <div class="bar"><i></i><i></i><i></i><span>LIVE Studio · Añadir enlace</span></div>
+                  <div class="b2">
+                    <div class="fld"><span class="in">http://127.0.0.1:4391/overlay?token=9f2c…</span><span class="bt">Añadir enlace</span></div>
+                    <p class="err">Introduce una URL válida</p>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">5</span><span class="st">Llevá la fuente a 1080 × 1920<span class="badge">Medido</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">Nace en <b>302 × 342 px</b>: escribí 1080 × 1920 o usá «Ajustar al tamaño del video».</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el live muestra un pedazo del producto, la fuente sigue en el tamaño con el que nace.</p></div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">6</span><span class="st">Mirá el resultado<span class="badge">Medido</span></span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">En LIVE Studio 1.41.2 la fuente Link respeta el fondo transparente: la pieza flota sobre el video.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Un rectángulo detrás del producto es una fuente que no quedó como Link.</p></div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div id="path-pc" role="tabpanel" aria-labelledby="tab-pc" class="hidden">
+        <p class="pathlead">La cámara es la de la PC: no hay Cast, y el programa es <b>OBS</b> con una fuente Navegador.</p>
+        <div class="acc">
+          <details>
+            <summary><span class="num" aria-hidden="true">1</span><span class="st">Transmití con la cuenta de la tienda</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">La cuenta que transmite necesita el acceso LIVE, igual que en el otro camino.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Sin acceso LIVE, este camino tampoco arranca.</p></div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">2</span><span class="st">Poné en marcha OBS</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">Acá no está el paso a paso de OBS: sólo lo que hace falta para que el producto se vea.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si el live todavía no arranca en OBS, ese es el problema, no la tienda.</p></div>
+            </div>
+          </details>
+          <details open>
+            <summary><span class="num" aria-hidden="true">3</span><span class="st">Agregá la dirección como fuente Navegador</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">En OBS la dirección sirve tal cual, con <code>127.0.0.1</code>: no tiene el validador de LIVE Studio.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si la fuente queda en negro, Livefy tiene que estar abierta: la dirección la sirve la app.</p></div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">4</span><span class="st">El tamaño también es 1080 × 1920</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">Se ajusta en las propiedades de la fuente, igual que en LIVE Studio.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Una fuente chica recorta el producto y parece roto.</p></div>
+            </div>
+          </details>
+          <details>
+            <summary><span class="num" aria-hidden="true">5</span><span class="st">Dejá el producto arriba de la cámara</span><svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></summary>
+            <div class="abody">
+              <p class="see">En la lista de fuentes, el producto va por encima de la cámara.</p>
+              <div class="alt"><p class="lbl">Si ves otra cosa</p><p class="tx">Si la pieza queda debajo de la cámara, subila en la lista.</p></div>
+            </div>
+          </details>
+        </div>
+      </div>
+    </div>
+
+    <div class="sh-foot">
+      <button class="btn ghost" type="button">Volver al paso 4</button>
+      <span class="hint">El ajuste se guarda solo.<br>Probado en LIVE Studio 1.41.2.</span>
+    </div>
+  </aside>
+</section>
+
+<div class="end"></div>
+
+<script>
+  // Las dos pestañas del panel: un camino por vez, sin salir del paso 4.
+  const tabs = [document.getElementById('tab-phone'), document.getElementById('tab-pc')];
+  const panels = [document.getElementById('path-phone'), document.getElementById('path-pc')];
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => {
+      tabs.forEach((other, otherIndex) => {
+        other.setAttribute('aria-selected', String(otherIndex === index));
+        panels[otherIndex].classList.toggle('hidden', otherIndex !== index);
+      });
+    });
+  });
+
+  // El copiar reporta el resultado, como ya hace el paso 4.
+  const copy = document.getElementById('copy');
+  copy.addEventListener('click', () => {
+    const before = copy.textContent;
+    copy.textContent = 'Copiada';
+    setTimeout(() => { copy.textContent = before; }, 1400);
+  });
+</script>
+</body>
+</html>

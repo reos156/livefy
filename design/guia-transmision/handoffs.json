@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "chosen": "02-panel-lateral.html",
+  "handoffs": {
+    "02-panel-lateral.html": {
+      "status": "implemented",
+      "queued": true,
+      "sentAt": "2026-12-15T06:01:46.633Z",
+      "startedAt": "2026-12-15T06:02:26.554Z",
+      "implementedAt": "2026-12-15T06:14:06.543Z",
+      "feature": "odd/tasks/guia-transmision.md",
+      "note": "Implementada la dirección 02 en el stack real: Sheet de 400 px sobre el paso 4, dirección + Copiar adentro, alerta de S4, pestañas por camino y acordeón con «Si ves otra cosa». 1677 tests en verde (8 nuevos). Pendiente: aceptación del operador en Windows.",
+      "previewUrl": "http://127.0.0.1:5173/"
+    }
+  }
+}
